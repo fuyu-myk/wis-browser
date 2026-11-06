@@ -1,7 +1,8 @@
 /**
  * Frontend handle on a named overlay webview. The first call to
  * `show(rect)` lazily creates the webview via `ensureOverlay`; subsequent
- * calls just reposition it. `hide` collapses it via `hideOverlay`.
+ * calls just reposition it. `hide` collapses it via `hideOverlay`. Calls land
+ * in the order they are made.
  *
  * `show` accepts a `DOMRect`-like object so callers can pass any anchor's
  * `getBoundingClientRect()` straight through.
@@ -14,6 +15,7 @@
 import { useCallback, useMemo, useRef } from 'react'
 
 import { commands } from '@/bindings/commands'
+import { serialQueue } from '@/lib/serialQueue'
 
 interface Rect {
   x: number
@@ -29,22 +31,30 @@ interface UseOverlayReturn {
 
 export function useOverlay(name: string): UseOverlayReturn {
   const ensuredRef = useRef(false)
+  const runRef = useRef<ReturnType<typeof serialQueue> | null>(null)
+  runRef.current ??= serialQueue()
+  const run = runRef.current
 
   const show = useCallback(
-    async (rect: Rect) => {
-      if (!ensuredRef.current) {
-        await commands.ensureOverlay(name)
-        ensuredRef.current = true
-      }
-      await commands.setOverlayBounds(name, rect.x, rect.y, rect.width, rect.height)
-    },
-    [name],
+    (rect: Rect) =>
+      run(async () => {
+        if (!ensuredRef.current) {
+          await commands.ensureOverlay(name)
+          ensuredRef.current = true
+        }
+        await commands.setOverlayBounds(name, rect.x, rect.y, rect.width, rect.height)
+      }),
+    [name, run],
   )
 
-  const hide = useCallback(async () => {
-    if (!ensuredRef.current) return
-    await commands.hideOverlay(name)
-  }, [name])
+  const hide = useCallback(
+    () =>
+      run(async () => {
+        if (!ensuredRef.current) return
+        await commands.hideOverlay(name)
+      }),
+    [name, run],
+  )
 
   return useMemo(() => ({ show, hide }), [show, hide])
 }

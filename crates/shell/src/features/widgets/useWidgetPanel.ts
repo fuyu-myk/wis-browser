@@ -244,8 +244,7 @@ export function useWidgetPanel(): {
   /** Show/position the panel's chrome companions for the given geometry. */
   const showChrome = useCallback(
     async (geo: { grip: Rect; header: Rect }) => {
-      await showGrip(geo.grip)
-      await showHeader(geo.header)
+      await Promise.all([showGrip(geo.grip), showHeader(geo.header)])
     },
     [showGrip, showHeader],
   )
@@ -735,6 +734,7 @@ export function useWidgetPanel(): {
     if (!host) return
     let last: DOMRect | null = null
     const apply = () => {
+      if (visibleRef.current !== activeWidgetId) return
       const r = host.getBoundingClientRect()
       const unchanged =
         last !== null &&
@@ -754,25 +754,20 @@ export function useWidgetPanel(): {
           activeWidgetId, geo.panel.x, geo.panel.y, geo.panel.width, geo.panel.height,
         )
         .catch(() => undefined)
-      void commands
-        .setOverlayBounds(
-          'widgetheader', geo.header.x, geo.header.y, geo.header.width, geo.header.height,
-        )
-        .catch(() => undefined)
-      void commands
-        .setOverlayBounds('widgetresize', geo.grip.x, geo.grip.y, geo.grip.width, geo.grip.height)
-        .catch(() => undefined)
+      void showHeader(geo.header).catch(() => undefined)
+      void showGrip(geo.grip).catch(() => undefined)
       setPanelRect(geo.panel)
     }
     const ro = new ResizeObserver(apply)
     ro.observe(host)
     return () => ro.disconnect()
-  }, [activeWidgetId, cancelPanelAnim])
+  }, [activeWidgetId, cancelPanelAnim, showHeader, showGrip])
 
   // Track window resizes while visible.
   useEffect(() => {
     if (activeWidgetId === null) return
     const onResize = () => {
+      if (visibleRef.current !== activeWidgetId) return
       widthRef.current = clampWidth(widthRef.current)
       const geo = computeGeometry(sideRef.current, widthRef.current)
       if (!geo) return
