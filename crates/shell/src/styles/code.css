@@ -1,0 +1,66 @@
+/* Code block colours (`features/ai/lib/codeTokens.ts`): Catppuccin's VS Code
+   theme, Mocha on dark surfaces and Latte on light ones. */
+.kb-ai-md-pre {
+  --ctp-overlay2: #9399b2;
+  --ctp-mauve: #cba6f7;
+  --ctp-green: #a6e3a1;
+  --ctp-peach: #fab387;
+  --ctp-blue: #89b4fa;
+  --ctp-yellow: #f9e2af;
+  --ctp-red: #f38ba8;
+  --ctp-teal: #94e2d5;
+  --ctp-pink: #f5c2e7;
+}
+:root[data-theme='light'] .kb-ai-md-pre,
+[data-mode='light'] .kb-ai-md-pre {
+  --ctp-overlay2: #7c7f93;
+  --ctp-mauve: #8839ef;
+  --ctp-green: #40a02b;
+  --ctp-peach: #fe640b;
+  --ctp-blue: #1e66f5;
+  --ctp-yellow: #df8e1d;
+  --ctp-red: #d20f39;
+  --ctp-teal: #179299;
+  --ctp-pink: #ea76cb;
+}
+
+.kb-tok-comment {
+  color: var(--ctp-overlay2);
+  font-style: italic;
+}
+.kb-tok-keyword {
+  color: var(--ctp-mauve);
+}
+.kb-tok-string {
+  color: var(--ctp-green);
+}
+.kb-tok-number {
+  color: var(--ctp-peach);
+}
+.kb-tok-function {
+  color: var(--ctp-blue);
+  font-style: italic;
+}
+.kb-tok-type {
+  color: var(--ctp-yellow);
+  font-style: italic;
+}
+.kb-tok-attr {
+  color: var(--ctp-yellow);
+}
+.kb-tok-builtin,
+.kb-tok-deleted {
+  color: var(--ctp-red);
+}
+.kb-tok-operator {
+  color: var(--ctp-teal);
+}
+.kb-tok-punctuation {
+  color: var(--ctp-overlay2);
+}
+.kb-tok-property {
+  color: var(--ctp-blue);
+}
+.kb-tok-escape {
+  color: var(--ctp-pink);
+}

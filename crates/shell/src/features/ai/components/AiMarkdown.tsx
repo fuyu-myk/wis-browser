@@ -1,5 +1,6 @@
 import { createContext, Fragment, memo, useContext, type ReactNode } from 'react'
 
+import { codeRuns } from '@/features/ai/lib/codeTokens'
 import { parseMarkdown, type Block, type ListItem, type Span } from '@/features/ai/lib/markdown'
 import { hostOf } from '@/features/ai/lib/ai'
 import { splitCitations } from '@/features/ai/lib/research'
@@ -117,6 +118,24 @@ function listOf(
   return <Tag>{out}</Tag>
 }
 
+const CodeText = memo(function CodeText({ text, lang }: { text: string; lang: string }) {
+  const runs = codeRuns(text, lang)
+  if (runs === null) return <>{text}</>
+  return (
+    <>
+      {runs.map((run, i) =>
+        run.role === null ? (
+          <Fragment key={i}>{run.text}</Fragment>
+        ) : (
+          <span key={i} className={`kb-tok-${run.role}`}>
+            {run.text}
+          </span>
+        ),
+      )}
+    </>
+  )
+})
+
 function BlockView({
   block,
   onOpenLink,
@@ -134,7 +153,9 @@ function BlockView({
     case 'code':
       return (
         <pre className="kb-ai-md-pre" data-lang={block.lang || undefined}>
-          <code>{block.text}</code>
+          <code>
+            <CodeText text={block.text} lang={block.lang} />
+          </code>
         </pre>
       )
     case 'list':

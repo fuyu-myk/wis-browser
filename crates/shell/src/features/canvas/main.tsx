@@ -6,6 +6,7 @@ import { createCanvasChannel, sealMessage } from '@/features/canvas/lib/canvasCh
 
 import { CanvasApp } from '@/features/canvas/components/CanvasApp'
 import '@/features/canvas/canvas.css'
+import '@/styles/code.css'
 
 declare global {
   interface Window {
