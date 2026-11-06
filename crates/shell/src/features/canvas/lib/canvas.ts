@@ -36,6 +36,7 @@ export interface CanvasCard {
   kind?: 'html'
   h?: number
   color?: CardColor
+  fit?: true
 }
 
 export interface CanvasFrame {
@@ -137,7 +138,7 @@ function readView(raw: unknown): CanvasView {
 
 function readCard(raw: unknown): CanvasCard | null {
   if (!isRecord(raw)) return null
-  const { id, x, y, w, h, text, group, kind, color } = raw
+  const { id, x, y, w, h, text, group, kind, color, fit } = raw
   if (typeof id !== 'string' || id === '' || id.length > MAX_ID) return null
   if (!finite(x) || !finite(y) || typeof text !== 'string') return null
   const html = kind === 'html'
@@ -150,6 +151,7 @@ function readCard(raw: unknown): CanvasCard | null {
   }
   if (typeof group === 'string' && group !== '' && group.length <= MAX_ID) card.group = group
   if (isCardColor(color)) card.color = color
+  if (fit === true) card.fit = true
   if (html) {
     card.kind = 'html'
     card.h = clamp(finite(h) ? h : HTML_CARD_HEIGHT, MIN_CARD_HEIGHT, MAX_CARD_HEIGHT)
@@ -634,13 +636,42 @@ export function htmlTitle(html: string): string {
   return title === '' ? 'HTML card' : title.slice(0, MAX_TITLE)
 }
 
+export function withoutFit(card: CanvasCard): CanvasCard {
+  const rest = { ...card }
+  delete rest.fit
+  return rest
+}
+
+/** A hand resize, which ends fitting; notes take only the width. */
 export function resizeCard(doc: CanvasDoc, id: string, w: number, h: number): CanvasDoc {
   const card = doc.cards.find((c) => c.id === id)
-  if (card?.kind !== 'html') return doc
+  if (!card) return doc
   const width = clamp(w, MIN_CARD_WIDTH, MAX_CARD_WIDTH)
-  const height = clamp(h, MIN_CARD_HEIGHT, MAX_CARD_HEIGHT)
-  if (card.w === width && card.h === height) return doc
-  return updateCard(doc, id, { w: width, h: height })
+  const height = card.kind === 'html' ? clamp(h, MIN_CARD_HEIGHT, MAX_CARD_HEIGHT) : undefined
+  if (card.w === width && card.h === height && !card.fit) return doc
+  const next = { ...withoutFit(card), w: width, ...(height === undefined ? {} : { h: height }) }
+  return { ...doc, cards: doc.cards.map((c) => (c.id === id ? next : c)) }
+}
+
+export function setCardsFit(doc: CanvasDoc, ids: readonly string[], on: boolean): CanvasDoc {
+  const picked = new Set(ids)
+  const takes = (c: CanvasCard) => picked.has(c.id) && !!c.fit !== on
+  if (!doc.cards.some(takes)) return doc
+  const turn = (c: CanvasCard): CanvasCard => (on ? { ...c, fit: true } : withoutFit(c))
+  return { ...doc, cards: doc.cards.map((c) => (takes(c) ? turn(c) : c)) }
+}
+
+/** Grows a card that fits its content to at least this size; notes take only the width. */
+export function growCard(doc: CanvasDoc, id: string, w: number, h?: number): CanvasDoc {
+  const card = doc.cards.find((c) => c.id === id)
+  if (!card?.fit) return doc
+  const width = clamp(Math.max(card.w, w), MIN_CARD_WIDTH, MAX_CARD_WIDTH)
+  const height =
+    card.kind === 'html' && h !== undefined
+      ? clamp(Math.max(card.h ?? HTML_CARD_HEIGHT, h), MIN_CARD_HEIGHT, MAX_CARD_HEIGHT)
+      : card.h
+  if (width === card.w && height === card.h) return doc
+  return updateCard(doc, id, height === undefined ? { w: width } : { w: width, h: height })
 }
 
 export function toCanvas(view: CanvasView, sx: number, sy: number): { x: number; y: number } {

@@ -651,7 +651,7 @@ describe('HTML cards', () => {
     assert.equal(bare.h, canvas.HTML_CARD_HEIGHT)
   })
 
-  test('resizing keeps an HTML card within limits and leaves notes alone', () => {
+  test('resizing keeps an HTML card within limits and gives a note only a width', () => {
     const doc = {
       version: 1,
       view: { x: 0, y: 0, k: 1 },
@@ -661,9 +661,63 @@ describe('HTML cards', () => {
     }
     const small = canvas.resizeCard(doc, 'h', 1, 1).cards[0]
     assert.deepEqual([small.w, small.h], [canvas.MIN_CARD_WIDTH, canvas.MIN_CARD_HEIGHT])
-    assert.equal(canvas.resizeCard(doc, 'n', 500, 500), doc)
+    const note = canvas.resizeCard(doc, 'n', 500, 500).cards[1]
+    assert.deepEqual([note.w, note.h], [500, undefined])
+    assert.equal(canvas.resizeCard(doc, 'n', 99_999, 1).cards[1].w, canvas.MAX_CARD_WIDTH)
     const same = doc.cards[0]
     assert.equal(canvas.resizeCard(doc, 'h', same.w, same.h), doc)
+    assert.equal(canvas.resizeCard(doc, 'n', canvas.CARD_WIDTH, 1), doc)
+  })
+})
+
+describe('cards that fit their content', () => {
+  const fitted = (id, extra = {}) => ({ ...card(id), fit: true, ...extra })
+  const docOf = (...cards) => ({ version: 1, view: { x: 0, y: 0, k: 1 }, cards, edges: [], frames: [] })
+
+  test('the switch is kept only when on', () => {
+    const doc = canvas.parseDoc(
+      JSON.stringify(docOf(fitted('a'), { ...card('b'), fit: false }, { ...card('c'), fit: 'yes' })),
+    )
+    assert.deepEqual(
+      doc.cards.map((c) => c.fit),
+      [true, undefined, undefined],
+    )
+  })
+
+  test('switching it sets every picked card, and a no-op keeps the document', () => {
+    const doc = docOf(card('a'), fitted('b'), card('c'))
+    const on = canvas.setCardsFit(doc, ['a', 'b'], true)
+    assert.deepEqual(
+      on.cards.map((c) => c.fit),
+      [true, true, undefined],
+    )
+    const off = canvas.setCardsFit(on, ['a', 'b'], false)
+    assert.deepEqual(
+      off.cards.map((c) => 'fit' in c),
+      [false, false, false],
+    )
+    assert.equal(canvas.setCardsFit(doc, ['b'], true), doc)
+    assert.equal(canvas.setCardsFit(doc, ['a'], false), doc)
+  })
+
+  test('resizing by hand turns it off', () => {
+    const doc = docOf(fitted('n'), { ...canvas.newHtmlCard(0, 0, 'h'), fit: true })
+    assert.equal('fit' in canvas.resizeCard(doc, 'n', 400, 0).cards[0], false)
+    assert.equal('fit' in canvas.resizeCard(doc, 'h', 600, 400).cards[1], false)
+  })
+
+  test('growing only widens or heightens a card that fits, within limits', () => {
+    const html = { ...canvas.newHtmlCard(0, 0, 'h'), fit: true }
+    const doc = docOf(fitted('n'), html, card('plain'))
+    const wide = canvas.growCard(doc, 'n', 700)
+    assert.deepEqual([wide.cards[0].w, wide.cards[0].h], [700, undefined])
+    assert.equal(canvas.growCard(doc, 'n', 100), doc, 'never narrower')
+    const big = canvas.growCard(doc, 'h', 99_999, 99_999).cards[1]
+    assert.deepEqual([big.w, big.h], [canvas.MAX_CARD_WIDTH, canvas.MAX_CARD_HEIGHT])
+    const taller = canvas.growCard(doc, 'h', 10, html.h + 50).cards[1]
+    assert.deepEqual([taller.w, taller.h], [html.w, html.h + 50])
+    assert.equal(canvas.growCard(doc, 'plain', 900), doc, 'only cards set to fit')
+    assert.equal(canvas.growCard(doc, 'gone', 900), doc)
   })
 })
 

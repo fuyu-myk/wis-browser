@@ -29,6 +29,7 @@ describe('what the panel shows', () => {
       h: 100,
       sized: false,
       color: 'none',
+      fit: false,
     })
     const visual = props.propsView(doc([html('v', 0, 0)]), ids('v'), null, heightOf)
     assert.equal(visual.label, 'Visual')
@@ -85,6 +86,23 @@ describe('what the panel changes', () => {
     const down = props.setCards(d, ['a', 'b'], 'y', -40, heightOf)
     assert.deepEqual(down.cards.map((c) => c.y), [-40, 10])
     assert.equal(props.setCards(d, ['a', 'b'], 'x', 0, heightOf), d, 'no change, same document')
+  })
+
+  test('fit content reads on, off or mixed across the selection', () => {
+    const d = doc([{ ...note('a', 0, 0), fit: true }, { ...html('v', 0, 300), fit: true }, note('b', 0, 600)])
+    assert.equal(props.propsView(d, ids('a', 'v'), null, heightOf).fit, true)
+    assert.equal(props.propsView(d, ids('b'), null, heightOf).fit, false)
+    assert.equal(props.propsView(d, ids('a', 'b'), null, heightOf).fit, null)
+  })
+
+  test('typing a width or height turns fit content off for the cards it sizes', () => {
+    const d = doc([{ ...note('a', 0, 0), fit: true }, { ...html('v', 0, 300), fit: true }])
+    const wide = props.setCards(d, ['a', 'v'], 'w', 400, heightOf)
+    assert.deepEqual(wide.cards.map((c) => 'fit' in c), [false, false])
+    const tall = props.setCards(d, ['a', 'v'], 'h', 400, heightOf)
+    assert.deepEqual(tall.cards.map((c) => 'fit' in c), [true, false], 'a note is not sized by H')
+    const moved = props.setCards(d, ['a', 'v'], 'x', 50, heightOf)
+    assert.deepEqual(moved.cards.map((c) => c.fit), [true, true])
   })
 
   test('W sets every width within limits; H sizes only visuals', () => {

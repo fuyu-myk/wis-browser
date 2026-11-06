@@ -160,6 +160,14 @@ export function CanvasApp({ channel }: { channel: CanvasChannel }) {
     },
     [apply],
   )
+  const onFit = useCallback(
+    (grow: (doc: CanvasDoc) => CanvasDoc) => {
+      const current = docRef.current
+      const next = current && grow(current)
+      if (next && next !== current) apply(next)
+    },
+    [apply],
+  )
   const step = useCallback(
     (direction: typeof undo) => {
       const current = docRef.current
@@ -277,6 +285,7 @@ export function CanvasApp({ channel }: { channel: CanvasChannel }) {
         doc={state.doc}
         onChange={onChange}
         onView={onView}
+        onFit={onFit}
         onUndo={onUndo}
         onRedo={onRedo}
         pulse={pulse}

@@ -28,6 +28,20 @@
       scheme.content = theme
     }
     follow(data.theme)
+    var sent = ''
+    function report() {
+      var root = document.documentElement
+      var size = [root.scrollWidth, root.scrollHeight, innerWidth, innerHeight]
+      if (size.join() === sent) return
+      sent = size.join()
+      parent.postMessage({ wisCard: 'size', w: size[0], h: size[1], vw: size[2], vh: size[3] }, '*')
+    }
+    addEventListener('resize', report)
+    if (typeof ResizeObserver === 'function') {
+      var watch = new ResizeObserver(report)
+      watch.observe(document.documentElement)
+      if (document.body) watch.observe(document.body)
+    }
     addEventListener('message', function (m) {
       if (m.source === parent && m.data) follow(m.data.wisTheme)
     })

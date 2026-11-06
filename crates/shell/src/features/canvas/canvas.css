@@ -482,6 +482,9 @@ body,
   cursor: nwse-resize;
   transition: opacity 120ms ease-out;
 }
+.canvas-card:not(.is-html) .canvas-card-resize {
+  cursor: ew-resize;
+}
 .canvas-frame.is-selected .canvas-frame-resize,
 .canvas-frame-resize:hover,
 .canvas-card.is-selected .canvas-card-resize,
@@ -665,6 +668,60 @@ body,
 }
 .canvas-props-field.is-disabled input {
   color: var(--text-muted);
+}
+.canvas-props-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  box-sizing: border-box;
+  width: 100%;
+  height: 28px;
+  margin-top: 6px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: none;
+  color: var(--text-secondary);
+  font: 12px var(--font-sans);
+  cursor: pointer;
+}
+.canvas-props-switch:hover {
+  background: var(--overlay);
+  color: var(--text-primary);
+}
+.canvas-switch {
+  position: relative;
+  width: 24px;
+  height: 14px;
+  border-radius: 7px;
+  background: var(--border-strong);
+  transition: background-color var(--edge-fade);
+}
+.canvas-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--card-bg);
+  transition: transform var(--edge-fade);
+}
+.canvas-props-switch.is-on .canvas-switch {
+  background: var(--accent);
+}
+.canvas-props-switch.is-on .canvas-switch::after {
+  transform: translateX(10px);
+}
+.canvas-props-switch.is-mixed .canvas-switch::after {
+  transform: translateX(5px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .canvas-switch,
+  .canvas-switch::after {
+    transition: none;
+  }
 }
 .canvas-props-label {
   margin: 12px 0 6px;

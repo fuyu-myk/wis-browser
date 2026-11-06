@@ -20,6 +20,7 @@ export interface CardHandlers {
   edit: (id: string) => void
   use: (id: string) => void
   resize: (card: CanvasCard, e: ReactPointerEvent<HTMLElement>) => void
+  fit: (id: string) => void
   commit: (id: string, text: string) => void
 }
 
@@ -100,11 +101,15 @@ export const Card = memo(function Card({ card, selected, editing, live, paused, 
         </button>
       )}
       {live && <span className="canvas-html-hint">Esc to leave</span>}
-      {html && !editing && (
+      {!editing && (
         <span
           className="canvas-card-resize"
+          title="Drag to resize, double-click to fit"
           onPointerDown={(e) => handlers.resize(card, e)}
-          onDoubleClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => {
+            e.stopPropagation()
+            handlers.fit(card.id)
+          }}
         />
       )}
       {still &&

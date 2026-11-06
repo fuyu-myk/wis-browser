@@ -42,6 +42,7 @@ import {
   renameFrame,
   resizeCard,
   resizeFrame,
+  setCardsFit,
   tidyName,
   toCanvas,
   ungroupCards,
@@ -67,6 +68,7 @@ import { paintDrag, type Dragged } from '@/features/canvas/components/paintDrag'
 import { useAwakeCards } from '@/features/canvas/hooks/useAwakeCards'
 import { useCardHealth, type CardPulse } from '@/features/canvas/hooks/useCardHealth'
 import { useLiveCard } from '@/features/canvas/hooks/useLiveCard'
+import { useCardFit } from '@/features/canvas/hooks/useCardFit'
 import { useViewGestures } from '@/features/canvas/hooks/useViewGestures'
 
 const VIEW_SETTLE_MS = 400
@@ -79,6 +81,7 @@ interface CanvasSurfaceProps {
   doc: CanvasDoc
   onChange: (doc: CanvasDoc) => void
   onView: (view: CanvasView) => void
+  onFit: (grow: (doc: CanvasDoc) => CanvasDoc) => void
   onUndo: () => void
   onRedo: () => void
   pulse: CardPulse
@@ -96,7 +99,7 @@ export interface SurfaceHandle {
 type Selection = ReadonlySet<string>
 type Picked = { kind: 'edge' | 'frame'; id: string } | null
 type Point = { x: number; y: number }
-type Sizing = { kind: 'frame' | 'card'; id: string; w: number; h: number }
+type Sizing = { kind: 'frame' | 'card' | 'note'; id: string; w: number; h: number }
 interface Limits {
   minW: number
   maxW: number
@@ -113,7 +116,7 @@ const sameSet = (a: Selection, b: Selection) => a.size === b.size && [...a].ever
 const typing = (target: EventTarget | null) =>
   target instanceof Element && target.closest('input, textarea') !== null
 
-export function CanvasSurface({ doc, onChange, onView, onUndo, onRedo, pulse, handle }: CanvasSurfaceProps) {
+export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, pulse, handle }: CanvasSurfaceProps) {
   const viewportRef = useRef<HTMLDivElement>(null)
   const layerRef = useRef<HTMLDivElement>(null)
   const zoomRef = useRef<HTMLButtonElement>(null)
@@ -213,10 +216,10 @@ export function CanvasSurface({ doc, onChange, onView, onUndo, onRedo, pulse, ha
     }
     if (zoomRef.current) zoomRef.current.textContent = `${Math.round(k * 100)}%`
     const s = sizing.current
-    const sized = s && (s.kind === 'card' ? cardEls : frameEls).current.get(s.id)
+    const sized = s && (s.kind === 'frame' ? frameEls : cardEls).current.get(s.id)
     if (s && sized) {
       sized.style.width = `${s.w}px`
-      sized.style.height = `${s.h}px`
+      if (s.kind !== 'note') sized.style.height = `${s.h}px`
     }
     const d = dragged.current
     if (!d) return
@@ -372,6 +375,7 @@ export function CanvasSurface({ doc, onChange, onView, onUndo, onRedo, pulse, ha
     }
   }, [handle, heightOf])
 
+  const refit = useCardFit(doc, cardEls, sizing, onFit)
   useViewGestures(viewportRef, view, () => {
     schedule()
     settleView()
@@ -612,7 +616,12 @@ export function CanvasSurface({ doc, onChange, onView, onUndo, onRedo, pulse, ha
       setLive(null)
       select(new Set([target.id]))
       const box = { id: target.id, w: target.w, h: target.h ?? HTML_CARD_HEIGHT }
-      resizeFrom(e, box, 'card', CARD_LIMITS, (doc, w, h) => resizeCard(doc, target.id, w, h))
+      const kind = target.kind === 'html' ? 'card' : 'note'
+      resizeFrom(e, box, kind, CARD_LIMITS, (doc, w, h) => resizeCard(doc, target.id, w, h))
+    },
+    fit(id) {
+      if (docRef.current.cards.some((c) => c.id === id && c.fit)) refit(id)
+      else props.current.onChange(setCardsFit(docRef.current, [id], true))
     },
     commit(id, text) {
       setEditing(null)

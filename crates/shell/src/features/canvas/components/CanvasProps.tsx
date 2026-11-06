@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 
-import { CARD_COLORS, type CanvasCard, type CanvasDoc } from '@/features/canvas/lib/canvas'
+import { CARD_COLORS, setCardsFit, type CanvasCard, type CanvasDoc } from '@/features/canvas/lib/canvas'
 import { alignCards, distributeCards, tidyCards, type Axis, type Edge } from '@/features/canvas/lib/canvasArrange'
 import {
   propsView,
@@ -64,6 +64,7 @@ export function CanvasProps({ doc, selected, picked, heightOf, onChange }: Panel
               onCommit={(n) => set('h', n)}
             />
           </div>
+          <FitSwitch value={shown.fit} onToggle={(on) => onChange(setCardsFit(doc, shown.ids, on))} />
           <Colors value={shown.color} onPick={(tint) => onChange(setCardsColor(doc, shown.ids, tint))} />
           {shown.ids.length > 1 && (
             <Arrange
@@ -123,6 +124,23 @@ export function CanvasProps({ doc, selected, picked, heightOf, onChange }: Panel
         </>
       )}
     </aside>
+  )
+}
+
+/** Sizes the cards to show all they hold, until one is resized by hand;
+ *  a selection that differs reads as mixed and turns on. */
+function FitSwitch({ value, onToggle }: { value: boolean | null; onToggle: (on: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      className={cx('canvas-props-switch', { 'is-on': value === true, 'is-mixed': value === null })}
+      aria-pressed={value === null ? 'mixed' : value}
+      title="Size to show all content. Resizing by hand turns this off."
+      onClick={() => onToggle(value !== true)}
+    >
+      Fit content
+      <span className="canvas-switch" aria-hidden />
+    </button>
   )
 }
 
