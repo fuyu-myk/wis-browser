@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 
-import { CARD_COLORS, setCardsFit, type CanvasCard, type CanvasDoc } from '@/features/canvas/lib/canvas'
+import { CARD_COLORS, setCardsFit, setCardsShape, type CanvasCard, type CanvasDoc } from '@/features/canvas/lib/canvas'
+import type { NoteShape } from '@/features/canvas/lib/canvasShapes'
 import { alignCards, distributeCards, tidyCards, type Axis, type Edge } from '@/features/canvas/lib/canvasArrange'
 import {
   propsView,
@@ -65,6 +66,15 @@ export function CanvasProps({ doc, selected, picked, heightOf, onChange }: Panel
             />
           </div>
           <FitSwitch value={shown.fit} onToggle={(on) => onChange(setCardsFit(doc, shown.ids, on))} />
+          {shown.shape !== undefined && (
+            <Choice
+              label="Shape"
+              options={NOTE_SHAPES}
+              value={shown.shape}
+              wide
+              onPick={(shape) => onChange(setCardsShape(doc, shown.ids, shape))}
+            />
+          )}
           <Colors value={shown.color} onPick={(tint) => onChange(setCardsColor(doc, shown.ids, tint))} />
           {shown.ids.length > 1 && (
             <Arrange
@@ -201,6 +211,15 @@ const SHAPES: readonly Option<EdgeShape>[] = [
   { value: 'curved', label: 'Curved', icon: 'M2.5 12.5C7 12.5 9 3.5 13.5 3.5' },
   { value: 'straight', label: 'Straight', icon: 'M2.5 12.5L13.5 3.5' },
 ]
+const NOTE_SHAPES: readonly Option<NoteShape | 'rect'>[] = [
+  { value: 'rect', label: 'Rectangle', icon: 'M2.5 3.5h11v9h-11z' },
+  { value: 'ellipse', label: 'Ellipse', icon: 'M8 3.5c3.04 0 5.5 2.01 5.5 4.5S11.04 12.5 8 12.5 2.5 10.49 2.5 8 4.96 3.5 8 3.5z' },
+  { value: 'diamond', label: 'Diamond', icon: 'M8 2.25L13.75 8 8 13.75 2.25 8z' },
+  { value: 'sticky', label: 'Sticky note', icon: 'M2.5 2.5h11V10l-3.5 3.5H2.5zM13.5 10H10v3.5' },
+  { value: 'pill', label: 'Pill', icon: 'M5.5 5h5a3 3 0 010 6h-5a3 3 0 010-6z' },
+  { value: 'parallelogram', label: 'Parallelogram', icon: 'M5.5 3.5h8l-3 9h-8z' },
+  { value: 'cylinder', label: 'Cylinder', icon: 'M3 4.5c0-1.1 2.24-2 5-2s5 .9 5 2v7c0 1.1-2.24 2-5 2s-5-.9-5-2zM3 4.5c0 1.1 2.24 2 5 2s5-.9 5-2' },
+]
 const HEADS: readonly Option<EdgeHeads>[] = [
   { value: 'none', label: 'No heads', icon: 'M2 8h12' },
   { value: 'end', label: 'One way', icon: 'M2 8h11.5M10 4.5L13.5 8 10 11.5' },
@@ -211,17 +230,19 @@ function Choice<T extends string>({
   label,
   options,
   value,
+  wide = false,
   onPick,
 }: {
   label: string
   options: readonly Option<T>[]
-  value: T
+  value: T | null
+  wide?: boolean
   onPick: (value: T) => void
 }) {
   return (
     <>
       <p className="canvas-props-label">{label}</p>
-      <div className="canvas-props-choice" role="group" aria-label={label}>
+      <div className={cx('canvas-props-choice', { 'is-wide': wide })} role="group" aria-label={label}>
         {options.map((o) => (
           <button
             key={o.value}

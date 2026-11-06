@@ -1,6 +1,9 @@
 /** Rust stores the document opaquely, so reading one back trusts nothing. */
 
+import { isNoteShape, SHAPE_SIZE, type NoteShape } from '@/features/canvas/lib/canvasShapes'
 import { fuzzyMatch } from '@/lib/palette'
+
+export { SHAPE_SIZE }
 
 export interface CanvasView {
   x: number
@@ -37,6 +40,7 @@ export interface CanvasCard {
   h?: number
   color?: CardColor
   fit?: true
+  shape?: NoteShape
 }
 
 export interface CanvasFrame {
@@ -95,6 +99,7 @@ export const MIN_CARD_HEIGHT = 80
 export const MAX_CARD_HEIGHT = 4000
 export const HTML_CARD_WIDTH = 480
 export const HTML_CARD_HEIGHT = 320
+export const MIN_SHAPE_HEIGHT = 40
 export const MAX_CARD_TEXT = 20_000
 export const MAX_HTML_TEXT = 500_000
 const STARTER_HTML = `<!doctype html>
@@ -139,7 +144,7 @@ function readView(raw: unknown): CanvasView {
 
 function readCard(raw: unknown): CanvasCard | null {
   if (!isRecord(raw)) return null
-  const { id, x, y, w, h, text, group, kind, color, fit } = raw
+  const { id, x, y, w, h, text, group, kind, color, fit, shape } = raw
   if (typeof id !== 'string' || id === '' || id.length > MAX_ID) return null
   if (!finite(x) || !finite(y) || typeof text !== 'string') return null
   const html = kind === 'html'
@@ -153,6 +158,10 @@ function readCard(raw: unknown): CanvasCard | null {
   if (typeof group === 'string' && group !== '' && group.length <= MAX_ID) card.group = group
   if (isCardColor(color)) card.color = color
   if (fit === true) card.fit = true
+  if (!html && isNoteShape(shape)) {
+    card.shape = shape
+    card.h = clamp(finite(h) ? h : SHAPE_SIZE[shape].h, MIN_SHAPE_HEIGHT, MAX_CARD_HEIGHT)
+  }
   if (html) {
     card.kind = 'html'
     card.h = clamp(finite(h) ? h : HTML_CARD_HEIGHT, MIN_CARD_HEIGHT, MAX_CARD_HEIGHT)
@@ -520,11 +529,12 @@ export function edgeGeometry(
   const dy = b.y + b.h / 2 - (a.y + a.h / 2)
   const across = Math.abs(dx) >= Math.abs(dy)
   const s = (across ? dx : dy) < 0 ? -1 : 1
+  const lean = (box: Box) => (box.slant ?? 0) / 2
   const start = across
-    ? { x: s > 0 ? a.x + a.w : a.x, y: a.y + a.h / 2 }
+    ? { x: s > 0 ? a.x + a.w - lean(a) : a.x + lean(a), y: a.y + a.h / 2 }
     : { x: a.x + a.w / 2, y: s > 0 ? a.y + a.h : a.y }
   const tip = across
-    ? { x: s > 0 ? b.x : b.x + b.w, y: b.y + b.h / 2 }
+    ? { x: s > 0 ? b.x + lean(b) : b.x + b.w - lean(b), y: b.y + b.h / 2 }
     : { x: b.x + b.w / 2, y: s > 0 ? b.y : b.y + b.h }
   const out = across ? { x: s, y: 0 } : { x: 0, y: s }
   const into = { x: -out.x, y: -out.y }
@@ -546,6 +556,8 @@ export interface Box {
   y: number
   w: number
   h: number
+  /** How far a parallelogram's sides lean; arrows meet them halfway in. */
+  slant?: number
 }
 
 export function boxBetween(ax: number, ay: number, bx: number, by: number): Box {
@@ -644,15 +656,36 @@ export function withoutFit(card: CanvasCard): CanvasCard {
   return rest
 }
 
-/** A hand resize, which ends fitting; notes take only the width. */
+/** Whether a card takes a height of its own: visuals and shaped notes do, plain notes follow their text. */
+export const hasHeight = (card: CanvasCard): boolean => card.kind === 'html' || card.shape !== undefined
+
+export const minHeightOf = (card: CanvasCard): number => (card.kind === 'html' ? MIN_CARD_HEIGHT : MIN_SHAPE_HEIGHT)
+
+/** A hand resize, which ends fitting; plain notes take only the width. */
 export function resizeCard(doc: CanvasDoc, id: string, w: number, h: number): CanvasDoc {
   const card = doc.cards.find((c) => c.id === id)
   if (!card) return doc
   const width = clamp(w, MIN_CARD_WIDTH, MAX_CARD_WIDTH)
-  const height = card.kind === 'html' ? clamp(h, MIN_CARD_HEIGHT, MAX_CARD_HEIGHT) : undefined
+  const height = hasHeight(card) ? clamp(h, minHeightOf(card), MAX_CARD_HEIGHT) : undefined
   if (card.w === width && card.h === height && !card.fit) return doc
   const next = { ...withoutFit(card), w: width, ...(height === undefined ? {} : { h: height }) }
   return { ...doc, cards: doc.cards.map((c) => (c.id === id ? next : c)) }
+}
+
+/** Shapes the picked notes: a plain note takes the shape's size, a shaped one
+ *  keeps its own; 'rect' makes them plain again. */
+export function setCardsShape(doc: CanvasDoc, ids: readonly string[], shape: NoteShape | 'rect'): CanvasDoc {
+  const picked = new Set(ids)
+  const takes = (c: CanvasCard) => picked.has(c.id) && c.kind !== 'html' && (c.shape ?? 'rect') !== shape
+  if (!doc.cards.some(takes)) return doc
+  const turn = (c: CanvasCard): CanvasCard => {
+    if (shape !== 'rect') return c.shape ? { ...c, shape } : { ...c, shape, ...SHAPE_SIZE[shape] }
+    const plain = { ...c }
+    delete plain.shape
+    delete plain.h
+    return plain
+  }
+  return { ...doc, cards: doc.cards.map((c) => (takes(c) ? turn(c) : c)) }
 }
 
 export function setCardsFit(doc: CanvasDoc, ids: readonly string[], on: boolean): CanvasDoc {

@@ -1,0 +1,71 @@
+import { useEffect, useRef } from 'react'
+
+import { typing } from '@/features/canvas/components/dom'
+
+/** What the canvas shortcuts do; read fresh on every key. */
+export interface CanvasKeyActions {
+  /** Whether cards are selected, and whether a frame or arrow is picked. */
+  selecting: () => boolean
+  picking: () => boolean
+  /** Space held down pans with a drag. */
+  hold: (on: boolean) => void
+  clear: () => void
+  remove: () => void
+  group: () => void
+  ungroup: () => void
+  frameSelection: () => void
+  selectAll: () => void
+  undo: () => void
+  redo: () => void
+}
+
+/** The canvas's keyboard shortcuts, which act unless a field has focus. */
+export function useCanvasKeys(actions: CanvasKeyActions): void {
+  const latest = useRef(actions)
+  latest.current = actions
+
+  useEffect(() => {
+    let held = false
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (typing(e.target)) return
+      const act = latest.current
+      const mod = e.metaKey || e.ctrlKey
+      const erase = e.key === 'Delete' || e.key === 'Backspace'
+      if (e.key === ' ') {
+        e.preventDefault()
+        if (!held) {
+          held = true
+          act.hold(true)
+        }
+      } else if (e.key === 'Escape') {
+        act.clear()
+      } else if (erase && (act.picking() || act.selecting())) {
+        e.preventDefault()
+        act.remove()
+      } else if (mod && e.code === 'KeyG' && act.selecting()) {
+        e.preventDefault()
+        if (e.altKey) act.frameSelection()
+        else if (e.shiftKey) act.ungroup()
+        else act.group()
+      } else if (mod && e.key.toLowerCase() === 'a') {
+        e.preventDefault()
+        act.selectAll()
+      } else if (mod && e.key.toLowerCase() === 'z') {
+        e.preventDefault()
+        if (e.shiftKey) act.redo()
+        else act.undo()
+      }
+    }
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key !== ' ') return
+      held = false
+      latest.current.hold(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keyup', onKeyUp)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keyup', onKeyUp)
+    }
+  }, [])
+}

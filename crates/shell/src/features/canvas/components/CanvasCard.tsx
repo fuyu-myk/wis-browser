@@ -2,11 +2,13 @@ import { memo, useCallback, useEffect, useRef, type PointerEvent as ReactPointer
 
 import { AiMarkdown } from '@/features/ai/components/AiMarkdown'
 import { htmlTitle, type CanvasCard } from '@/features/canvas/lib/canvas'
+import { isDrawn } from '@/features/canvas/lib/canvasShapes'
 import { SIDE_SCROLLERS } from '@/features/canvas/lib/canvasWheel'
 import { cx } from '@/lib/cx'
 import { isWebUrl } from '@/lib/url'
 
 import { HtmlFrame, HtmlPaused } from '@/features/canvas/components/CanvasHtml'
+import { ShapeOutline, ShapeText, useShapeHeight } from '@/features/canvas/components/NoteShape'
 import { transformOf } from '@/features/canvas/components/dom'
 
 export type Side = 'top' | 'right' | 'bottom' | 'left'
@@ -51,7 +53,15 @@ export const Card = memo(function Card({ card, selected, editing, live, paused, 
   const html = card.kind === 'html'
   const still = !editing && !live
   const { id } = card
-  const ref = useCallback((el: HTMLElement | null) => handlers.register(id, el), [handlers, id])
+  const root = useRef<HTMLElement | null>(null)
+  const ref = useCallback(
+    (el: HTMLElement | null) => {
+      root.current = el
+      handlers.register(id, el)
+    },
+    [handlers, id],
+  )
+  const shaped = useShapeHeight(card.shape, card.h ?? 0, editing, root)
   return (
     <div
       className={cx('canvas-card', {
@@ -59,11 +69,13 @@ export const Card = memo(function Card({ card, selected, editing, live, paused, 
         'is-selected': selected || live,
         'is-editing': editing,
         'is-live': live,
+        'is-drawn': card.shape !== undefined && isDrawn(card.shape),
       })}
       data-card={card.id}
       data-color={card.color}
+      data-shape={card.shape}
       ref={ref}
-      style={{ width: card.w, height: card.h, transform: transformOf(card.x, card.y) }}
+      style={{ width: card.w, height: html ? card.h : undefined, transform: transformOf(card.x, card.y) }}
       onPointerDown={
         still
           ? (e) => {
@@ -79,12 +91,15 @@ export const Card = memo(function Card({ card, selected, editing, live, paused, 
         else handlers.edit(card.id)
       }}
     >
+      {card.shape && shaped.height !== undefined && <ShapeOutline shape={card.shape} w={card.w} h={shaped.height} />}
       {editing ? (
         <CardEditor text={card.text} code={html} onDone={(text) => handlers.commit(card.id, text)} />
       ) : html && paused ? (
         <HtmlPaused title={htmlTitle(card.text)} />
       ) : html ? (
         <HtmlFrame html={card.text} live={live} />
+      ) : card.shape ? (
+        <ShapeText text={card.text} onOpenLink={openLink} textRef={shaped.textRef} />
       ) : (
         <AiMarkdown text={card.text} onOpenLink={openLink} />
       )}

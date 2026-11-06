@@ -140,6 +140,99 @@ body,
 .canvas-card.is-html {
   padding: 0;
 }
+.canvas-card[data-shape] {
+  display: flex;
+  align-items: center;
+  padding: 0;
+}
+.canvas-card[data-shape].is-editing {
+  display: block;
+  padding: 12px 14px;
+}
+.canvas-card[data-shape='ellipse'] {
+  border-radius: 50%;
+}
+.canvas-card[data-shape='pill'] {
+  border-radius: 999px;
+}
+.canvas-card.is-drawn,
+.canvas-card.is-drawn[data-color],
+.canvas-card.is-drawn[data-color]:not(.is-selected),
+.canvas-card.is-drawn.is-selected {
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+}
+.canvas-shape {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.canvas-shape path {
+  fill: var(--card-bg);
+  stroke: var(--card-border);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+  transition: stroke var(--edge-fade);
+}
+.canvas-card[data-color] .canvas-shape path {
+  fill: color-mix(in srgb, var(--tint) 16%, var(--card-bg));
+  stroke: color-mix(in srgb, var(--tint) 45%, var(--card-bg));
+}
+.canvas-card[data-shape='sticky'] .canvas-shape path {
+  fill: color-mix(in srgb, var(--tint, var(--c-yellow)) 28%, var(--card-bg));
+  stroke: color-mix(in srgb, var(--tint, var(--c-yellow)) 45%, var(--card-bg));
+}
+.canvas-card[data-shape='sticky'] .canvas-shape-detail {
+  fill: color-mix(in srgb, var(--tint, var(--c-yellow)) 55%, var(--card-bg));
+}
+.canvas-card[data-shape='cylinder'] .canvas-shape-detail {
+  fill: none;
+}
+.canvas-card.is-selected .canvas-shape path {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+.canvas-shape-text {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  text-align: center;
+}
+.canvas-shape-text .kb-ai-md :is(ul, ol) {
+  padding-left: 0;
+  list-style-position: inside;
+}
+[data-shape='ellipse'] > .canvas-shape-text {
+  padding: 0 15%;
+}
+[data-shape='diamond'] > .canvas-shape-text {
+  padding: 0 25%;
+}
+[data-shape='pill'] > .canvas-shape-text {
+  padding: 10px 28px;
+}
+[data-shape='parallelogram'] > .canvas-shape-text {
+  padding: 12px 36px;
+}
+[data-shape='cylinder'] > .canvas-shape-text {
+  padding: 26px 16px 14px;
+}
+[data-shape='sticky'] > .canvas-shape-text {
+  padding: 16px 18px;
+}
+[data-shape='parallelogram'] > .canvas-handle[data-side='left'] {
+  left: 7px;
+}
+[data-shape='parallelogram'] > .canvas-handle[data-side='right'] {
+  right: 7px;
+}
+.canvas-card[data-shape]:not(.is-html) .canvas-card-resize {
+  cursor: nwse-resize;
+}
 [data-color='accent'] {
   --tint: var(--accent);
 }
@@ -512,6 +605,9 @@ body,
 .canvas-layer.is-far .canvas-card > * {
   visibility: hidden;
 }
+.canvas-layer.is-far .canvas-card > .canvas-shape {
+  visibility: visible;
+}
 .canvas-layer.is-far .canvas-edge-hit {
   display: none;
 }
@@ -794,6 +890,9 @@ body,
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
+}
+.canvas-props-choice.is-wide {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 .canvas-arrange.is-on {
   border-color: var(--accent);

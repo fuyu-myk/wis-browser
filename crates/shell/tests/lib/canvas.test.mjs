@@ -670,6 +670,54 @@ describe('HTML cards', () => {
   })
 })
 
+describe('note shapes', () => {
+  const docOf = (...cards) => ({ version: 1, view: { x: 0, y: 0, k: 1 }, cards, edges: [], frames: [] })
+
+  test('a shape is kept on notes only, with a height of its own', () => {
+    const doc = canvas.parseDoc(
+      JSON.stringify(
+        docOf(
+          { ...card('a'), shape: 'diamond' },
+          { ...card('b'), shape: 'diamond', h: 90 },
+          { ...card('c'), shape: 'hexagon' },
+          { ...canvas.newHtmlCard(0, 0, 'h'), shape: 'ellipse' },
+        ),
+      ),
+    )
+    const [a, b, c, h] = doc.cards
+    assert.deepEqual([a.shape, a.h], ['diamond', canvas.SHAPE_SIZE.diamond.h])
+    assert.deepEqual([b.shape, b.h], ['diamond', 90])
+    assert.deepEqual(['shape' in c, 'h' in c], [false, false])
+    assert.equal('shape' in h, false)
+  })
+
+  test('shaping a note takes the shape size; reshaping keeps it; plain drops the height', () => {
+    const doc = docOf(card('a'), { ...canvas.newHtmlCard(0, 0, 'h') })
+    const shaped = canvas.setCardsShape(doc, ['a', 'h'], 'ellipse')
+    assert.deepEqual([shaped.cards[0].shape, shaped.cards[0].w, shaped.cards[0].h], ['ellipse', 220, 140])
+    assert.equal('shape' in shaped.cards[1], false, 'visuals take no shape')
+    const resized = canvas.resizeCard(shaped, 'a', 300, 300)
+    const reshaped = canvas.setCardsShape(resized, ['a'], 'diamond')
+    assert.deepEqual([reshaped.cards[0].w, reshaped.cards[0].h], [300, 300])
+    const plain = canvas.setCardsShape(reshaped, ['a'], 'rect')
+    assert.deepEqual(['shape' in plain.cards[0], 'h' in plain.cards[0], plain.cards[0].w], [false, false, 300])
+    assert.equal(canvas.setCardsShape(plain, ['a'], 'rect'), plain)
+  })
+
+  test('a shaped note resizes both ways, down to the shape minimum', () => {
+    const doc = canvas.setCardsShape(docOf(card('a')), ['a'], 'pill')
+    const small = canvas.resizeCard(doc, 'a', 1, 1).cards[0]
+    assert.deepEqual([small.w, small.h], [canvas.MIN_CARD_WIDTH, canvas.MIN_SHAPE_HEIGHT])
+  })
+
+  test('an arrow meets a parallelogram on its slanted sides', () => {
+    const a = { x: 0, y: 0, w: 200, h: 100, slant: 24 }
+    const b = { x: 400, y: 0, w: 200, h: 100, slant: 24 }
+    const g = canvas.edgeGeometry(a, b)
+    assert.deepEqual([g.x1, g.x2], [200 - 12, 400 + 12])
+  })
+})
+
 describe('cards that fit their content', () => {
   const fitted = (id, extra = {}) => ({ ...card(id), fit: true, ...extra })
   const docOf = (...cards) => ({ version: 1, view: { x: 0, y: 0, k: 1 }, cards, edges: [], frames: [] })

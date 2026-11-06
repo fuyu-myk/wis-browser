@@ -30,6 +30,7 @@ describe('what the panel shows', () => {
       sized: false,
       color: 'none',
       fit: false,
+      shape: 'rect',
     })
     const visual = props.propsView(doc([html('v', 0, 0)]), ids('v'), null, heightOf)
     assert.equal(visual.label, 'Visual')
@@ -86,6 +87,19 @@ describe('what the panel changes', () => {
     const down = props.setCards(d, ['a', 'b'], 'y', -40, heightOf)
     assert.deepEqual(down.cards.map((c) => c.y), [-40, 10])
     assert.equal(props.setCards(d, ['a', 'b'], 'x', 0, heightOf), d, 'no change, same document')
+  })
+
+  test('notes show their shape, and shaped notes take a height', () => {
+    const d = doc([{ ...note('a', 0, 0), shape: 'diamond', h: 180 }, note('b', 0, 300), html('v', 0, 600)])
+    const one = props.propsView(d, ids('a'), null, heightOf)
+    assert.deepEqual([one.shape, one.sized], ['diamond', true])
+    assert.equal(props.propsView(d, ids('b'), null, heightOf).shape, 'rect')
+    assert.equal(props.propsView(d, ids('a', 'b'), null, heightOf).shape, null, 'mixed')
+    assert.equal(props.propsView(d, ids('a', 'v'), null, heightOf).shape, undefined, 'visuals take no shape')
+    const tall = props.setCards(d, ['a', 'b'], 'h', 260, heightOf)
+    assert.deepEqual([tall.cards[0].h, 'h' in tall.cards[1]], [260, false])
+    const low = props.setCards(d, ['a', 'v'], 'h', 1, heightOf)
+    assert.deepEqual([low.cards[0].h, low.cards[2].h], [canvas.MIN_SHAPE_HEIGHT, canvas.MIN_CARD_HEIGHT])
   })
 
   test('fit content reads on, off or mixed across the selection', () => {

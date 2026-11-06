@@ -11,7 +11,6 @@ import {
   MAX_CARD_HEIGHT,
   MAX_CARD_WIDTH,
   MAX_COORD,
-  MIN_CARD_HEIGHT,
   MIN_CARD_WIDTH,
   moveFrames,
   renameFrame,
@@ -25,7 +24,10 @@ import {
   type CardTint,
   withColor,
   withoutFit,
+  hasHeight,
+  minHeightOf,
 } from '@/features/canvas/lib/canvas'
+import type { NoteShape } from '@/features/canvas/lib/canvasShapes'
 import { titleOf } from '@/features/canvas/lib/canvasAgent'
 
 export type Picked = { kind: 'edge' | 'frame'; id: string } | null
@@ -51,6 +53,8 @@ export type PropsView =
       color: Tint | null
       /** Whether every card fits its content, none does, or null when they differ. */
       fit: boolean | null
+      /** The notes' shape, null when they differ; undefined once a visual is among them. */
+      shape: NoteShape | 'rect' | null | undefined
     }
   | { kind: 'frame'; id: string; title: string; box: Box; color: Tint }
   | { kind: 'edge'; id: string; from: string; to: string; shape: EdgeShape; heads: EdgeHeads; label: string }
@@ -101,13 +105,20 @@ export function propsView(
     box: frameAround(boxes, 0),
     w: shared(boxes.map((b) => b.w)),
     h: shared(boxes.map((b) => b.h)),
-    sized: cards.every((c) => c.kind === 'html'),
+    sized: cards.every(hasHeight),
     color: sharedTint(cards.map((c) => c.color ?? 'none')),
     fit: fits === cards.length ? true : fits === 0 ? false : null,
+    shape: sharedShape(cards),
   }
 }
 
 const sharedTint = (tints: readonly Tint[]) => (tints.every((t) => t === tints[0]) ? tints[0] : null)
+
+function sharedShape(cards: readonly CanvasCard[]): NoteShape | 'rect' | null | undefined {
+  if (cards.some((c) => c.kind === 'html')) return undefined
+  const shapes = cards.map((c) => c.shape ?? 'rect')
+  return shapes.every((s) => s === shapes[0]) ? shapes[0] : null
+}
 
 
 export function setCardsColor(doc: CanvasDoc, ids: readonly string[], tint: string): CanvasDoc {
@@ -143,12 +154,12 @@ export function setCards(doc: CanvasDoc, ids: readonly string[], field: Field, v
       ),
     }
   }
-  const size =
-    field === 'w' ? clamp(value, MIN_CARD_WIDTH, MAX_CARD_WIDTH) : clamp(value, MIN_CARD_HEIGHT, MAX_CARD_HEIGHT)
+  const size = (c: CanvasCard) =>
+    field === 'w' ? clamp(value, MIN_CARD_WIDTH, MAX_CARD_WIDTH) : clamp(value, minHeightOf(c), MAX_CARD_HEIGHT)
   const takes = (c: CanvasCard) =>
-    picked.has(c.id) && (field === 'w' || c.kind === 'html') && (c[field] !== size || c.fit)
+    picked.has(c.id) && (field === 'w' || hasHeight(c)) && (c[field] !== size(c) || c.fit)
   if (!doc.cards.some(takes)) return doc
-  return { ...doc, cards: doc.cards.map((c) => (takes(c) ? { ...withoutFit(c), [field]: size } : c)) }
+  return { ...doc, cards: doc.cards.map((c) => (takes(c) ? { ...withoutFit(c), [field]: size(c) } : c)) }
 }
 
 /** Sets a frame's field: X and Y move it with the cards and frames it holds,

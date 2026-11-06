@@ -42,6 +42,8 @@ import {
   renameFrame,
   resizeCard,
   resizeFrame,
+  hasHeight,
+  minHeightOf,
   setCardsFit,
   setFitAll,
   tidyName,
@@ -63,13 +65,15 @@ import { Frame, type FrameHandlers } from '@/features/canvas/components/CanvasFr
 import { CanvasGroups, type GroupOutline } from '@/features/canvas/components/CanvasGroups'
 import { canvasMenuItems, CanvasMenu, type CanvasCommands } from '@/features/canvas/components/CanvasMenu'
 import { CanvasProps } from '@/features/canvas/components/CanvasProps'
-import { follow, transformOf } from '@/features/canvas/components/dom'
+import { follow, transformOf, typing } from '@/features/canvas/components/dom'
 import { noteMeasurer } from '@/features/canvas/components/noteMeasure'
 import { paintDrag, type Dragged } from '@/features/canvas/components/paintDrag'
 import { useAwakeCards } from '@/features/canvas/hooks/useAwakeCards'
 import { useCardHealth, type CardPulse } from '@/features/canvas/hooks/useCardHealth'
 import { useLiveCard } from '@/features/canvas/hooks/useLiveCard'
 import { useCardFit } from '@/features/canvas/hooks/useCardFit'
+import { useCanvasKeys } from '@/features/canvas/hooks/useCanvasKeys'
+import { slantOf } from '@/features/canvas/lib/canvasShapes'
 import { useViewGestures } from '@/features/canvas/hooks/useViewGestures'
 
 const VIEW_SETTLE_MS = 400
@@ -114,8 +118,6 @@ const NONE: Selection = new Set()
 const viewTransform = ({ x, y, k }: CanvasView) => `translate3d(${x}px,${y}px,0) scale(${k})`
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n))
 const sameSet = (a: Selection, b: Selection) => a.size === b.size && [...a].every((id) => b.has(id))
-const typing = (target: EventTarget | null) =>
-  target instanceof Element && target.closest('input, textarea') !== null
 
 export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, pulse, handle }: CanvasSurfaceProps) {
   const viewportRef = useRef<HTMLDivElement>(null)
@@ -140,10 +142,11 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, pu
     if (card.kind === 'html') return card.h ?? HTML_CARD_HEIGHT
     const height = heights.current.get(card.id)
     const shown = measuredFor.current.get(card.id)
-    if (height !== undefined && shown?.text === card.text && shown.w === card.w) return height
-    if (!layerRef.current) return estimateHeight(card)
+    const same = shown?.text === card.text && shown.w === card.w && shown.shape === card.shape && shown.h === card.h
+    if (height !== undefined && same) return height
+    if (!layerRef.current) return Math.max(card.h ?? 0, estimateHeight(card))
     measure.current ??= noteMeasurer()
-    return measure.current(layerRef.current, card.text, card.w)
+    return measure.current(layerRef.current, card.text, card.w, card.shape, card.h)
   }).current
   const edgeEls = useRef(new Map<string, SVGGraphicsElement[]>())
   const [, setLayout] = useState(0)
@@ -188,6 +191,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, pu
     y: card.y + dy,
     w: card.w,
     h: heights.current.get(card.id) ?? 0,
+    slant: slantOf(card),
   })
 
   const cardsById = new Map(doc.cards.map((c) => [c.id, c]))
@@ -219,6 +223,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, pu
     const s = sizing.current
     const sized = s && (s.kind === 'frame' ? frameEls : cardEls).current.get(s.id)
     if (s && sized) {
+      sized.dataset.sizing = ''
       sized.style.width = `${s.w}px`
       if (s.kind !== 'note') sized.style.height = `${s.h}px`
     }
@@ -305,6 +310,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, pu
       () => {
         const s = sizing.current
         sizing.current = null
+        if (s) delete (s.kind === 'frame' ? frameEls : cardEls).current.get(s.id)?.dataset.sizing
         if (s) props.current.onChange(commit(docRef.current, s.w, s.h))
       },
     )
@@ -393,51 +399,23 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, pu
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (typing(e.target)) return
-      const mod = e.metaKey || e.ctrlKey
-      const erase = e.key === 'Delete' || e.key === 'Backspace'
-      if (e.key === ' ') {
-        e.preventDefault()
-        if (!spaceHeld.current) {
-          spaceHeld.current = true
-          setPanning(true)
-        }
-      } else if (e.key === 'Escape') {
-        select(NONE)
-        setPicked(null)
-        setLive(null)
-      } else if (erase && (pickedRef.current !== null || selectedRef.current.size > 0)) {
-        e.preventDefault()
-        commands.remove()
-      } else if (mod && e.code === 'KeyG' && selectedRef.current.size > 0) {
-        e.preventDefault()
-        if (e.altKey) commands.frameSelection()
-        else if (e.shiftKey) commands.ungroup()
-        else commands.group()
-      } else if (mod && e.key.toLowerCase() === 'a') {
-        e.preventDefault()
-        select(new Set(docRef.current.cards.map((c) => c.id)))
-      } else if (mod && e.key.toLowerCase() === 'z') {
-        e.preventDefault()
-        if (e.shiftKey) props.current.onRedo()
-        else props.current.onUndo()
-      }
-    }
-    const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key === ' ') {
-        spaceHeld.current = false
-        setPanning(false)
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    window.addEventListener('keyup', onKeyUp)
-    return () => {
-      window.removeEventListener('keydown', onKeyDown)
-      window.removeEventListener('keyup', onKeyUp)
-    }
-  }, [commands, setLive])
+  useCanvasKeys({
+    selecting: () => selectedRef.current.size > 0,
+    picking: () => pickedRef.current !== null,
+    hold(on) {
+      spaceHeld.current = on
+      setPanning(on)
+    },
+    clear() {
+      select(NONE)
+      setPicked(null)
+      setLive(null)
+    },
+    ...commands,
+    selectAll: () => select(new Set(docRef.current.cards.map((c) => c.id))),
+    undo: () => props.current.onUndo(),
+    redo: () => props.current.onRedo(),
+  })
 
   const liveCard = live === null ? undefined : cardsById.get(live)
   const liveGone = live !== null && (!liveCard || paused(liveCard))
@@ -619,9 +597,10 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, pu
       e.stopPropagation()
       setLive(null)
       select(new Set([target.id]))
-      const box = { id: target.id, w: target.w, h: target.h ?? HTML_CARD_HEIGHT }
-      const kind = target.kind === 'html' ? 'card' : 'note'
-      resizeFrom(e, box, kind, CARD_LIMITS, (doc, w, h) => resizeCard(doc, target.id, w, h))
+      const box = { id: target.id, w: target.w, h: heightOf(target) }
+      const kind = hasHeight(target) ? 'card' : 'note'
+      const limits = { ...CARD_LIMITS, minH: minHeightOf(target) }
+      resizeFrom(e, box, kind, limits, (doc, w, h) => resizeCard(doc, target.id, w, h))
     },
     fit(id) {
       if (docRef.current.cards.some((c) => c.id === id && c.fit)) refit(id)
