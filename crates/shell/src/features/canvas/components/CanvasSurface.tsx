@@ -43,6 +43,7 @@ import {
   resizeCard,
   resizeFrame,
   setCardsFit,
+  setFitAll,
   tidyName,
   toCanvas,
   ungroupCards,
@@ -331,6 +332,9 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, pu
     },
     newFrame(at) {
       placeFrame({ x: at.x, y: at.y, w: NEW_FRAME_W, h: NEW_FRAME_H })
+    },
+    fitAll() {
+      props.current.onChange(setFitAll(docRef.current, !docRef.current.fitAll))
     },
     newCard(at) {
       select(NONE)
@@ -778,6 +782,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, pu
               ungroup: canUngroup(doc, selected),
               frame: selected.size > 0,
               remove: selected.size > 0 || picked !== null,
+              fitAll: doc.fitAll === true,
             },
             commands,
             menu.html,

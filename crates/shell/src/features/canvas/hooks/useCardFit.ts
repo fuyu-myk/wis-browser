@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, type MutableRefObject } from 'react'
 
 import { growCard, HTML_CARD_HEIGHT, type CanvasCard, type CanvasDoc } from '@/features/canvas/lib/canvas'
-import { FREE_GUARD, growth, readSizeReport, type FitGuard, type SizeReport } from '@/features/canvas/lib/canvasFit'
+import { FREE_GUARD, growth, holdGrown, readSizeReport, type FitGuard, type SizeReport } from '@/features/canvas/lib/canvasFit'
 import { SIDE_SCROLLERS } from '@/features/canvas/lib/canvasWheel'
 
 /** How far a drawn note's content reaches past its width. */
@@ -77,6 +77,11 @@ export function useCardFit(
   const fitOne = (current: CanvasDoc, card: CanvasCard): CanvasDoc =>
     !card.fit ? current : card.kind === 'html' ? grown(current, card.id) : fitNote(current, card)
 
+  const drawnHeight = (card: CanvasCard) =>
+    card.kind === 'html' ? (card.h ?? HTML_CARD_HEIGHT) : (cardEls.current.get(card.id)?.offsetHeight ?? 0)
+  const grow = (update: (current: CanvasDoc) => CanvasDoc) =>
+    fit.current((current) => holdGrown(current, update(current), drawnHeight))
+
   const forget = (id: string) => {
     fitted.current.delete(id)
     guards.current.delete(id)
@@ -89,7 +94,7 @@ export function useCardFit(
     const fitting = new Set(doc.cards.filter((c) => c.fit).map((c) => c.id))
     for (const id of reports.current.keys()) if (!present.has(id)) reports.current.delete(id)
     for (const id of [...guards.current.keys(), ...fitted.current.keys()]) if (!fitting.has(id)) forget(id)
-    if (fitting.size > 0) fit.current((current) => current.cards.reduce(fitOne, current))
+    if (fitting.size > 0) grow((current) => current.cards.reduce(fitOne, current))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc, cardEls])
 
@@ -113,7 +118,7 @@ export function useCardFit(
       const shown = id === null ? undefined : docRef.current.cards.find((c) => c.id === id)
       if (!report || !shown) return
       reports.current.set(shown.id, { report, w: shown.w, h: shown.h ?? HTML_CARD_HEIGHT, used: false })
-      fit.current((current) => grown(current, shown.id))
+      grow((current) => grown(current, shown.id))
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
@@ -122,7 +127,7 @@ export function useCardFit(
 
   return useCallback((id: string) => {
     forget(id)
-    fit.current((current) => {
+    grow((current) => {
       const card = current.cards.find((c) => c.id === id)
       return card ? fitOne(current, card) : current
     })

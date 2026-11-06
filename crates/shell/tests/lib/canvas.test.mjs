@@ -706,6 +706,37 @@ describe('cards that fit their content', () => {
     assert.equal('fit' in canvas.resizeCard(doc, 'h', 600, 400).cards[1], false)
   })
 
+  test('fit all is kept only when on', () => {
+    const on = canvas.parseDoc(JSON.stringify({ ...docOf(card('a')), fitAll: true }))
+    const odd = canvas.parseDoc(JSON.stringify({ ...docOf(card('a')), fitAll: 1 }))
+    assert.deepEqual([on.fitAll, 'fitAll' in odd], [true, false])
+  })
+
+  test('fit all switches every card at once, and a no-op keeps the document', () => {
+    const doc = docOf(card('a'), fitted('b'))
+    const on = canvas.setFitAll(doc, true)
+    assert.equal(on.fitAll, true)
+    assert.deepEqual(
+      on.cards.map((c) => c.fit),
+      [true, true],
+    )
+    assert.equal(canvas.setFitAll(on, true), on)
+    const off = canvas.setFitAll(on, false)
+    assert.equal('fitAll' in off, false)
+    assert.deepEqual(
+      off.cards.map((c) => 'fit' in c),
+      [false, false],
+    )
+    const plain = docOf(card('a'))
+    assert.equal(canvas.setFitAll(plain, false), plain)
+  })
+
+  test('cards added while fit all is on start fitted', () => {
+    const on = canvas.setFitAll(docOf(), true)
+    assert.equal(canvas.addCard(on, card('new')).cards[0].fit, true)
+    assert.equal('fit' in canvas.addCard(docOf(), card('new')).cards[0], false)
+  })
+
   test('growing only widens or heightens a card that fits, within limits', () => {
     const html = { ...canvas.newHtmlCard(0, 0, 'h'), fit: true }
     const doc = docOf(fitted('n'), html, card('plain'))

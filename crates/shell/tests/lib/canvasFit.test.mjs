@@ -3,7 +3,8 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import { FREE_GUARD, growth, readSizeReport } from '../../src/features/canvas/lib/canvasFit.ts'
+import * as canvas from '../../src/features/canvas/lib/canvas.ts'
+import { FREE_GUARD, growth, holdGrown, readSizeReport } from '../../src/features/canvas/lib/canvasFit.ts'
 
 const report = (w, h, vw = 478, vh = 318) => ({ w, h, vw, vh })
 
@@ -67,5 +68,41 @@ describe('growing to fit', () => {
     assert.deepEqual([after.dw, after.dh], [0, 0])
     const wider = growth(report(560, 350, 500, 334), after.guard)
     assert.deepEqual([wider.dw, wider.dh], [60, 0])
+  })
+})
+
+describe('frames while fit all is on', () => {
+  const frame = { id: 'f', x: 0, y: 0, w: 400, h: 300, title: 'F' }
+  const inside = { id: 'v', x: 40, y: 40, w: 200, h: 200, kind: 'html', text: '', fit: true }
+  const outside = { id: 'o', x: 900, y: 900, w: 200, h: 200, kind: 'html', text: '', fit: true }
+  const docOf = (cards, fitAll = true) => ({
+    version: 1,
+    view: { x: 0, y: 0, k: 1 },
+    cards,
+    edges: [],
+    frames: [frame],
+    ...(fitAll ? { fitAll: true } : {}),
+  })
+  const heightOf = (c) => c.h
+
+  test('a frame grows to keep holding a card that grew past it', () => {
+    const before = docOf([inside])
+    const after = { ...before, cards: [{ ...inside, w: 500, h: 600 }] }
+    const held = holdGrown(before, after, heightOf).frames[0]
+    assert.deepEqual([held.w, held.h], [40 + 500 + canvas.FRAME_PAD, 40 + 600 + canvas.FRAME_PAD])
+  })
+
+  test('frames stay as they are without fit all, or for cards they do not hold', () => {
+    const before = docOf([inside], false)
+    const after = { ...before, cards: [{ ...inside, w: 500, h: 600 }] }
+    assert.equal(holdGrown(before, after, heightOf), after)
+    const away = docOf([outside])
+    const grownAway = { ...away, cards: [{ ...outside, w: 900 }] }
+    assert.equal(holdGrown(away, grownAway, heightOf).frames, away.frames)
+  })
+
+  test('nothing grown leaves the document alone', () => {
+    const doc = docOf([inside])
+    assert.equal(holdGrown(doc, doc, heightOf), doc)
   })
 })

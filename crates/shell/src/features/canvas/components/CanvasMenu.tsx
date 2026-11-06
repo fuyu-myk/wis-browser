@@ -12,6 +12,7 @@ export interface MenuItem {
   disabled?: boolean
   danger?: boolean
   divided?: boolean
+  checked?: boolean
 }
 
 interface CanvasMenuProps {
@@ -29,6 +30,7 @@ export interface CanvasCommands {
   group: () => void
   ungroup: () => void
   frameSelection: () => void
+  fitAll: () => void
   remove: () => void
 }
 
@@ -46,7 +48,7 @@ const hint = (accel: string) => ({
 
 export function canvasMenuItems(
   at: Point,
-  can: { group: boolean; ungroup: boolean; frame: boolean; remove: boolean },
+  can: { group: boolean; ungroup: boolean; frame: boolean; remove: boolean; fitAll: boolean },
   commands: CanvasCommands,
   html?: string,
 ): MenuItem[] {
@@ -58,6 +60,7 @@ export function canvasMenuItems(
     { label: 'Group', ...hint('Cmd+G'), disabled: !can.group, run: commands.group, divided: true },
     { label: 'Ungroup', ...hint('Cmd+Shift+G'), disabled: !can.ungroup, run: commands.ungroup },
     { label: 'Frame selection', ...hint('Cmd+Alt+G'), disabled: !can.frame, run: commands.frameSelection },
+    { label: 'Fit all to content', checked: can.fitAll, run: commands.fitAll, divided: true },
     { label: 'Delete', ...hint('Backspace'), disabled: !can.remove, danger: true, divided: true, run: commands.remove },
   ]
 }
@@ -107,7 +110,8 @@ export function CanvasMenu({ x, y, items, onClose }: CanvasMenuProps) {
           {item.divided && <hr />}
           <button
             type="button"
-            role="menuitem"
+            role={item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
+            aria-checked={item.checked}
             className={cx({ 'is-danger': item.danger })}
             disabled={item.disabled}
             aria-keyshortcuts={item.keys}
@@ -118,6 +122,11 @@ export function CanvasMenu({ x, y, items, onClose }: CanvasMenuProps) {
           >
             {item.label}
             {item.shortcut && <kbd>{item.shortcut}</kbd>}
+            {item.checked && (
+              <svg className="canvas-menu-tick" viewBox="0 0 16 16" aria-hidden>
+                <path d="M3.5 8.5l3 3 6-7" />
+              </svg>
+            )}
           </button>
         </Fragment>
       ))}

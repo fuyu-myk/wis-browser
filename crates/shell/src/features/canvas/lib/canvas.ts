@@ -77,6 +77,7 @@ export interface CanvasDoc {
   cards: CanvasCard[]
   edges: CanvasEdge[]
   frames: CanvasFrame[]
+  fitAll?: true
 }
 
 export interface CanvasSummary {
@@ -182,6 +183,7 @@ export function parseDoc(text: string): CanvasDoc {
     cards,
     edges: readEdges(raw.edges, seen),
     frames: readFrames(raw.frames),
+    ...(raw.fitAll === true ? { fitAll: true } : {}),
   }
 }
 
@@ -237,7 +239,7 @@ export function serializeDoc(doc: CanvasDoc): string {
 }
 
 export function addCard(doc: CanvasDoc, card: CanvasCard): CanvasDoc {
-  return { ...doc, cards: [...doc.cards, card] }
+  return { ...doc, cards: [...doc.cards, doc.fitAll ? { ...card, fit: true } : card] }
 }
 
 export function updateCard(
@@ -659,6 +661,20 @@ export function setCardsFit(doc: CanvasDoc, ids: readonly string[], on: boolean)
   if (!doc.cards.some(takes)) return doc
   const turn = (c: CanvasCard): CanvasCard => (on ? { ...c, fit: true } : withoutFit(c))
   return { ...doc, cards: doc.cards.map((c) => (takes(c) ? turn(c) : c)) }
+}
+
+/** Fit all to content: on fits every card, off clears every card's fit. */
+export function setFitAll(doc: CanvasDoc, on: boolean): CanvasDoc {
+  const switched = setCardsFit(
+    doc,
+    doc.cards.map((c) => c.id),
+    on,
+  )
+  if (!!doc.fitAll === on) return switched
+  if (on) return { ...switched, fitAll: true }
+  const rest = { ...switched }
+  delete rest.fitAll
+  return rest
 }
 
 /** Grows a card that fits its content to at least this size; notes take only the width. */

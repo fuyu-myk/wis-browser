@@ -1010,6 +1010,17 @@ body,
   color: var(--text-muted);
   font: 12px var(--font-sans);
 }
+.canvas-menu-tick {
+  width: 14px;
+  height: 14px;
+  margin-left: auto;
+  padding-left: 24px;
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .canvas-menu hr {
   height: 1px;
   margin: 4px 6px;

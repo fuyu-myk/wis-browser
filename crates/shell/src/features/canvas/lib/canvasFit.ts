@@ -1,5 +1,8 @@
 // Growing an HTML card set to fit its content.
 
+import type { Box, CanvasCard, CanvasDoc } from '@/features/canvas/lib/canvas'
+import { fitFrames } from '@/features/canvas/lib/canvasLayout'
+
 export interface SizeReport {
   w: number
   h: number
@@ -58,4 +61,22 @@ export function growth(report: SizeReport, guard: FitGuard): { dw: number; dh: n
       stuckH: down.stuck,
     },
   }
+}
+
+/** With fit all on, frames grow to keep holding the cards that grew between
+ *  `before` and `after`. */
+export function holdGrown(before: CanvasDoc, after: CanvasDoc, heightOf: (card: CanvasCard) => number): CanvasDoc {
+  if (!after.fitAll || before === after) return after
+  const was = new Map(before.cards.map((c) => [c.id, c]))
+  const grown = new Map<string, Box>()
+  const placed: (Box & { id: string })[] = []
+  for (const card of after.cards) {
+    const old = was.get(card.id)
+    if (!old || (old.w === card.w && old.h === card.h)) continue
+    grown.set(card.id, { x: card.x, y: card.y, w: card.w, h: heightOf(card) })
+    placed.push({ id: old.id, x: old.x, y: old.y, w: old.w, h: heightOf(old) })
+  }
+  if (grown.size === 0) return after
+  const frames = fitFrames(after.frames, placed, grown)
+  return frames === after.frames ? after : { ...after, frames: [...frames] }
 }
