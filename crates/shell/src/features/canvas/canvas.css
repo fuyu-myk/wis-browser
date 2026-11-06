@@ -1593,6 +1593,23 @@ body,
   border: 1px solid var(--border);
   border-radius: 8px;
 }
+.canvas-card .kb-ai-md-pre,
+.canvas-card .kb-ai-md-tablewrap {
+  overflow-y: hidden;
+}
+.canvas-card .kb-ai-md-pre::-webkit-scrollbar,
+.canvas-card .kb-ai-md-tablewrap::-webkit-scrollbar {
+  height: 6px;
+}
+.canvas-card .kb-ai-md-pre::-webkit-scrollbar-track,
+.canvas-card .kb-ai-md-tablewrap::-webkit-scrollbar-track {
+  margin: 0 8px;
+}
+.canvas-card .kb-ai-md-pre::-webkit-scrollbar-thumb,
+.canvas-card .kb-ai-md-tablewrap::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: var(--border-strong);
+}
 .kb-ai-md table {
   min-width: 100%;
   border-collapse: collapse;

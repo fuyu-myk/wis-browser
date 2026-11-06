@@ -1,8 +1,14 @@
 import { useEffect, useRef, type MutableRefObject, type RefObject } from 'react'
 
 import { zoomAt, type CanvasView } from '@/features/canvas/lib/canvas'
+import { gestureLatch, scrolledTo, scrollsBlock, SIDE_SCROLLERS, type SideScroll } from '@/features/canvas/lib/canvasWheel'
 
 const LINE_PX = 16
+
+/** The block a gesture scrolls, with its position kept fractional. */
+interface BlockScroll extends SideScroll {
+  block: HTMLElement
+}
 
 interface GestureEvent extends UIEvent {
   scale: number
@@ -25,14 +31,30 @@ export function useViewGestures(
       const rect = el.getBoundingClientRect()
       return { x: clientX - rect.left, y: clientY - rect.top }
     }
+    let latch = gestureLatch<BlockScroll>()
+    const blockUnder = (target: EventTarget | null, dx: number, dy: number): BlockScroll | null => {
+      const block = target instanceof Element ? target.closest<HTMLElement>(SIDE_SCROLLERS) : null
+      if (!block) return null
+      const at = { left: block.scrollLeft, room: block.scrollWidth - block.clientWidth }
+      return scrollsBlock(dx, dy, at) ? { block, ...at } : null
+    }
     const onWheel = (e: WheelEvent) => {
       if (!e.ctrlKey && (e.target as Element).closest('textarea')) return
       e.preventDefault()
       const scale = e.deltaMode === 1 ? LINE_PX : 1
+      const dx = e.deltaX * scale
+      const dy = e.deltaY * scale
+      if (e.ctrlKey) latch = gestureLatch<BlockScroll>()
+      const scrolling = e.ctrlKey ? null : latch(e.timeStamp, () => blockUnder(e.target, dx, dy))
+      if (scrolling) {
+        scrolling.left = scrolledTo(scrolling, dx, view.current.k)
+        scrolling.block.scrollLeft = scrolling.left
+        return
+      }
       const p = local(e.clientX, e.clientY)
       view.current = e.ctrlKey
-        ? zoomAt(view.current, p.x, p.y, Math.exp(-e.deltaY * scale * 0.01))
-        : { ...view.current, x: view.current.x - e.deltaX * scale, y: view.current.y - e.deltaY * scale }
+        ? zoomAt(view.current, p.x, p.y, Math.exp(-dy * 0.01))
+        : { ...view.current, x: view.current.x - dx, y: view.current.y - dy }
       onMoved.current()
     }
     let pinch = 1

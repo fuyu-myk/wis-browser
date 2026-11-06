@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useRef, type PointerEvent as ReactPointer
 
 import { AiMarkdown } from '@/features/ai/components/AiMarkdown'
 import { htmlTitle, type CanvasCard } from '@/features/canvas/lib/canvas'
+import { SIDE_SCROLLERS } from '@/features/canvas/lib/canvasWheel'
 import { cx } from '@/lib/cx'
 import { isWebUrl } from '@/lib/url'
 
@@ -35,6 +36,16 @@ function openLink(href: string) {
   if (isWebUrl(href)) window.open(href, '_blank', 'noopener,noreferrer')
 }
 
+function onBlockScrollbar(e: ReactPointerEvent<HTMLElement>): boolean {
+  const el = e.target
+  return (
+    el instanceof HTMLElement &&
+    el.matches(SIDE_SCROLLERS) &&
+    el.scrollWidth > el.clientWidth &&
+    e.nativeEvent.offsetY >= el.clientHeight
+  )
+}
+
 export const Card = memo(function Card({ card, selected, editing, live, paused, handlers }: CardProps) {
   const html = card.kind === 'html'
   const still = !editing && !live
@@ -52,7 +63,14 @@ export const Card = memo(function Card({ card, selected, editing, live, paused, 
       data-color={card.color}
       ref={ref}
       style={{ width: card.w, height: card.h, transform: transformOf(card.x, card.y) }}
-      onPointerDown={still ? (e) => handlers.down(card, e) : undefined}
+      onPointerDown={
+        still
+          ? (e) => {
+              if (onBlockScrollbar(e)) e.stopPropagation()
+              else handlers.down(card, e)
+            }
+          : undefined
+      }
       onDoubleClick={(e) => {
         e.stopPropagation()
         if (!still) return
