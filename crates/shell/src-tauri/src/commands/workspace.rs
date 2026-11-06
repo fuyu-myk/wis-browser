@@ -63,7 +63,17 @@ pub async fn delete_workspace(
         .workspace(id)
         .is_ok_and(|w| w.ephemeral);
 
-    mutate_unit_immediate(&app, &state, |s| s.with_workspace_removed(id)).await?;
+    let window = crate::chrome::multi_window::window_showing(&app, &state, id);
+    let home = mutate_with(&app, &state, Persist::Immediate, |s| {
+        let occupied = state.occupied_workspaces();
+        crate::chrome::multi_window::removal(s, id, window.is_some(), &occupied)
+    })
+    .await?;
+    if let (Some(label), Some(home)) = (window, home) {
+        if state.window_workspace(&label) == Some(id) {
+            state.set_window_workspace(&label, home);
+        }
+    }
     crate::protection::private_store::release(&app, id);
     crate::protection::uncloak::forget_workspace(&state, id);
 

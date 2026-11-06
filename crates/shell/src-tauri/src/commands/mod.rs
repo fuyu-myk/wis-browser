@@ -338,9 +338,9 @@ pub(crate) async fn note_in_page_navigation(
 /// global primary. `snapshot` is a fresh local clone, so this is a view override
 /// rather than a shared mutation.
 ///
-/// Self-heals: an unbound window, or one whose workspace was deleted out from
-/// under it, keeps the persisted primary (which `with_workspace_removed` already
-/// reassigned to a live one).
+/// Self-heals: an unbound window, or one whose workspace is gone, shows the
+/// persisted primary. `delete_workspace` makes that primary the deleted
+/// workspace's new home and then rebinds its window (`multi_window::rehome`).
 #[tauri::command]
 pub async fn get_browser_state(
     window: tauri::Window,

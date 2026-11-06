@@ -12,6 +12,7 @@
 //! `getCurrentWindow()` and routes tab/overlay/peek/widget creation to that
 //! window, so a freshly opened window behaves exactly like `main` over its own workspace.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use tauri::utils::config::WindowEffectsConfig;
@@ -357,4 +358,185 @@ pub async fn free_workspaces(state: State<'_, AppState>) -> WisResult<Vec<wis_co
         .filter(|w| !w.ephemeral && !occupied.contains(&w.id))
         .cloned()
         .collect())
+}
+
+/// The workspace a window goes to when the one it shows is deleted, read from
+/// the state after the removal: the primary unless another window shows it,
+/// else the first workspace no window shows. Private workspaces are never
+/// taken; `None` means every workspace is in another window.
+pub(crate) fn rehome_target(
+    after: &wis_core::BrowserState,
+    occupied: &HashSet<WorkspaceId>,
+) -> Option<WorkspaceId> {
+    let free = |w: &&wis_core::Workspace| !w.ephemeral && !occupied.contains(&w.id);
+    after
+        .workspaces
+        .iter()
+        .filter(free)
+        .find(|w| w.id == after.active_workspace_id)
+        .or_else(|| after.workspaces.iter().find(free))
+        .map(|w| w.id)
+}
+
+/// Where the window showing a deleted workspace goes, applied to the state
+/// after the removal: `rehome_target`, else a new empty workspace, private
+/// when the deleted one was.
+pub(crate) fn rehome(
+    after: wis_core::BrowserState,
+    private: bool,
+    occupied: &HashSet<WorkspaceId>,
+) -> WisResult<(wis_core::BrowserState, WorkspaceId)> {
+    if let Some(home) = rehome_target(&after, occupied) {
+        return Ok((after, home));
+    }
+    let (next, workspace) = if private {
+        after.with_new_private_workspace("Private".into(), AccentColor::Ink)
+    } else {
+        after.with_new_workspace("New Space".into(), AccentColor::Primary)
+    };
+    let (next, _) = next.with_new_tab(workspace.id, "about:blank")?;
+    Ok((next, workspace.id))
+}
+
+/// Deleting `id`: the state after the removal and, when a window shows it,
+/// that window's new home, made the primary so the window's fallback shows it
+/// until the window is rebound.
+pub(crate) fn removal(
+    s: &wis_core::BrowserState,
+    id: WorkspaceId,
+    has_window: bool,
+    occupied: &HashSet<WorkspaceId>,
+) -> WisResult<(wis_core::BrowserState, Option<WorkspaceId>)> {
+    let private = s.workspace(id).is_ok_and(|w| w.ephemeral);
+    let next = s.with_workspace_removed(id)?;
+    if !has_window {
+        return Ok((next, None));
+    }
+    let (next, home) = rehome(next, private, occupied)?;
+    Ok((next.with_active_workspace(home)?, Some(home)))
+}
+
+/// The open window showing `id`. A binding left by a window that has closed
+/// is dropped, so it can never claim a new home.
+pub(crate) fn window_showing(app: &AppHandle, state: &AppState, id: WorkspaceId) -> Option<String> {
+    let label = state.window_for_workspace(id)?;
+    if app.get_window(&label).is_some() {
+        return Some(label);
+    }
+    state.clear_window_workspace(&label);
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use wis_core::{AccentColor, BrowserState};
+
+    use super::{rehome, rehome_target, removal};
+
+    fn three_workspaces() -> (BrowserState, [wis_core::WorkspaceId; 3]) {
+        let state = BrowserState::new_with_defaults();
+        let first = state.active_workspace_id;
+        let (state, second) = state.with_new_workspace("Second".into(), AccentColor::Mint);
+        let (state, third) = state.with_new_workspace("Third".into(), AccentColor::Rose);
+        (state, [first, second.id, third.id])
+    }
+
+    #[test]
+    fn a_window_whose_workspace_is_deleted_takes_the_primary_when_free() {
+        let (state, [first, second, _]) = three_workspaces();
+        let after = state.with_workspace_removed(second).unwrap();
+        assert_eq!(rehome_target(&after, &HashSet::from([second])), Some(first));
+    }
+
+    #[test]
+    fn it_never_takes_a_workspace_another_window_shows() {
+        let (state, [first, second, third]) = three_workspaces();
+        let after = state.with_workspace_removed(second).unwrap();
+        let occupied = HashSet::from([first, second]);
+        assert_eq!(rehome_target(&after, &occupied), Some(third));
+    }
+
+    #[test]
+    fn it_never_takes_a_private_workspace() {
+        let state = BrowserState::new_with_defaults();
+        let first = state.active_workspace_id;
+        let (state, private) = state.with_new_private_workspace("Private".into(), AccentColor::Ink);
+        let (state, doomed) = state.with_new_workspace("Doomed".into(), AccentColor::Sun);
+        let after = state.with_workspace_removed(doomed.id).unwrap();
+        let occupied = HashSet::from([first, doomed.id]);
+        assert_eq!(rehome_target(&after, &occupied), None);
+        let after = after.with_active_workspace(private.id).unwrap();
+        assert_eq!(
+            rehome_target(&after, &HashSet::from([doomed.id])),
+            Some(first)
+        );
+    }
+
+    #[test]
+    fn it_has_nowhere_to_go_when_every_workspace_has_a_window() {
+        let (state, [first, second, third]) = three_workspaces();
+        let after = state.with_workspace_removed(second).unwrap();
+        let occupied = HashSet::from([first, second, third]);
+        assert_eq!(rehome_target(&after, &occupied), None);
+    }
+
+    #[test]
+    fn the_primary_wins_over_an_earlier_free_workspace() {
+        let (state, [_, second, third]) = three_workspaces();
+        let state = state.with_active_workspace(third).unwrap();
+        let after = state.with_workspace_removed(second).unwrap();
+        assert_eq!(rehome_target(&after, &HashSet::from([second])), Some(third));
+    }
+
+    #[test]
+    fn a_full_house_gets_a_new_empty_workspace() {
+        let (state, [first, second, third]) = three_workspaces();
+        let after = state.with_workspace_removed(second).unwrap();
+        let occupied = HashSet::from([first, second, third]);
+        let (next, home) = rehome(after, false, &occupied).unwrap();
+        let workspace = next.workspace(home).unwrap();
+        assert!(!workspace.ephemeral);
+        assert_eq!(workspace.tab_order.len(), 1);
+        assert_eq!(next.workspaces.len(), 3);
+    }
+
+    #[test]
+    fn a_private_window_with_nowhere_to_go_stays_private() {
+        let (state, [first, second, third]) = three_workspaces();
+        let after = state.with_workspace_removed(second).unwrap();
+        let occupied = HashSet::from([first, second, third]);
+        let (next, home) = rehome(after, true, &occupied).unwrap();
+        assert!(next.workspace(home).unwrap().ephemeral);
+    }
+
+    #[test]
+    fn a_free_workspace_is_taken_without_creating_one() {
+        let (state, [first, second, _]) = three_workspaces();
+        let after = state.with_workspace_removed(second).unwrap();
+        let (next, home) = rehome(after, false, &HashSet::from([second])).unwrap();
+        assert_eq!(home, first);
+        assert_eq!(next.workspaces.len(), 2);
+    }
+
+    #[test]
+    fn deleting_a_shown_workspace_makes_its_window_s_new_home_the_primary() {
+        let (state, [first, second, third]) = three_workspaces();
+        let state = state.with_active_workspace(second).unwrap();
+        let occupied = HashSet::from([first, second]);
+        let (next, home) = removal(&state, second, true, &occupied).unwrap();
+        assert_eq!(home, Some(third));
+        assert_eq!(next.active_workspace_id, third);
+        assert!(next.workspace(second).is_err());
+    }
+
+    #[test]
+    fn deleting_a_workspace_no_window_shows_moves_nothing() {
+        let (state, [first, second, _]) = three_workspaces();
+        let (next, home) = removal(&state, second, false, &HashSet::from([first])).unwrap();
+        assert_eq!(home, None);
+        assert_eq!(next.active_workspace_id, first);
+        assert!(next.workspace(second).is_err());
+    }
 }
