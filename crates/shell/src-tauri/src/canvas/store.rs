@@ -238,6 +238,13 @@ impl CanvasMemory {
         self.pending.retain(|(owner, _), _| *owner != workspace);
     }
 
+    pub fn private_docs(&self, workspace: WorkspaceId) -> impl Iterator<Item = &str> {
+        self.private
+            .values()
+            .filter(move |canvas| canvas.workspace_id == workspace)
+            .map(|canvas| canvas.doc.as_str())
+    }
+
     fn private_canvas(&mut self, tab: CanvasTab, id: CanvasId) -> WisResult<&mut CanvasRecord> {
         self.private
             .get_mut(&id)

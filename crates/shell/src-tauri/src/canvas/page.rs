@@ -120,10 +120,17 @@ fn ground_of(label: &str) -> Ground {
         .copied()
         .unwrap_or_default()
 }
-static WORKER: OnceLock<tokio::sync::mpsc::Sender<(String, String)>> = OnceLock::new();
+static WORKER: OnceLock<tokio::sync::mpsc::Sender<Job>> = OnceLock::new();
 /// Set when a request removed Recently closed rows, for the worker to announce.
 static CLOSED_TABS_CHANGED: AtomicBool = AtomicBool::new(false);
 const QUEUE: usize = 32;
+
+/// The worker's queue: page messages, and closed private canvas tabs, whose
+/// images are trimmed after any message still on its way.
+enum Job {
+    Message { label: String, text: String },
+    Closed(wis_core::WorkspaceId),
+}
 
 /// The side a canvas's props panel takes: away from the sidebar, or from the
 /// rail in the top-tabs layout.
@@ -221,14 +228,19 @@ pub fn register(label: &str, tab: CanvasTab) {
 
 /// Also writes what the tab saved.
 pub fn forget(app: &AppHandle, label: &str) {
-    let known = TABS
-        .lock()
-        .expect("canvas tabs poisoned")
-        .remove(label)
-        .is_some();
+    let known = TABS.lock().expect("canvas tabs poisoned").remove(label);
     #[cfg(any(target_os = "linux", windows))]
     seal::forget(label);
-    if known {
+    if let Some(tab) = known {
+        if tab.ephemeral {
+            let closed = Job::Closed(tab.workspace);
+            tauri::async_runtime::spawn(async move {
+                let Some(worker) = WORKER.get() else { return };
+                if worker.send(closed).await.is_err() {
+                    log::warn!("the canvas worker stopped before freeing private images");
+                }
+            });
+        }
         crate::canvas::dictation::forget(app, label);
         let mut health = HEALTH.lock().expect("canvas health poisoned");
         health.closed(label, chrono::Utc::now().timestamp_millis());
@@ -310,6 +322,26 @@ pub fn quit(app: &AppHandle) {
     }
 }
 
+/// Used once no canvas tab of a private workspace is open.
+fn free_private_images(workspace: wis_core::WorkspaceId) {
+    let open = TABS
+        .lock()
+        .expect("canvas tabs poisoned")
+        .values()
+        .any(|tab| tab.workspace == workspace);
+    if open {
+        return;
+    }
+
+    let memory = MEMORY.lock().expect("canvas memory poisoned");
+    let mut named = std::collections::HashSet::new();
+    for doc in memory.private_docs(workspace) {
+        images::named_ids(doc, &mut named);
+    }
+
+    images::keep_private(workspace, &named);
+}
+
 fn tab_for(label: &str) -> Option<CanvasTab> {
     TABS.lock()
         .expect("canvas tabs poisoned")
@@ -355,7 +387,7 @@ fn flush_soon(app: &AppHandle) {
 }
 
 pub fn start(app: AppHandle) {
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<(String, String)>(QUEUE);
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<Job>(QUEUE);
     if WORKER.set(tx).is_err() {
         return;
     }
@@ -383,7 +415,17 @@ pub fn start(app: AppHandle) {
 
     let worker_app = app.clone();
     tauri::async_runtime::spawn(async move {
-        while let Some((label, text)) = rx.recv().await {
+        while let Some(job) = rx.recv().await {
+            let (label, text) = match job {
+                Job::Message { label, text } => (label, text),
+                Job::Closed(workspace) => {
+                    let freed = move || free_private_images(workspace);
+                    if let Err(err) = tauri::async_runtime::spawn_blocking(freed).await {
+                        log::warn!("freeing private canvas images panicked: {err}");
+                    }
+                    continue;
+                }
+            };
             let storage = worker_app.state::<AppState>().storage.clone();
             let from = label.clone();
             let now = chrono::Utc::now().timestamp_millis();
@@ -478,14 +520,15 @@ fn receive(label: String, text: String) {
         return;
     }
     if let Some(worker) = WORKER.get() {
-        if let Err(err) = worker.try_send((label, text)) {
+        if let Err(err) = worker.try_send(Job::Message { label, text }) {
             log::warn!("dropped a canvas message: {err}");
-            let (label, text) = err.into_inner();
-            refuse(
-                &label,
-                text.get(..32).unwrap_or(""),
-                "Wis is busy with this canvas. Try again.",
-            );
+            if let Job::Message { label, text } = err.into_inner() {
+                refuse(
+                    &label,
+                    text.get(..32).unwrap_or(""),
+                    "Wis is busy with this canvas. Try again.",
+                );
+            }
         }
     }
 }
@@ -1427,5 +1470,51 @@ mod tests {
         );
         images::forget_private(tab.workspace);
         TABS.lock().unwrap().remove(&label);
+    }
+
+    #[test]
+    fn a_private_workspace_keeps_only_named_images_once_its_canvas_tabs_close() {
+        use base64::Engine;
+        let storage = SqliteStorage::open_in_memory().unwrap();
+        let (first, second) = (
+            format!("tab-test-{}", uuid::Uuid::new_v4()),
+            format!("tab-test-{}", uuid::Uuid::new_v4()),
+        );
+        let tab = CanvasTab {
+            workspace: wis_core::WorkspaceId::new(),
+            ephemeral: true,
+        };
+        register(&first, tab);
+        register(&second, tab);
+        let send = |text: String| -> Value {
+            let reply: Value = serde_json::from_str(&handle(&storage, &first, &text, 3)).unwrap();
+            reply["value"].clone()
+        };
+        let put = |bytes: &[u8]| {
+            let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+            send(json!({"id": 1, "op": "putImage", "data": data}).to_string())["id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let (named, dropped) = (put(b"\x89PNG\r\n\x1a\nkept"), put(b"\x89PNG\r\n\x1a\ngone"));
+        let canvas = send(json!({"id": 2, "op": "create"}).to_string())["id"].clone();
+        let doc = format!(r#"{{"cards":[{{"image":{{"id":"{named}"}}}}]}}"#);
+        send(json!({"id": 3, "op": "save", "canvas": canvas, "doc": doc}).to_string());
+
+        TABS.lock().unwrap().remove(&first);
+        free_private_images(tab.workspace);
+        assert!(
+            images::find(tab, &dropped, false).is_some(),
+            "an open tab may still undo back to it"
+        );
+
+        TABS.lock().unwrap().remove(&second);
+        free_private_images(tab.workspace);
+        assert!(images::find(tab, &named, false).is_some());
+        assert!(images::find(tab, &dropped, false).is_none());
+
+        images::forget_private(tab.workspace);
+        MEMORY.lock().unwrap().release_workspace(tab.workspace);
     }
 }
