@@ -1,31 +1,35 @@
 //! Encrypted profile backup: export selected categories to a passphrase-
 //! encrypted `.wisbackup` file, and import one back. The payload shape,
 //! boundary validation, and re-mint discipline live in [`wis_core::library::backup`];
-//! this module adds the passphrase KDF + AEAD envelope (wis-secrets) and the
-//! native file panels. Import returns the validated, re-minted payload and the
-//! frontend applies it through the existing settings commands, so a merge
-//! reuses their validation and side effects (menu rebuild, theme apply, ...).
+//! this module adds the passphrase KDF, the container ([`file`]: the payload,
+//! then each canvas image as its own record, see [`images`]) and the native
+//! file panels. Files of the first format ([`legacy`]) still import. Import
+//! returns the validated, re-minted payload and the frontend applies it
+//! through the existing settings commands, so a merge reuses their validation
+//! and side effects (menu rebuild, theme apply, ...).
 
-use std::collections::HashMap;
+mod bundle;
+mod file;
+mod images;
+mod legacy;
 
-use base64::engine::general_purpose::STANDARD as BASE64;
-use base64::Engine;
+use std::collections::{BTreeMap, HashMap};
+
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 use wis_core::canvas::board::{canvas_name, CanvasRecord};
 use wis_core::library::backup::{
     merge_profile, BackupPayload, BookmarkBackup, CanvasBackup, HistoryBackup, ProfileBackup,
-    WorkspaceBookmarks, WorkspaceCanvases, WorkspaceHistory, BACKUP_VERSION,
+    WorkspaceBookmarks, WorkspaceCanvases, WorkspaceHistory,
 };
 use wis_core::{Tab, UserSettings, WisError, WisResult, Workspace, WorkspaceId};
+use wis_secrets::password_vault::Cost;
 
 use crate::commands::mutate_immediate;
 use crate::state::AppState;
 use crate::system::panels::{run_open_panel, run_save_panel};
 
-/// Cap on a backup file, to reject malformed or hostile input before
-/// allocating. Generous enough for settings, themes, and profile data.
-const MAX_BACKUP_FILE_BYTES: u64 = 64 * 1024 * 1024;
+use bundle::{costly_key, open_backup, passphrase_key, write_backup, MAX_PAYLOAD_BYTES};
 
 /// Per-workspace history is capped on export to bound the bundle size.
 const HISTORY_BACKUP_LIMIT: u32 = 10_000;
@@ -59,21 +63,12 @@ pub struct ImportSummary {
     pub bookmarks_added: usize,
     pub history_added: usize,
     pub canvases_added: usize,
+    pub images_added: usize,
+    pub images_incomplete: bool,
     pub passwords_added: usize,
     pub addresses_added: usize,
     pub cards_added: usize,
     pub vault_skipped: bool,
-}
-
-/// On-disk envelope: a versioned, passphrase-encrypted [`BackupPayload`]. The
-/// salt and nonce are public (standard AEAD practice); only `ciphertext` is
-/// secret. Bytes are base64 so the file stays compact, valid JSON.
-#[derive(Debug, Serialize, Deserialize)]
-struct BackupFile {
-    version: u8,
-    salt: String,
-    nonce: String,
-    ciphertext: String,
 }
 
 /// Export the selected categories to a passphrase-encrypted `.wisbackup` file.
@@ -130,33 +125,40 @@ pub async fn export_backup(
     }
 
     let plaintext = sealed_json(&payload)?;
-
-    let salt = wis_secrets::random_salt();
-    let key = wis_secrets::derive_passphrase_key(&passphrase, &salt).map_err(|_| {
-        WisError::InvalidInput {
-            message: "key derivation failed".to_string(),
-        }
-    })?;
-    let blob = wis_secrets::encrypt(&key, &plaintext).map_err(|_| WisError::InvalidInput {
-        message: "encryption failed".to_string(),
-    })?;
-
-    let file = BackupFile {
-        version: BACKUP_VERSION,
-        salt: BASE64.encode(salt),
-        nonce: BASE64.encode(&blob.nonce),
-        ciphertext: BASE64.encode(&blob.ciphertext),
-    };
-    let json = serde_json::to_string_pretty(&file).map_err(|err| WisError::InvalidInput {
-        message: format!("serialize backup file: {err}"),
-    })?;
+    if plaintext.len() > MAX_PAYLOAD_BYTES {
+        return Err(WisError::InvalidInput {
+            message: "this backup would be too large to restore: leave out history or canvases"
+                .to_string(),
+        });
+    }
+    let named = payload
+        .profile
+        .as_ref()
+        .map(|profile| images::named_by(&profile.canvases))
+        .unwrap_or_default();
+    drop(payload);
 
     let Some(path) = run_save_panel(&app, &suggested_name())? else {
         return Ok(false);
     };
-    std::fs::write(&path, json).map_err(|err| WisError::InvalidInput {
-        message: format!("write {}: {err}", path.display()),
-    })?;
+    let writing = move || {
+        let salt = wis_secrets::random_salt();
+        let key = costly_key(&passphrase, &salt, Cost::DEFAULT)?;
+        write_backup(
+            &path,
+            key,
+            Cost::DEFAULT,
+            salt,
+            &plaintext,
+            &named,
+            crate::canvas::images::backed_up,
+        )
+    };
+    tokio::task::spawn_blocking(writing)
+        .await
+        .map_err(|err| WisError::PersistenceFailed {
+            reason: format!("writing the backup panicked: {err}"),
+        })??;
 
     Ok(true)
 }
@@ -179,43 +181,12 @@ pub async fn import_backup(
         return Ok(None);
     };
 
-    let size = std::fs::metadata(&path)
-        .map(|m| m.len())
-        .unwrap_or(u64::MAX);
-    if size > MAX_BACKUP_FILE_BYTES {
-        return Err(WisError::InvalidInput {
-            message: "backup file is too large".to_string(),
-        });
-    }
-
-    let json = std::fs::read_to_string(&path).map_err(|err| WisError::InvalidInput {
-        message: format!("read {}: {err}", path.display()),
-    })?;
-    let file: BackupFile = serde_json::from_str(&json).map_err(|err| WisError::InvalidInput {
-        message: format!("not a valid .wisbackup file: {err}"),
-    })?;
-    if file.version > BACKUP_VERSION {
-        return Err(WisError::InvalidInput {
-            message: "backup was made by a newer version of Wis".to_string(),
-        });
-    }
-
-    let salt = BASE64.decode(&file.salt).map_err(|_| malformed())?;
-    let nonce = BASE64.decode(&file.nonce).map_err(|_| malformed())?;
-    let ciphertext = BASE64.decode(&file.ciphertext).map_err(|_| malformed())?;
-
-    let key = wis_secrets::derive_passphrase_key(&passphrase, &salt).map_err(|_| {
-        WisError::InvalidInput {
-            message: "key derivation failed".to_string(),
+    let opening = move || open_backup(&path, |cost, salt| passphrase_key(&passphrase, cost, salt));
+    let (plaintext, records) = tokio::task::spawn_blocking(opening).await.map_err(|err| {
+        WisError::PersistenceFailed {
+            reason: format!("reading the backup panicked: {err}"),
         }
-    })?;
-    let plaintext = zeroize::Zeroizing::new(
-        wis_secrets::decrypt(&key, &wis_secrets::EncryptedBlob { ciphertext, nonce }).map_err(
-            |_| WisError::InvalidInput {
-                message: "wrong passphrase, or the backup is corrupted".to_string(),
-            },
-        )?,
-    );
+    })??;
 
     let payload: BackupPayload =
         serde_json::from_slice(&plaintext).map_err(|err| WisError::InvalidInput {
@@ -230,6 +201,8 @@ pub async fn import_backup(
         bookmarks_added: 0,
         history_added: 0,
         canvases_added: 0,
+        images_added: 0,
+        images_incomplete: false,
         passwords_added: 0,
         addresses_added: 0,
         cards_added: 0,
@@ -263,10 +236,22 @@ pub async fn import_backup(
         .map(|profile| profile.workspaces.clone())
         .unwrap_or_default();
     if let Some(profile) = payload.profile {
-        let (bm, hist, canvases) = apply_profile(&app, &state, profile, &mut summary).await?;
-        summary.bookmarks_added = bm;
-        summary.history_added = hist;
-        summary.canvases_added = canvases;
+        let applied = apply_profile(&app, &state, profile, &mut summary).await?;
+        summary.bookmarks_added = applied.bookmarks;
+        summary.history_added = applied.history;
+        summary.canvases_added = applied.canvases;
+        if let (Some(mut records), false) = (records, applied.images.is_empty()) {
+            let named = applied.images;
+            let restoring =
+                move || images::read_images(&mut records, &named, crate::canvas::images::restore);
+            let restored = tokio::task::spawn_blocking(restoring)
+                .await
+                .map_err(|err| WisError::PersistenceFailed {
+                    reason: format!("restoring canvas images panicked: {err}"),
+                })?;
+            summary.images_added = restored.added;
+            summary.images_incomplete = restored.incomplete;
+        }
     }
     if let Some(settings) = summary.settings.as_mut() {
         let live = state.browser.lock().await;
@@ -303,15 +288,24 @@ fn sealed_json(payload: &BackupPayload) -> WisResult<zeroize::Zeroizing<Vec<u8>>
     Ok(json)
 }
 
+/// What a merged profile wrote, and the images its canvases name.
+#[derive(Default)]
+struct Applied {
+    bookmarks: usize,
+    history: usize,
+    canvases: usize,
+    images: BTreeMap<String, Vec<WorkspaceId>>,
+}
+
 /// Merge a re-minted profile: splice its non-clashing workspaces + tabs into the
 /// live state, then write those workspaces' bookmarks + history to storage. Sets
-/// `summary.workspaces_added`; returns the bookmark + history counts.
+/// `summary.workspaces_added`.
 async fn apply_profile(
     app: &AppHandle,
     state: &State<'_, AppState>,
     profile: ProfileBackup,
     summary: &mut ImportSummary,
-) -> WisResult<(usize, usize, usize)> {
+) -> WisResult<Applied> {
     let graph = profile.clone();
     let added: Vec<WorkspaceId> = mutate_immediate(app, state, move |s| {
         let (next, added) = merge_profile(s.clone(), &graph);
@@ -320,7 +314,7 @@ async fn apply_profile(
     .await?;
     summary.workspaces_added = added.len();
     if added.is_empty() {
-        return Ok((0, 0, 0));
+        return Ok(Applied::default());
     }
 
     let added: std::collections::HashSet<WorkspaceId> = added.into_iter().collect();
@@ -339,6 +333,7 @@ async fn apply_profile(
         .into_iter()
         .filter(|wc| added.contains(&wc.workspace))
         .collect();
+    let images = images::named_by(&canvases);
 
     let storage = state.storage.clone();
     run_blocking(move || {
@@ -382,6 +377,12 @@ async fn apply_profile(
         Ok((bm_count, hist_count, canvas_count))
     })
     .await
+    .map(|(bookmarks, history, canvases)| Applied {
+        bookmarks,
+        history,
+        canvases,
+        images,
+    })
 }
 
 /// Snapshot the workspace graph for export: non-ephemeral workspaces and their

@@ -5,26 +5,16 @@ use std::fs;
 use std::io::{ErrorKind, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use wis_core::canvas::image::{is_image_id, ImageBytes, MAX_IMAGE_BYTES};
 use wis_core::{WisResult, WorkspaceId};
 
+use crate::system::held_files::{self, held};
+
 const PREVIEW_FILE: &str = ".small";
 /// Marks a removed workspace.
 const DELETED: &str = ".deleted";
-/// Windows virus scanners briefly hold a new file open, refusing its rename.
-const RENAME_WAITS: &[Duration] = if cfg!(windows) {
-    &[
-        Duration::from_millis(10),
-        Duration::from_millis(50),
-        Duration::from_millis(100),
-        Duration::from_millis(250),
-        Duration::from_millis(500),
-    ]
-} else {
-    &[]
-};
 
 /// Taken by every write and by the prune for each file it judges.
 static IO: Mutex<()> = Mutex::new(());
@@ -36,6 +26,11 @@ pub(super) struct ImageFiles {
 impl ImageFiles {
     pub(super) fn new(root: PathBuf) -> Self {
         Self { root }
+    }
+
+    #[cfg(test)]
+    pub(super) fn root(&self) -> &Path {
+        &self.root
     }
 
     fn dir(&self, workspace: WorkspaceId) -> PathBuf {
@@ -65,13 +60,39 @@ impl ImageFiles {
         id: &str,
         preview: bool,
     ) -> std::io::Result<Option<ImageBytes>> {
-        let dir = self.dir(workspace);
         if preview {
-            if let Some(small) = read_image(&dir.join(format!("{id}{PREVIEW_FILE}")))? {
+            if let Some(small) = self.preview(workspace, id)? {
                 return Ok(Some(small));
             }
         }
-        read_image(&dir.join(id))
+        read_image(&self.dir(workspace).join(id))
+    }
+
+    pub(super) fn preview(
+        &self,
+        workspace: WorkspaceId,
+        id: &str,
+    ) -> std::io::Result<Option<ImageBytes>> {
+        read_image(&self.dir(workspace).join(format!("{id}{PREVIEW_FILE}")))
+    }
+
+    /// Links a kept image, and its preview when it has one, into another
+    /// workspace's folder.
+    pub(super) fn link(&self, from: WorkspaceId, to: WorkspaceId, id: &str) -> std::io::Result<()> {
+        let (source, dir) = (self.dir(from), self.dir(to));
+        let _io = IO.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        fs::create_dir_all(&dir)?;
+        for (name, needed) in [
+            (id.to_owned(), true),
+            (format!("{id}{PREVIEW_FILE}"), false),
+        ] {
+            match held_files::hard_link(&source.join(&name), &dir.join(&name)) {
+                Err(err) if err.kind() == ErrorKind::AlreadyExists => {}
+                Err(err) if err.kind() == ErrorKind::NotFound && !needed => {}
+                other => other?,
+            }
+        }
+        Ok(())
     }
 
     fn mark(&self, workspace: WorkspaceId) -> PathBuf {
@@ -189,11 +210,7 @@ fn keep(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
     let partial = dir.join(format!("{name}.{}.part", uuid::Uuid::new_v4().simple()));
     let written = fs::File::create_new(&partial)
         .and_then(|mut file| file.write_all(bytes).and_then(|()| file.sync_all()))
-        .and_then(|()| {
-            patiently(RENAME_WAITS, held, std::thread::sleep, || {
-                fs::rename(&partial, &path)
-            })
-        });
+        .and_then(|()| held_files::rename(&partial, &path));
     if written.is_err() {
         let _ = fs::remove_file(&partial);
     }
@@ -205,30 +222,6 @@ fn remove_all(dir: &Path) -> std::io::Result<()> {
     match fs::remove_dir_all(dir) {
         Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
         other => other,
-    }
-}
-
-/// Access denied, sharing violation or lock violation.
-fn held(err: &std::io::Error) -> bool {
-    cfg!(windows) && matches!(err.raw_os_error(), Some(5 | 32 | 33))
-}
-
-/// Tries again after each wait while `transient` says the error will pass.
-fn patiently<T>(
-    waits: &[Duration],
-    transient: impl Fn(&std::io::Error) -> bool,
-    mut sleep: impl FnMut(Duration),
-    mut attempt: impl FnMut() -> std::io::Result<T>,
-) -> std::io::Result<T> {
-    let mut waits = waits.iter();
-    loop {
-        match attempt() {
-            Err(err) if transient(&err) => match waits.next() {
-                Some(&wait) => sleep(wait),
-                None => return Err(err),
-            },
-            done => return done,
-        }
     }
 }
 
@@ -308,8 +301,10 @@ mod tests {
         let id = image_id(PNG);
         files.put(ws, &id, &png(), None).unwrap();
         assert_eq!(files.read(ws, &id, true).unwrap(), Some(png()));
+        assert_eq!(files.preview(ws, &id).unwrap(), None);
         files.put(ws, &id, &png(), Some(&jpeg())).unwrap();
         assert_eq!(files.read(ws, &id, true).unwrap(), Some(jpeg()));
+        assert_eq!(files.preview(ws, &id).unwrap(), Some(jpeg()));
     }
 
     #[test]
@@ -418,6 +413,21 @@ mod tests {
     }
 
     #[test]
+    fn a_linked_image_outlives_the_workspace_it_came_from() {
+        let scratch = Scratch::new();
+        let files = scratch.files();
+        let (from, to, bare) = (WorkspaceId::new(), WorkspaceId::new(), WorkspaceId::new());
+        let id = image_id(PNG);
+        files.put(from, &id, &png(), Some(&jpeg())).unwrap();
+        files.link(from, to, &id).unwrap();
+        files.link(from, to, &id).unwrap();
+        files.remove_workspace(from).unwrap();
+        assert_eq!(files.read(to, &id, false).unwrap(), Some(png()));
+        assert_eq!(files.preview(to, &id).unwrap(), Some(jpeg()));
+        assert!(files.link(from, bare, &id).is_err(), "nothing to link from");
+    }
+
+    #[test]
     fn a_removed_workspace_takes_its_images() {
         let scratch = Scratch::new();
         let files = scratch.files();
@@ -482,64 +492,5 @@ mod tests {
             .remove_workspace(WorkspaceId::new())
             .unwrap();
         assert!(!scratch.0.exists());
-    }
-
-    #[test]
-    fn a_held_rename_is_tried_again_after_each_wait_then_given_up() {
-        let busy = || std::io::Error::from(ErrorKind::ResourceBusy);
-        let transient = |err: &std::io::Error| err.kind() == ErrorKind::ResourceBusy;
-        let waits = [Duration::from_millis(1), Duration::from_millis(2)];
-
-        let mut slept = Vec::new();
-        let mut held = 2;
-        let done = patiently(
-            &waits,
-            transient,
-            |wait| slept.push(wait),
-            || {
-                if held == 0 {
-                    return Ok(7);
-                }
-                held -= 1;
-                Err(busy())
-            },
-        );
-        assert_eq!(done.unwrap(), 7);
-        assert_eq!(slept, waits);
-
-        let mut tries = 0;
-        let given_up = patiently(
-            &waits,
-            transient,
-            |_| {},
-            || {
-                tries += 1;
-                Err::<(), _>(busy())
-            },
-        );
-        assert_eq!(given_up.unwrap_err().kind(), ErrorKind::ResourceBusy);
-        assert_eq!(tries, 3);
-
-        let mut tries = 0;
-        let other = patiently(
-            &waits,
-            transient,
-            |_| {},
-            || {
-                tries += 1;
-                Err::<(), _>(ErrorKind::NotFound.into())
-            },
-        );
-        assert_eq!(other.unwrap_err().kind(), ErrorKind::NotFound);
-        assert_eq!(tries, 1, "only a held file is waited for");
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn a_file_another_program_holds_counts_as_held() {
-        for code in [5, 32, 33] {
-            assert!(held(&std::io::Error::from_raw_os_error(code)), "{code}");
-        }
-        assert!(!held(&std::io::Error::from_raw_os_error(2)));
     }
 }

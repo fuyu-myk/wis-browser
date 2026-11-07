@@ -436,6 +436,8 @@ export interface ImportSummary {
   bookmarks_added: number
   history_added: number
   canvases_added: number
+  images_added: number
+  images_incomplete: boolean
   passwords_added: number
   addresses_added: number
   cards_added: number

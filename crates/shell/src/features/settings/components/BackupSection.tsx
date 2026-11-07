@@ -133,6 +133,9 @@ export function BackupSection({ settings }: BackupSectionProps) {
         if (summary.canvases_added > 0) {
           bits.push(`${summary.canvases_added} canvas${summary.canvases_added === 1 ? '' : 'es'}`)
         }
+        if (summary.images_added > 0) {
+          bits.push(`${summary.images_added} image${summary.images_added === 1 ? '' : 's'}`)
+        }
         applied.push(bits.join(' + '))
       }
       if (summary.passwords_added > 0) {
@@ -153,12 +156,17 @@ export function BackupSection({ settings }: BackupSectionProps) {
       const skipped = summary.vault_skipped
         ? ' Saved passwords, addresses and cards were left out: set up your vault under Vault, then restore again.'
         : ''
+      const cut = summary.images_incomplete
+        ? ' Some canvas images could not be restored.'
+        : ''
       setStatus({
         kind: 'ok',
         text:
           (applied.length
             ? `Restored ${applied.join(', ')}.`
-            : 'Nothing new to restore (same-named workspaces are skipped).') + skipped,
+            : 'Nothing new to restore (same-named workspaces are skipped).') +
+          skipped +
+          cut,
       })
     } catch (error: unknown) {
       setStatus({ kind: 'err', text: errorMessage(error) })
@@ -211,7 +219,7 @@ export function BackupSection({ settings }: BackupSectionProps) {
         <div className="row">
           <div className="l">
             <span>Canvases</span>
-            <span>The canvases of the workspaces above, with their elements.</span>
+            <span>The canvases of the workspaces above, with their elements and images.</span>
           </div>
           <Switch
             checked={includeCanvases}

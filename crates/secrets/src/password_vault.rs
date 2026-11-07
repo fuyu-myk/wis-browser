@@ -14,8 +14,9 @@ use crate::{MasterKey, VaultError};
 
 pub const MIN_PASSWORD_CHARS: usize = 12;
 const MAGIC: &[u8; 8] = b"WISVPW01";
+pub const COST_LEN: usize = 12;
 const SALT_LEN: usize = 16;
-const HEADER_LEN: usize = MAGIC.len() + 12 + SALT_LEN;
+const HEADER_LEN: usize = MAGIC.len() + COST_LEN + SALT_LEN;
 const NONCE_LEN: usize = 12;
 const SEALED_LEN: usize = HEADER_LEN + NONCE_LEN + 32 + 16;
 pub const FILE_NAME: &str = "vault-master.sealed";
@@ -45,6 +46,26 @@ impl Cost {
             && (1..=Self::MAX.iterations).contains(&self.iterations)
             && (1..=Self::MAX.lanes).contains(&self.lanes);
         within.then_some(self)
+    }
+
+    pub fn to_be_bytes(self) -> [u8; COST_LEN] {
+        let mut bytes = [0u8; COST_LEN];
+        bytes[..4].copy_from_slice(&self.memory_kib.to_be_bytes());
+        bytes[4..8].copy_from_slice(&self.iterations.to_be_bytes());
+        bytes[8..].copy_from_slice(&self.lanes.to_be_bytes());
+        bytes
+    }
+
+    /// `None` when the cost asks for more work than [`Cost::MAX`].
+    pub fn from_be_bytes(bytes: [u8; COST_LEN]) -> Option<Self> {
+        let field =
+            |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().expect("four bytes"));
+        Cost {
+            memory_kib: field(0),
+            iterations: field(4),
+            lanes: field(8),
+        }
+        .bounded()
     }
 }
 
@@ -112,24 +133,17 @@ pub fn open(sealed: &[u8], password: &str) -> Result<MasterKey, VaultError> {
 fn header(cost: &Cost, salt: &[u8; SALT_LEN]) -> [u8; HEADER_LEN] {
     let mut header = [0u8; HEADER_LEN];
     header[..8].copy_from_slice(MAGIC);
-    header[8..12].copy_from_slice(&cost.memory_kib.to_be_bytes());
-    header[12..16].copy_from_slice(&cost.iterations.to_be_bytes());
-    header[16..20].copy_from_slice(&cost.lanes.to_be_bytes());
-    header[20..].copy_from_slice(salt);
+    header[8..8 + COST_LEN].copy_from_slice(&cost.to_be_bytes());
+    header[8 + COST_LEN..].copy_from_slice(salt);
     header
 }
 
 fn read_cost(header: &[u8]) -> Option<Cost> {
-    let field = |at: usize| Some(u32::from_be_bytes(header.get(at..at + 4)?.try_into().ok()?));
-    Cost {
-        memory_kib: field(8)?,
-        iterations: field(12)?,
-        lanes: field(16)?,
-    }
-    .bounded()
+    Cost::from_be_bytes(header.get(8..8 + COST_LEN)?.try_into().ok()?)
 }
 
-fn derive(password: &str, salt: &[u8], cost: Cost) -> Result<MasterKey, VaultError> {
+/// A key from `password` (NFC normalised) at `cost`; also seals backups.
+pub fn derive(password: &str, salt: &[u8], cost: Cost) -> Result<MasterKey, VaultError> {
     let params = Params::new(cost.memory_kib, cost.iterations, cost.lanes, Some(32))
         .map_err(|_| VaultError::Malformed)?;
     let normalized = Zeroizing::new(

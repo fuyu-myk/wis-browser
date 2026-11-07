@@ -136,6 +136,69 @@ pub fn find(tab: CanvasTab, id: &str, preview: bool) -> Option<ImageBytes> {
         })
 }
 
+/// Blocking: a stored image and its own preview, for a backup.
+pub fn backed_up(workspace: WorkspaceId, id: &str) -> Option<(ImageBytes, Option<ImageBytes>)> {
+    let files = FILES.get()?;
+    let logged = |err: std::io::Error| {
+        log::warn!("reading a canvas image for a backup: {err}");
+        None
+    };
+    let full = files.read(workspace, id, false).unwrap_or_else(logged)?;
+    let preview = files
+        .preview(workspace, id)
+        .unwrap_or_else(logged)
+        .filter(|small| small.bytes.len() <= MAX_PREVIEW_BYTES);
+    Some((full, preview))
+}
+
+/// Blocking: keeps an image restored from a backup for each workspace, as one
+/// copy the others link to.
+pub fn restore(
+    workspaces: &[WorkspaceId],
+    id: &str,
+    full: &ImageBytes,
+    preview: Option<&ImageBytes>,
+) -> WisResult<()> {
+    if !is_image_id(id) {
+        return Err(refused("Wis could not read that image."));
+    }
+
+    let files = FILES
+        .get()
+        .ok_or_else(|| refused("Wis could not keep that image."))?;
+    let Some((first, rest)) = workspaces.split_first() else {
+        return Ok(());
+    };
+    let failed = |err: std::io::Error| WisError::PersistenceFailed {
+        reason: format!("writing a canvas image: {err}"),
+    };
+    files.put(*first, id, full, preview).map_err(failed)?;
+
+    let mut kept = Ok(());
+    for workspace in rest {
+        let placed = files.link(*first, *workspace, id).or_else(|err| {
+            log::warn!("linking a restored canvas image, copying it instead: {err}");
+            files.put(*workspace, id, full, preview)
+        });
+        if let Err(err) = placed {
+            kept = Err(failed(err));
+        }
+    }
+
+    kept
+}
+
+/// The image store for tests, in a folder no test removes.
+#[cfg(test)]
+pub fn test_store() -> std::path::PathBuf {
+    start(&std::env::temp_dir().join(format!("wis-canvas-store-{}", std::process::id())));
+    FILES
+        .get()
+        .expect("the store was just started")
+        .root()
+        .to_path_buf()
+}
+
 pub fn forget_private(workspace: WorkspaceId) {
     PRIVATE
         .lock()
@@ -253,6 +316,27 @@ mod tests {
         let mut named = HashSet::new();
         named_ids(&doc, &mut named);
         assert_eq!(named, HashSet::from([a.to_string()]));
+    }
+
+    #[test]
+    fn a_restore_carries_on_past_a_workspace_it_cannot_reach() {
+        let store = test_store();
+        let (first, blocked, last) = (WorkspaceId::new(), WorkspaceId::new(), WorkspaceId::new());
+        let blocked_dir = store.join(blocked.as_uuid().to_string());
+        std::fs::create_dir_all(&store).unwrap();
+        std::fs::write(&blocked_dir, b"not a folder").unwrap();
+        let id = image_id(PNG);
+
+        let restored = restore(&[first, blocked, last], &id, &png(), Some(&jpeg()));
+        assert!(restored.is_err(), "the blocked workspace is reported");
+        assert_eq!(backed_up(last, &id), Some((png(), Some(jpeg()))));
+        assert_eq!(backed_up(first, &id), Some((png(), Some(jpeg()))));
+        assert!(restore(&[first], "../escape", &png(), None).is_err());
+
+        let _ = std::fs::remove_file(blocked_dir);
+        for ws in [first, last] {
+            let _ = std::fs::remove_dir_all(store.join(ws.as_uuid().to_string()));
+        }
     }
 
     #[test]
