@@ -53,7 +53,8 @@ export function useCardFit(
     const card = current.cards.find((c) => c.id === id)
     const pending = reports.current.get(id)
     const h = card?.h ?? HTML_CARD_HEIGHT
-    if (!card?.fit || card.kind !== 'html' || !pending || pending.used || sizing.current?.id === id) return current
+    if (!card?.fit || card.kind !== 'html' || card.collapsed || !pending || pending.used || sizing.current?.id === id)
+      return current
     if (pending.w !== card.w || pending.h !== h) return current
     pending.used = true
     const kept = guards.current.get(id)

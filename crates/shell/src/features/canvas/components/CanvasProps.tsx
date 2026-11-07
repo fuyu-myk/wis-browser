@@ -56,12 +56,18 @@ export function CanvasProps({ doc, selected, picked, heightOf, onChange }: Panel
           <div className="canvas-props-grid">
             <NumberField label="X" value={shown.box.x} onCommit={(n) => set('x', n)} />
             <NumberField label="Y" value={shown.box.y} onCommit={(n) => set('y', n)} />
-            <NumberField label="W" value={shown.w} onCommit={(n) => set('w', n)} />
+            <NumberField
+              label="W"
+              value={shown.w}
+              disabled={shown.collapsed}
+              hint={shown.collapsed ? 'Restore to resize' : undefined}
+              onCommit={(n) => set('w', n)}
+            />
             <NumberField
               label="H"
               value={shown.h}
-              disabled={!shown.sized}
-              hint={shown.sized ? undefined : 'Notes are as tall as their text'}
+              disabled={!shown.sized || shown.collapsed}
+              hint={shown.collapsed ? 'Restore to resize' : shown.sized ? undefined : 'Notes are as tall as their text'}
               onCommit={(n) => set('h', n)}
             />
           </div>

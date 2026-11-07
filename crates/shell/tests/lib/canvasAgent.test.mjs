@@ -27,6 +27,20 @@ const ctx = (over = {}) => ({
 const call = (name, args) => ({ id: 'c1', name, arguments: JSON.stringify(args) })
 const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 
+describe('collapsed cards', () => {
+  test('the agent sees a collapsed card as one and cannot resize it, only move or edit it', () => {
+    const folded = canvas.setCardsCollapsed(doc([note('a', 0, 0)]), ['a'], true)
+    const read = JSON.parse(agent.runCanvasTool(folded, call('read_canvas', {}), ctx()).result)
+    assert.equal(read.cards[0].collapsed, true)
+    const out = agent.runCanvasTool(folded, call('update_cards', { cards: [{ id: 'a', w: 600, x: 40, text: 'Renamed' }] }), ctx())
+    const card = out.doc.cards[0]
+    assert.deepEqual([card.w, card.h, card.x, card.text], [canvas.COLLAPSED_SIZE, canvas.COLLAPSED_SIZE, 40, 'Renamed'])
+    assert.deepEqual(card.collapsed, { w: 280 })
+    const open = JSON.parse(agent.runCanvasTool(doc([note('b', 0, 0)]), call('read_canvas', {}), ctx()).result)
+    assert.equal('collapsed' in open.cards[0], false)
+  })
+})
+
 describe('reading', () => {
   test('read_canvas lists cards by title with frames, arrows, selection and the view', () => {
     const d = doc([note('a', 0, 0, '# Plan\nmore'), { ...canvas.newHtmlCard(500, 500, 'h'), text: '<title>Chart</title>' }], {

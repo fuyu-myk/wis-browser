@@ -44,8 +44,10 @@ import {
   resizeFrame,
   hasHeight,
   minHeightOf,
+  setCardsCollapsed,
   setCardsFit,
   setFitAll,
+  shrinkCards,
   tidyName,
   toCanvas,
   ungroupCards,
@@ -63,7 +65,7 @@ import { Card, CardEditor, type CardHandlers, type Side } from '@/features/canva
 import { CanvasEdges, type Linking } from '@/features/canvas/components/CanvasEdges'
 import { Frame, type FrameHandlers } from '@/features/canvas/components/CanvasFrame'
 import { CanvasGroups, type GroupOutline } from '@/features/canvas/components/CanvasGroups'
-import { canvasMenuItems, CanvasMenu, type CanvasCommands } from '@/features/canvas/components/CanvasMenu'
+import { canvasMenuItems, CanvasMenu, menuState, type CanvasCommands } from '@/features/canvas/components/CanvasMenu'
 import { CanvasProps } from '@/features/canvas/components/CanvasProps'
 import { follow, transformOf, typing } from '@/features/canvas/components/dom'
 import { noteMeasurer } from '@/features/canvas/components/noteMeasure'
@@ -139,7 +141,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, pu
   const measure = useRef<ReturnType<typeof noteMeasurer> | null>(null)
   /** A card's height as drawn. */
   const heightOf = useRef((card: CanvasCard): number => {
-    if (card.kind === 'html') return card.h ?? HTML_CARD_HEIGHT
+    if (card.kind === 'html' || card.collapsed) return card.h ?? HTML_CARD_HEIGHT
     const height = heights.current.get(card.id)
     const shown = measuredFor.current.get(card.id)
     const same = shown?.text === card.text && shown.w === card.w && shown.shape === card.shape && shown.h === card.h
@@ -182,7 +184,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, pu
   const [panning, setPanning] = useState(false)
   const [far, setFar] = useState(doc.view.k < FAR_ZOOM)
   const awakeCards = useAwakeCards(viewportRef)
-  const wanted = !far && doc.cards.some((c) => c.kind === 'html' && awakeCards.awake.has(c.id))
+  const wanted = !far && doc.cards.some((c) => c.kind === 'html' && !c.collapsed && awakeCards.awake.has(c.id))
   const health = useCardHealth(pulse, wanted)
   const paused = (card: CanvasCard) =>
     card.kind === 'html' && !(health.running && !far && awakeCards.awake.has(card.id))
@@ -342,6 +344,14 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, pu
     fitAll() {
       props.current.onChange(setFitAll(docRef.current, !docRef.current.fitAll))
     },
+    collapse() {
+      const open = menuState(docRef.current, selectedRef.current, false).restore
+      setEditing(null)
+      props.current.onChange(setCardsCollapsed(docRef.current, [...selectedRef.current], !open))
+    },
+    shrink() {
+      props.current.onChange(shrinkCards(docRef.current, [...selectedRef.current]))
+    },
     newCard(at) {
       select(NONE)
       setDraft(newCard(at.x, at.y))
@@ -418,7 +428,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, pu
   })
 
   const liveCard = live === null ? undefined : cardsById.get(live)
-  const liveGone = live !== null && (!liveCard || paused(liveCard))
+  const liveGone = live !== null && (!liveCard || paused(liveCard) || liveCard.collapsed !== undefined)
   useEffect(() => {
     if (liveGone) setLive(null)
   }, [liveGone, setLive])
@@ -602,6 +612,9 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, pu
       const limits = { ...CARD_LIMITS, minH: minHeightOf(target) }
       resizeFrom(e, box, kind, limits, (doc, w, h) => resizeCard(doc, target.id, w, h))
     },
+    restore(id) {
+      props.current.onChange(setCardsCollapsed(docRef.current, [id], false))
+    },
     fit(id) {
       if (docRef.current.cards.some((c) => c.id === id && c.fit)) refit(id)
       else props.current.onChange(setCardsFit(docRef.current, [id], true))
@@ -756,13 +769,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, pu
           y={menu.y}
           items={canvasMenuItems(
             menu.at,
-            {
-              group: canGroup(doc, selected),
-              ungroup: canUngroup(doc, selected),
-              frame: selected.size > 0,
-              remove: selected.size > 0 || picked !== null,
-              fitAll: doc.fitAll === true,
-            },
+            menuState(doc, selected, picked !== null),
             commands,
             menu.html,
           )}

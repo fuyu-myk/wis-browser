@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useRef } from 'react'
 
+import { canGroup, canUngroup, type CanvasDoc } from '@/features/canvas/lib/canvas'
 import { cx } from '@/lib/cx'
 import { localizeAccelerator, prettyAccelerator } from '@/lib/keybindings'
 import { isMacOS } from '@/lib/platform'
@@ -30,8 +31,35 @@ export interface CanvasCommands {
   group: () => void
   ungroup: () => void
   frameSelection: () => void
+  collapse: () => void
+  shrink: () => void
   fitAll: () => void
   remove: () => void
+}
+
+/** What the menu can do for the canvas as it stands. */
+export interface MenuState {
+  group: boolean
+  ungroup: boolean
+  frame: boolean
+  remove: boolean
+  fitAll: boolean
+  /** Whether cards are selected, and whether every one is collapsed. */
+  cards: boolean
+  restore: boolean
+}
+
+export function menuState(doc: CanvasDoc, selected: ReadonlySet<string>, picked: boolean): MenuState {
+  const chosen = doc.cards.filter((c) => selected.has(c.id))
+  return {
+    group: canGroup(doc, selected),
+    ungroup: canUngroup(doc, selected),
+    frame: selected.size > 0,
+    remove: selected.size > 0 || picked,
+    fitAll: doc.fitAll === true,
+    cards: chosen.length > 0,
+    restore: chosen.length > 0 && chosen.every((c) => c.collapsed),
+  }
 }
 
 interface Point {
@@ -48,7 +76,7 @@ const hint = (accel: string) => ({
 
 export function canvasMenuItems(
   at: Point,
-  can: { group: boolean; ungroup: boolean; frame: boolean; remove: boolean; fitAll: boolean },
+  can: MenuState,
   commands: CanvasCommands,
   html?: string,
 ): MenuItem[] {
@@ -60,6 +88,8 @@ export function canvasMenuItems(
     { label: 'Group', ...hint('Cmd+G'), disabled: !can.group, run: commands.group, divided: true },
     { label: 'Ungroup', ...hint('Cmd+Shift+G'), disabled: !can.ungroup, run: commands.ungroup },
     { label: 'Frame selection', ...hint('Cmd+Alt+G'), disabled: !can.frame, run: commands.frameSelection },
+    { label: can.restore ? 'Restore' : 'Collapse', disabled: !can.cards, run: commands.collapse, divided: true },
+    { label: 'Shrink to square', disabled: !can.cards || can.restore, run: commands.shrink },
     { label: 'Fit all to content', checked: can.fitAll, run: commands.fitAll, divided: true },
     { label: 'Delete', ...hint('Backspace'), disabled: !can.remove, danger: true, divided: true, run: commands.remove },
   ]

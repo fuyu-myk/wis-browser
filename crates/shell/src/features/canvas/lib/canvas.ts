@@ -41,6 +41,7 @@ export interface CanvasCard {
   color?: CardColor
   fit?: true
   shape?: NoteShape
+  collapsed?: { w: number; h?: number }
 }
 
 export interface CanvasFrame {
@@ -100,6 +101,8 @@ export const MAX_CARD_HEIGHT = 4000
 export const HTML_CARD_WIDTH = 480
 export const HTML_CARD_HEIGHT = 320
 export const MIN_SHAPE_HEIGHT = 40
+export const COLLAPSED_SIZE = 56
+export const SMALL_SQUARE = 120
 export const MAX_CARD_TEXT = 20_000
 export const MAX_HTML_TEXT = 500_000
 const STARTER_HTML = `<!doctype html>
@@ -144,7 +147,7 @@ function readView(raw: unknown): CanvasView {
 
 function readCard(raw: unknown): CanvasCard | null {
   if (!isRecord(raw)) return null
-  const { id, x, y, w, h, text, group, kind, color, fit, shape } = raw
+  const { id, x, y, w, h, text, group, kind, color, fit, shape, collapsed } = raw
   if (typeof id !== 'string' || id === '' || id.length > MAX_ID) return null
   if (!finite(x) || !finite(y) || typeof text !== 'string') return null
   const html = kind === 'html'
@@ -165,6 +168,13 @@ function readCard(raw: unknown): CanvasCard | null {
   if (html) {
     card.kind = 'html'
     card.h = clamp(finite(h) ? h : HTML_CARD_HEIGHT, MIN_CARD_HEIGHT, MAX_CARD_HEIGHT)
+  }
+  if (isRecord(collapsed) && finite(collapsed.w)) {
+    const remembered = clamp(collapsed.w, MIN_CARD_WIDTH, MAX_CARD_WIDTH)
+    const tall = hasHeight(card) && finite(collapsed.h) ? clamp(collapsed.h, minHeightOf(card), MAX_CARD_HEIGHT) : undefined
+    card.collapsed = tall === undefined ? { w: remembered } : { w: remembered, h: tall }
+    card.w = COLLAPSED_SIZE
+    card.h = COLLAPSED_SIZE
   }
   return card
 }
@@ -664,7 +674,7 @@ export const minHeightOf = (card: CanvasCard): number => (card.kind === 'html' ?
 /** A hand resize, which ends fitting; plain notes take only the width. */
 export function resizeCard(doc: CanvasDoc, id: string, w: number, h: number): CanvasDoc {
   const card = doc.cards.find((c) => c.id === id)
-  if (!card) return doc
+  if (!card || card.collapsed) return doc
   const width = clamp(w, MIN_CARD_WIDTH, MAX_CARD_WIDTH)
   const height = hasHeight(card) ? clamp(h, minHeightOf(card), MAX_CARD_HEIGHT) : undefined
   if (card.w === width && card.h === height && !card.fit) return doc
@@ -676,7 +686,8 @@ export function resizeCard(doc: CanvasDoc, id: string, w: number, h: number): Ca
  *  keeps its own; 'rect' makes them plain again. */
 export function setCardsShape(doc: CanvasDoc, ids: readonly string[], shape: NoteShape | 'rect'): CanvasDoc {
   const picked = new Set(ids)
-  const takes = (c: CanvasCard) => picked.has(c.id) && c.kind !== 'html' && (c.shape ?? 'rect') !== shape
+  const takes = (c: CanvasCard) =>
+    picked.has(c.id) && c.kind !== 'html' && !c.collapsed && (c.shape ?? 'rect') !== shape
   if (!doc.cards.some(takes)) return doc
   const turn = (c: CanvasCard): CanvasCard => {
     if (shape !== 'rect') return c.shape ? { ...c, shape } : { ...c, shape, ...SHAPE_SIZE[shape] }
@@ -686,6 +697,41 @@ export function setCardsShape(doc: CanvasDoc, ids: readonly string[], shape: Not
     return plain
   }
   return { ...doc, cards: doc.cards.map((c) => (takes(c) ? turn(c) : c)) }
+}
+
+/** Collapsing makes cards small squares that remember their size; opening gives it back. */
+export function setCardsCollapsed(doc: CanvasDoc, ids: readonly string[], on: boolean): CanvasDoc {
+  const picked = new Set(ids)
+  const takes = (c: CanvasCard) => picked.has(c.id) && !!c.collapsed !== on
+  if (!doc.cards.some(takes)) return doc
+  const turn = (c: CanvasCard): CanvasCard => {
+    if (on) {
+      const remembered = c.h === undefined ? { w: c.w } : { w: c.w, h: c.h }
+      return { ...c, collapsed: remembered, w: COLLAPSED_SIZE, h: COLLAPSED_SIZE }
+    }
+    const open = { ...c, w: c.collapsed?.w ?? c.w, h: c.collapsed?.h }
+    delete open.collapsed
+    if (open.h === undefined) delete open.h
+    return open
+  }
+  return { ...doc, cards: doc.cards.map((c) => (takes(c) ? turn(c) : c)) }
+}
+
+/** Shrinks cards as far as they go: sized ones to a small square, plain notes
+ *  to their narrowest. */
+export function shrinkCards(doc: CanvasDoc, ids: readonly string[]): CanvasDoc {
+  const picked = new Set(ids)
+  const small = (c: CanvasCard): CanvasCard => {
+    const rest = withoutFit(c)
+    return hasHeight(c) ? { ...rest, w: SMALL_SQUARE, h: SMALL_SQUARE } : { ...rest, w: MIN_CARD_WIDTH }
+  }
+  const takes = (c: CanvasCard) => {
+    if (!picked.has(c.id) || c.collapsed) return false
+    const to = small(c)
+    return !!c.fit || to.w !== c.w || to.h !== c.h
+  }
+  if (!doc.cards.some(takes)) return doc
+  return { ...doc, cards: doc.cards.map((c) => (takes(c) ? small(c) : c)) }
 }
 
 export function setCardsFit(doc: CanvasDoc, ids: readonly string[], on: boolean): CanvasDoc {
@@ -713,7 +759,7 @@ export function setFitAll(doc: CanvasDoc, on: boolean): CanvasDoc {
 /** Grows a card that fits its content to at least this size; notes take only the width. */
 export function growCard(doc: CanvasDoc, id: string, w: number, h?: number): CanvasDoc {
   const card = doc.cards.find((c) => c.id === id)
-  if (!card?.fit) return doc
+  if (!card?.fit || card.collapsed) return doc
   const width = clamp(Math.max(card.w, w), MIN_CARD_WIDTH, MAX_CARD_WIDTH)
   const height =
     card.kind === 'html' && h !== undefined

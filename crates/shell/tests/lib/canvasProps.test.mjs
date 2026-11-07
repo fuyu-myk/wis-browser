@@ -31,6 +31,7 @@ describe('what the panel shows', () => {
       color: 'none',
       fit: false,
       shape: 'rect',
+      collapsed: false,
     })
     const visual = props.propsView(doc([html('v', 0, 0)]), ids('v'), null, heightOf)
     assert.equal(visual.label, 'Visual')
@@ -100,6 +101,15 @@ describe('what the panel changes', () => {
     assert.deepEqual([tall.cards[0].h, 'h' in tall.cards[1]], [260, false])
     const low = props.setCards(d, ['a', 'v'], 'h', 1, heightOf)
     assert.deepEqual([low.cards[0].h, low.cards[2].h], [canvas.MIN_SHAPE_HEIGHT, canvas.MIN_CARD_HEIGHT])
+  })
+
+  test('a collapsed card shows no shape and takes no typed size', () => {
+    const d = canvas.setCardsCollapsed(doc([{ ...note('a', 0, 0), shape: 'diamond', h: 180 }, html('v', 0, 300)]), ['a', 'v'], true)
+    const view = props.propsView(d, ids('a', 'v'), null, heightOf)
+    assert.deepEqual([view.collapsed, view.shape], [true, undefined])
+    assert.equal(props.setCards(d, ['a', 'v'], 'w', 400, heightOf), d)
+    assert.equal(props.setCards(d, ['a', 'v'], 'h', 400, heightOf), d)
+    assert.equal(props.propsView(doc([note('b', 0, 0)]), ids('b'), null, heightOf).collapsed, false)
   })
 
   test('fit content reads on, off or mixed across the selection', () => {

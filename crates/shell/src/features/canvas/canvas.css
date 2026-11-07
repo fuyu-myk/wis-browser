@@ -140,6 +140,32 @@ body,
 .canvas-card.is-html {
   padding: 0;
 }
+.canvas-card.is-collapsed {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 14px;
+}
+.canvas-folded-glyph {
+  color: var(--text-secondary);
+  font: 600 18px var(--font-sans);
+}
+.canvas-card.is-html .canvas-folded-glyph {
+  font: 600 14px var(--font-mono);
+}
+.canvas-folded-label {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  max-width: 160px;
+  overflow: hidden;
+  transform: translateX(-50%);
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
 .canvas-card[data-shape] {
   display: flex;
   align-items: center;

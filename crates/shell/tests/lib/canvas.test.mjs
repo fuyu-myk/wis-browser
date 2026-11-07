@@ -718,6 +718,68 @@ describe('note shapes', () => {
   })
 })
 
+describe('collapsing and shrinking cards', () => {
+  const docOf = (...cards) => ({ version: 1, view: { x: 0, y: 0, k: 1 }, cards, edges: [], frames: [] })
+  const shaped = { ...card('s'), shape: 'diamond', w: 200, h: 180 }
+  const visual = { ...canvas.newHtmlCard(0, 0, 'h'), w: 500, h: 300 }
+
+  test('collapsing shrinks cards to a square and remembers their size', () => {
+    const doc = docOf(card('n'), shaped, visual)
+    const folded = canvas.setCardsCollapsed(doc, ['n', 's', 'h'], true)
+    for (const c of folded.cards) assert.deepEqual([c.w, c.h], [canvas.COLLAPSED_SIZE, canvas.COLLAPSED_SIZE])
+    assert.deepEqual(
+      folded.cards.map((c) => c.collapsed),
+      [{ w: canvas.CARD_WIDTH }, { w: 200, h: 180 }, { w: 500, h: 300 }],
+    )
+    assert.equal(canvas.setCardsCollapsed(folded, ['n'], true), folded)
+  })
+
+  test('restoring gives back the exact size, and a plain note its own height again', () => {
+    const doc = docOf(card('n'), shaped, visual)
+    const back = canvas.setCardsCollapsed(canvas.setCardsCollapsed(doc, ['n', 's', 'h'], true), ['n', 's', 'h'], false)
+    assert.deepEqual(back.cards, doc.cards)
+  })
+
+  test('a collapsed card reads back as collapsed, and a broken record as open', () => {
+    const doc = canvas.parseDoc(
+      JSON.stringify(
+        docOf(
+          { ...card('a'), w: 280, collapsed: { w: 280 } },
+          { ...visual, collapsed: { w: 99_999, h: 300 } },
+          { ...card('c'), collapsed: { w: 'wide' } },
+        ),
+      ),
+    )
+    const [a, h, c] = doc.cards
+    assert.deepEqual([a.w, a.h, a.collapsed], [canvas.COLLAPSED_SIZE, canvas.COLLAPSED_SIZE, { w: 280 }])
+    assert.deepEqual(h.collapsed, { w: canvas.MAX_CARD_WIDTH, h: 300 })
+    assert.deepEqual(['collapsed' in c, 'h' in c], [false, false])
+  })
+
+  test('a collapsed card neither grows to fit nor takes a hand resize', () => {
+    const doc = canvas.setCardsCollapsed(docOf({ ...visual, fit: true }), ['h'], true)
+    assert.equal(canvas.growCard(doc, 'h', 900, 900), doc)
+    assert.equal(canvas.resizeCard(doc, 'h', 400, 400), doc)
+    assert.equal(canvas.setCardsShape(canvas.setCardsCollapsed(docOf(card('n')), ['n'], true), ['n'], 'pill').cards[0].shape, undefined)
+  })
+
+  test('shrinking makes sized cards small squares and plain notes their narrowest', () => {
+    const doc = docOf({ ...card('n'), fit: true }, shaped, visual)
+    const small = canvas.shrinkCards(doc, ['n', 's', 'h'])
+    assert.deepEqual(
+      small.cards.map((c) => [c.w, c.h, 'fit' in c]),
+      [
+        [canvas.MIN_CARD_WIDTH, undefined, false],
+        [canvas.SMALL_SQUARE, canvas.SMALL_SQUARE, false],
+        [canvas.SMALL_SQUARE, canvas.SMALL_SQUARE, false],
+      ],
+    )
+    assert.equal(canvas.shrinkCards(small, ['n', 's', 'h']), small)
+    const folded = canvas.setCardsCollapsed(doc, ['h'], true)
+    assert.equal(canvas.shrinkCards(folded, ['h']), folded, 'collapsed cards keep their size')
+  })
+})
+
 describe('cards that fit their content', () => {
   const fitted = (id, extra = {}) => ({ ...card(id), fit: true, ...extra })
   const docOf = (...cards) => ({ version: 1, view: { x: 0, y: 0, k: 1 }, cards, edges: [], frames: [] })

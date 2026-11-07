@@ -183,6 +183,7 @@ function readCanvas(doc: CanvasDoc, ctx: AgentContext) {
       h: Math.round(heightOf(c, ctx)),
       ...(c.group ? { group: c.group } : {}),
       ...(c.color ? { color: c.color } : {}),
+      ...(c.collapsed ? { collapsed: true } : {}),
     })),
     ...(doc.cards.length > listed.length ? { more: doc.cards.length - listed.length } : {}),
     frames: doc.frames.map((f) => ({
@@ -319,6 +320,7 @@ function patchOf(card: CanvasCard, change: Record<string, unknown>): Partial<Can
   if (typeof change.text === 'string') patch.text = change.text.slice(0, html ? MAX_HTML_TEXT : MAX_CARD_TEXT)
   if (finite(change.x)) patch.x = coord(change.x)
   if (finite(change.y)) patch.y = coord(change.y)
+  if (card.collapsed) return patch
   if (finite(change.w)) patch.w = clamp(change.w, MIN_CARD_WIDTH, MAX_CARD_WIDTH)
   if (html && finite(change.h)) patch.h = clamp(change.h, MIN_CARD_HEIGHT, MAX_CARD_HEIGHT)
   return patch

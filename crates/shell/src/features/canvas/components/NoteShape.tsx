@@ -40,6 +40,7 @@ export function useShapeHeight(
   base: number,
   editing: boolean,
   card: RefObject<HTMLElement>,
+  held = false,
 ): { textRef: RefObject<HTMLDivElement>; height: number | undefined } {
   const textRef = useRef<HTMLDivElement>(null)
   const [textHeight, setTextHeight] = useState(0)
@@ -55,13 +56,21 @@ export function useShapeHeight(
     return () => watch.disconnect()
   }, [shape, editing])
 
-  const wrote = useRef(false)
+  const wrote = useRef({ height: '', minHeight: '' })
   useLayoutEffect(() => {
     const el = card.current
-    if (!el || el.dataset.sizing !== undefined || (height === undefined && !wrote.current)) return
-    wrote.current = height !== undefined
-    el.style.height = height === undefined || editing ? '' : `${height}px`
-    el.style.minHeight = height !== undefined && editing ? `${height}px` : ''
+    if (!el || el.dataset.sizing !== undefined) return
+    const last = wrote.current
+    if (height === undefined) {
+      if (!held && el.style.height === last.height) el.style.height = ''
+      if (!held && el.style.minHeight === last.minHeight) el.style.minHeight = ''
+      wrote.current = { height: '', minHeight: '' }
+      return
+    }
+    const next = { height: editing ? '' : `${height}px`, minHeight: editing ? `${height}px` : '' }
+    el.style.height = next.height
+    el.style.minHeight = next.minHeight
+    wrote.current = next
   })
 
   return { textRef, height }

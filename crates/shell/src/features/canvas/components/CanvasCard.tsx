@@ -1,7 +1,8 @@
 import { memo, useCallback, useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react'
 
 import { AiMarkdown } from '@/features/ai/components/AiMarkdown'
-import { htmlTitle, type CanvasCard } from '@/features/canvas/lib/canvas'
+import { type CanvasCard } from '@/features/canvas/lib/canvas'
+import { titleOf } from '@/features/canvas/lib/canvasAgent'
 import { isDrawn } from '@/features/canvas/lib/canvasShapes'
 import { SIDE_SCROLLERS } from '@/features/canvas/lib/canvasWheel'
 import { cx } from '@/lib/cx'
@@ -23,6 +24,7 @@ export interface CardHandlers {
   use: (id: string) => void
   resize: (card: CanvasCard, e: ReactPointerEvent<HTMLElement>) => void
   fit: (id: string) => void
+  restore: (id: string) => void
   commit: (id: string, text: string) => void
 }
 
@@ -33,6 +35,19 @@ interface CardProps {
   live: boolean
   paused: boolean
   handlers: CardHandlers
+}
+
+/** A collapsed card: an initial, or `</>` for a visual, and its title beneath. */
+function Folded({ card }: { card: CanvasCard }) {
+  const title = titleOf(card) || 'Untitled'
+  return (
+    <>
+      <span className="canvas-folded-glyph" aria-hidden>
+        {card.kind === 'html' ? '</>' : (title.match(/[\p{L}\p{N}]/u)?.[0] ?? Array.from(title)[0]).toUpperCase()}
+      </span>
+      <span className="canvas-folded-label">{title}</span>
+    </>
+  )
 }
 
 function openLink(href: string) {
@@ -61,7 +76,9 @@ export const Card = memo(function Card({ card, selected, editing, live, paused, 
     },
     [handlers, id],
   )
-  const shaped = useShapeHeight(card.shape, card.h ?? 0, editing, root)
+  const folded = card.collapsed !== undefined
+  const shape = folded ? undefined : card.shape
+  const shaped = useShapeHeight(shape, card.h ?? 0, editing, root, folded)
   return (
     <div
       className={cx('canvas-card', {
@@ -69,13 +86,14 @@ export const Card = memo(function Card({ card, selected, editing, live, paused, 
         'is-selected': selected || live,
         'is-editing': editing,
         'is-live': live,
-        'is-drawn': card.shape !== undefined && isDrawn(card.shape),
+        'is-drawn': shape !== undefined && isDrawn(shape),
+        'is-collapsed': folded,
       })}
       data-card={card.id}
       data-color={card.color}
-      data-shape={card.shape}
+      data-shape={shape}
       ref={ref}
-      style={{ width: card.w, height: html ? card.h : undefined, transform: transformOf(card.x, card.y) }}
+      style={{ width: card.w, height: html || folded ? card.h : undefined, transform: transformOf(card.x, card.y) }}
       onPointerDown={
         still
           ? (e) => {
@@ -87,23 +105,26 @@ export const Card = memo(function Card({ card, selected, editing, live, paused, 
       onDoubleClick={(e) => {
         e.stopPropagation()
         if (!still) return
-        if (html) handlers.use(card.id)
+        if (folded) handlers.restore(card.id)
+        else if (html) handlers.use(card.id)
         else handlers.edit(card.id)
       }}
     >
-      {card.shape && shaped.height !== undefined && <ShapeOutline shape={card.shape} w={card.w} h={shaped.height} />}
-      {editing ? (
+      {shape && shaped.height !== undefined && <ShapeOutline shape={shape} w={card.w} h={shaped.height} />}
+      {folded ? (
+        <Folded card={card} />
+      ) : editing ? (
         <CardEditor text={card.text} code={html} onDone={(text) => handlers.commit(card.id, text)} />
       ) : html && paused ? (
-        <HtmlPaused title={htmlTitle(card.text)} />
+        <HtmlPaused title={titleOf(card)} />
       ) : html ? (
         <HtmlFrame html={card.text} live={live} />
-      ) : card.shape ? (
+      ) : shape ? (
         <ShapeText text={card.text} onOpenLink={openLink} textRef={shaped.textRef} />
       ) : (
         <AiMarkdown text={card.text} onOpenLink={openLink} />
       )}
-      {html && selected && still && (
+      {html && selected && still && !folded && (
         <button
           type="button"
           className="canvas-html-edit"
@@ -116,7 +137,7 @@ export const Card = memo(function Card({ card, selected, editing, live, paused, 
         </button>
       )}
       {live && <span className="canvas-html-hint">Esc to leave</span>}
-      {!editing && (
+      {!editing && !folded && (
         <span
           className="canvas-card-resize"
           title="Drag to resize, double-click to fit"

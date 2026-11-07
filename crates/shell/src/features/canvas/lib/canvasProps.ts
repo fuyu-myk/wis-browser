@@ -53,8 +53,10 @@ export type PropsView =
       color: Tint | null
       /** Whether every card fits its content, none does, or null when they differ. */
       fit: boolean | null
-      /** The notes' shape, null when they differ; undefined once a visual is among them. */
+      /** The notes' shape, null when they differ; undefined once a visual or a collapsed card is among them. */
       shape: NoteShape | 'rect' | null | undefined
+      /** Whether any card is collapsed. */
+      collapsed: boolean
     }
   | { kind: 'frame'; id: string; title: string; box: Box; color: Tint }
   | { kind: 'edge'; id: string; from: string; to: string; shape: EdgeShape; heads: EdgeHeads; label: string }
@@ -109,13 +111,14 @@ export function propsView(
     color: sharedTint(cards.map((c) => c.color ?? 'none')),
     fit: fits === cards.length ? true : fits === 0 ? false : null,
     shape: sharedShape(cards),
+    collapsed: cards.some((c) => c.collapsed),
   }
 }
 
 const sharedTint = (tints: readonly Tint[]) => (tints.every((t) => t === tints[0]) ? tints[0] : null)
 
 function sharedShape(cards: readonly CanvasCard[]): NoteShape | 'rect' | null | undefined {
-  if (cards.some((c) => c.kind === 'html')) return undefined
+  if (cards.some((c) => c.kind === 'html' || c.collapsed)) return undefined
   const shapes = cards.map((c) => c.shape ?? 'rect')
   return shapes.every((s) => s === shapes[0]) ? shapes[0] : null
 }
@@ -157,7 +160,7 @@ export function setCards(doc: CanvasDoc, ids: readonly string[], field: Field, v
   const size = (c: CanvasCard) =>
     field === 'w' ? clamp(value, MIN_CARD_WIDTH, MAX_CARD_WIDTH) : clamp(value, minHeightOf(c), MAX_CARD_HEIGHT)
   const takes = (c: CanvasCard) =>
-    picked.has(c.id) && (field === 'w' || hasHeight(c)) && (c[field] !== size(c) || c.fit)
+    picked.has(c.id) && !c.collapsed && (field === 'w' || hasHeight(c)) && (c[field] !== size(c) || c.fit)
   if (!doc.cards.some(takes)) return doc
   return { ...doc, cards: doc.cards.map((c) => (takes(c) ? { ...withoutFit(c), [field]: size(c) } : c)) }
 }
