@@ -59,7 +59,7 @@ import {
   type CanvasView,
 } from '@/features/canvas/lib/canvas'
 import { estimateHeight } from '@/features/canvas/lib/canvasAgent'
-import { fitImages, needsFull } from '@/features/canvas/lib/canvasImages'
+import { fitImages, needsFull, withRatio, type SizeLimits } from '@/features/canvas/lib/canvasImages'
 import { cx } from '@/lib/cx'
 
 import { Card, CardEditor, type CardHandlers, type Side } from '@/features/canvas/components/CanvasCard'
@@ -110,11 +110,7 @@ type Selection = ReadonlySet<string>
 type Picked = { kind: 'edge' | 'frame'; id: string } | null
 type Point = { x: number; y: number }
 type Sizing = { kind: 'frame' | 'card' | 'note'; id: string; w: number; h: number }
-interface Limits {
-  minW: number
-  maxW: number
-  minH: number
-  maxH: number
+interface Limits extends SizeLimits {
   /** Width over height, kept while resizing. */
   ratio?: number
 }
@@ -307,9 +303,14 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     follow(
       (ev) => {
         const k = view.current.k
-        const w = clamp(target.w + (ev.clientX - start.px) / k, limits.minW, limits.maxW)
-        const h = limits.ratio ? w / limits.ratio : target.h + (ev.clientY - start.py) / k
-        sizing.current = { kind, id: target.id, w, h: clamp(h, limits.minH, limits.maxH) }
+        const w = target.w + (ev.clientX - start.px) / k
+        const size = limits.ratio
+          ? withRatio(w, limits.ratio, limits)
+          : {
+              w: clamp(w, limits.minW, limits.maxW),
+              h: clamp(target.h + (ev.clientY - start.py) / k, limits.minH, limits.maxH),
+            }
+        sizing.current = { kind, id: target.id, ...size }
         schedule()
       },
       () => {

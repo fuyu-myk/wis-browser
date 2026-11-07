@@ -27,6 +27,12 @@ describe('stored image cards', () => {
     assert.deepEqual(read(pictured('a', 400, 200)), [pictured('a', 400, 200)])
   })
 
+  test('an animated image says so, and nothing else counts', () => {
+    const moving = pictured('a', 400, 200, { id: ID, w: 2000, h: 1000, animated: true })
+    assert.deepEqual(read(moving), [moving])
+    assert.deepEqual(read(pictured('a', 400, 200, { id: ID, w: 2000, h: 1000, animated: 'yes' })), [pictured('a', 400, 200)])
+  })
+
   test('a missing height follows the image proportions', () => {
     const { h, ...noHeight } = pictured('a', 400, 200)
     assert.equal(read(noHeight)[0].h, 200)
@@ -69,6 +75,7 @@ describe('image sizes', () => {
     assert.deepEqual(images.cardSize({ w: 300, h: 200 }), { w: 300, h: 200 })
     assert.deepEqual(images.cardSize({ w: 1000, h: 4000 }), { w: canvas.MIN_CARD_WIDTH, h: 480 })
     assert.deepEqual(images.cardSize({ w: 16, h: 16 }), { w: canvas.MIN_CARD_WIDTH, h: canvas.MIN_CARD_WIDTH })
+    assert.deepEqual(images.cardSize({ w: 2400, h: 100 }), { w: 960, h: canvas.MIN_SHAPE_HEIGHT })
   })
 
   test('a file name becomes a short title', () => {
@@ -130,6 +137,11 @@ describe('the image a card shows', () => {
     assert.equal(images.needsFull(card, 4, 1), true)
   })
 
+  test('an animated image always shows whole; its preview is the still for its collapsed square', () => {
+    const card = pictured('a', 200, 100, { id: ID, w: 2000, h: 1000, animated: true })
+    assert.equal(images.needsFull(card, 0.5, 1), true)
+  })
+
   test('a small image has no preview, so it always shows whole', () => {
     assert.equal(images.needsFull(pictured('a', 480, 240, { id: ID, w: 900, h: 450 }), 4, 2), false)
   })
@@ -151,10 +163,24 @@ describe('image proportions', () => {
     assert.deepEqual(images.keepRatio(card, 'h', 100), { w: 200, h: 100 })
   })
 
-  test('kept proportions stay within card limits', () => {
+  test('proportions hold at the card limits', () => {
     const card = pictured('a', 400, 200)
-    assert.deepEqual(images.keepRatio(card, 'h', 10), { w: canvas.MIN_CARD_WIDTH, h: canvas.MIN_SHAPE_HEIGHT })
-    assert.equal(images.keepRatio(card, 'w', 99_999).w, canvas.MAX_CARD_WIDTH)
+    assert.deepEqual(images.keepRatio(card, 'h', 10), { w: canvas.MIN_CARD_WIDTH, h: 60 })
+    assert.deepEqual(images.keepRatio(card, 'w', 99_999), { w: canvas.MAX_CARD_WIDTH, h: 600 })
+    const strip = pictured('s', 960, 40, { id: ID, w: 2400, h: 100 })
+    assert.deepEqual(images.keepRatio(strip, 'w', 200), { w: 960, h: canvas.MIN_SHAPE_HEIGHT })
+  })
+
+  test('an image too thin for any card size keeps what it can', () => {
+    const needle = pictured('n', 120, 4000, { id: ID, w: 10, h: 1000 })
+    assert.deepEqual(images.keepRatio(needle, 'w', 120), { w: canvas.MIN_CARD_WIDTH, h: canvas.MAX_CARD_HEIGHT })
+  })
+
+  test('a dragged width keeps the proportion inside the limits', () => {
+    const limits = { minW: 120, maxW: 1200, minH: 40, maxH: 4000 }
+    assert.deepEqual(images.withRatio(500, 2, limits), { w: 500, h: 250 })
+    assert.deepEqual(images.withRatio(100, 24, limits), { w: 960, h: 40 })
+    assert.deepEqual(images.withRatio(5000, 0.5, limits), { w: 1200, h: 2400 })
   })
 
   test('fitting gives image cards back their image proportions at their width', () => {
@@ -174,5 +200,12 @@ describe('image proportions', () => {
   test('a collapsed image keeps its square until restored', () => {
     const doc = canvas.setCardsCollapsed(docOf(pictured('a', 300, 300)), ['a'], true)
     assert.equal(images.fitImages(doc, ['a']), doc)
+  })
+})
+
+describe('telling a screen reader', () => {
+  test('adds are spoken by count', () => {
+    assert.equal(images.addedText(1), 'Added an image.')
+    assert.equal(images.addedText(3), 'Added 3 images.')
   })
 })

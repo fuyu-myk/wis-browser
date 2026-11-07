@@ -194,7 +194,7 @@ export function CanvasApp({ channel }: { channel: CanvasChannel }) {
     },
     [apply],
   )
-  const addImages = useCanvasImages(channel, openId, docRef, onChange, surface, setNotice)
+  const { add: addImages, spoken } = useCanvasImages(channel, openId, docRef, onChange, surface, setNotice)
   const onUndo = useCallback(() => step(undo), [step])
   const onRedo = useCallback(() => step(redo), [step])
 
@@ -310,6 +310,9 @@ export function CanvasApp({ channel }: { channel: CanvasChannel }) {
           {shownNotice}
         </p>
       )}
+      <p className="canvas-sr-only" role="status">
+        {spoken}
+      </p>
     </div>
   )
 }

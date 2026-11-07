@@ -4,12 +4,13 @@
  * card, all in one undo step.
  */
 
-import { useCallback, useRef, type MutableRefObject } from 'react'
+import { useCallback, useRef, useState, type MutableRefObject } from 'react'
 
 import type { CanvasDoc } from '@/features/canvas/lib/canvas'
 import type { CanvasChannel } from '@/features/canvas/lib/canvasChannel'
 import {
   addCards,
+  addedText,
   imageCards,
   imageName,
   isImageFile,
@@ -45,7 +46,9 @@ async function encode(bitmap: ImageBitmap, size: Size, type: string): Promise<Bl
 }
 
 /** The image as stored: its own bytes when they fit, else scaled; photos stay JPEG, the rest PNG. */
-async function prepare(file: Blob): Promise<{ data: string; preview?: string; still: boolean } & Size> {
+type Prepared = { data: string; preview?: string; still: boolean; animated: boolean } & Size
+
+async function prepare(file: Blob): Promise<Prepared> {
   const bitmap = await createImageBitmap(file).catch(() => {
     throw new Error(UNSUPPORTED)
   })
@@ -55,11 +58,12 @@ async function prepare(file: Blob): Promise<{ data: string; preview?: string; st
     const kept = KEPT.has(file.type) && size.w === bitmap.width && file.size <= MAX_IMAGE_BYTES
     const full = kept ? file : await encode(bitmap, size, type)
     if (full.size > MAX_IMAGE_BYTES) throw new Error(TOO_LARGE)
-    const wantsPreview = Math.max(size.w, size.h) > PREVIEW_SIDE && file.type !== 'image/gif'
+    const wantsPreview = Math.max(size.w, size.h) > PREVIEW_SIDE
     const small = wantsPreview ? await encode(bitmap, scaled(size.w, size.h, PREVIEW_SIDE), type) : null
     const preview = small && small.size <= MAX_PREVIEW_BYTES ? await readBase64(small) : undefined
-    const still = !kept && file.type === 'image/gif'
-    return { data: await readBase64(full), ...(preview ? { preview } : {}), still, ...size }
+    const gif = file.type === 'image/gif'
+    const data = await readBase64(full)
+    return { data, ...(preview ? { preview } : {}), still: !kept && gif, animated: kept && gif, ...size }
   } finally {
     bitmap.close()
   }
@@ -74,8 +78,9 @@ export function useCanvasImages(
   onChange: (doc: CanvasDoc) => void,
   surface: MutableRefObject<SurfaceHandle | null>,
   setNotice: (update: (shown: string | null) => string | null) => void,
-): (files: readonly File[], at: { x: number; y: number }) => void {
+): { add: (files: readonly File[], at: { x: number; y: number }) => void; spoken: string } {
   const timer = useRef(0)
+  const [spoken, setSpoken] = useState('')
   const queue = useRef<Promise<void>>(Promise.resolve())
   const flash = useCallback(
     (message: string) => {
@@ -86,8 +91,8 @@ export function useCanvasImages(
     [setNotice],
   )
 
-  return useCallback(
-    (files, at) => {
+  const add = useCallback(
+    (files: readonly File[], at: { x: number; y: number }) => {
       const canvas = openId.current
       const images = files.filter(isImageFile)
       if (images.length === 0) {
@@ -101,7 +106,8 @@ export function useCanvasImages(
           try {
             const ready = await prepare(file)
             const id = await channel.putImage(ready.data, ready.preview)
-            placed.push({ image: { id, w: ready.w, h: ready.h }, name: imageName(file.name) })
+            const image = { id, w: ready.w, h: ready.h, ...(ready.animated ? { animated: true as const } : {}) }
+            placed.push({ image, name: imageName(file.name) })
             if (ready.still && notice === null) notice = STILL
           } catch (error) {
             notice = messageOf(error)
@@ -113,6 +119,8 @@ export function useCanvasImages(
           const cards = imageCards(placed, at)
           onChange(addCards(doc, cards))
           surface.current?.select(cards.map((c) => c.id))
+          setSpoken('')
+          requestAnimationFrame(() => setSpoken(addedText(cards.length)))
         }
         if (notice) flash(notice)
       }
@@ -120,4 +128,5 @@ export function useCanvasImages(
     },
     [channel, openId, docRef, onChange, surface, flash],
   )
+  return { add, spoken }
 }

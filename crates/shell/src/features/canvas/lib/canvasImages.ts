@@ -37,14 +37,33 @@ export function scaled(w: number, h: number, max: number): { w: number; h: numbe
   return { w: Math.max(1, Math.round(w * k)), h: Math.max(1, Math.round(h * k)) }
 }
 
-const heightFor = (image: CardImage, w: number) =>
-  clamp(Math.round((w * image.h) / image.w), MIN_SHAPE_HEIGHT, MAX_CARD_HEIGHT)
+export interface SizeLimits {
+  minW: number
+  maxW: number
+  minH: number
+  maxH: number
+}
+
+const IMAGE_LIMITS: SizeLimits = { minW: MIN_CARD_WIDTH, maxW: MAX_CARD_WIDTH, minH: MIN_SHAPE_HEIGHT, maxH: MAX_CARD_HEIGHT }
+
+/** The size that keeps `ratio` (width over height) within the limits; when no size can, each side is clamped. */
+export function withRatio(w: number, ratio: number, limits: SizeLimits): { w: number; h: number } {
+  const lo = Math.max(limits.minW, limits.minH * ratio)
+  const hi = Math.min(limits.maxW, limits.maxH * ratio)
+  if (lo > hi) {
+    const width = clamp(w, limits.minW, limits.maxW)
+    return { w: width, h: clamp(width / ratio, limits.minH, limits.maxH) }
+  }
+  const width = clamp(w, lo, hi)
+  return { w: width, h: width / ratio }
+}
+
+const rounded = ({ w, h }: { w: number; h: number }) => ({ w: Math.round(w), h: Math.round(h) })
 
 /** How a new card first shows an image: within `IMAGE_BOX`, never narrower than a card can be. */
 export function cardSize(image: { w: number; h: number }): { w: number; h: number } {
   const k = Math.min(1, IMAGE_BOX / Math.max(image.w, image.h))
-  const w = clamp(Math.round(image.w * k), MIN_CARD_WIDTH, MAX_CARD_WIDTH)
-  return { w, h: heightFor({ id: '', ...image }, w) }
+  return rounded(withRatio(image.w * k, image.w / image.h, IMAGE_LIMITS))
 }
 
 export function imageName(file: string): string {
@@ -82,6 +101,7 @@ export function addCards(doc: CanvasDoc, cards: readonly CanvasCard[]): CanvasDo
 export function needsFull(card: CanvasCard, zoom: number, pixelRatio: number): boolean {
   const image = card.image
   if (!image || Math.max(image.w, image.h) <= PREVIEW_SIDE) return false
+  if (image.animated) return true
   return Math.max(card.w, card.h ?? 0) * zoom * pixelRatio > PREVIEW_SIDE
 }
 
@@ -91,12 +111,8 @@ export const imageSrc = (id: string, full: boolean): string => `/image/${id}${fu
 export function keepRatio(card: CanvasCard, field: 'w' | 'h', value: number): { w: number; h: number } {
   const image = card.image
   if (!image) return { w: card.w, h: card.h ?? 0 }
-  if (field === 'w') {
-    const w = clamp(Math.round(value), MIN_CARD_WIDTH, MAX_CARD_WIDTH)
-    return { w, h: heightFor(image, w) }
-  }
-  const h = clamp(Math.round(value), MIN_SHAPE_HEIGHT, MAX_CARD_HEIGHT)
-  return { w: clamp(Math.round((h * image.w) / image.h), MIN_CARD_WIDTH, MAX_CARD_WIDTH), h }
+  const ratio = image.w / image.h
+  return rounded(withRatio(field === 'w' ? value : value * ratio, ratio, IMAGE_LIMITS))
 }
 
 /** Fitting an image card gives it back its image's proportions at its width. */
@@ -106,3 +122,5 @@ export function fitImages(doc: CanvasDoc, ids: readonly string[]): CanvasDoc {
   if (!doc.cards.some(takes)) return doc
   return { ...doc, cards: doc.cards.map((c) => (takes(c) ? { ...c, ...keepRatio(c, 'w', c.w) } : c)) }
 }
+
+export const addedText = (count: number): string => (count === 1 ? 'Added an image.' : `Added ${count} images.`)
