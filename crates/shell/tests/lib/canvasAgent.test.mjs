@@ -41,6 +41,29 @@ describe('collapsed cards', () => {
   })
 })
 
+describe('image cards', () => {
+  const image = (id, w = 400, h = 200) => ({ id, x: 0, y: 0, w, h, kind: 'image', image: { id: '0123456789abcdef0123456789abcdef', w: 2000, h: 1000 }, text: 'Chart' })
+
+  test('the agent sees an image by its name and kind', () => {
+    const read = JSON.parse(agent.runCanvasTool(doc([image('i')]), call('read_canvas', {}), ctx()).result)
+    assert.deepEqual([read.cards[0].kind, read.cards[0].title, read.cards[0].h], ['image', 'Chart', 200])
+  })
+
+  test('the agent can rename, move and resize an image, which keeps its proportions', () => {
+    const out = agent.runCanvasTool(doc([image('i')]), call('update_cards', { cards: [{ id: 'i', w: 600, h: 50, x: 40, text: 'Sales chart' }] }), ctx())
+    const card = out.doc.cards[0]
+    assert.deepEqual([card.w, card.h, card.x, card.text, card.kind], [600, 300, 40, 'Sales chart', 'image'])
+    assert.match(out.summary, /image/)
+  })
+
+  test('a web page sent to an image is no page for a note', () => {
+    const out = agent.runCanvasTool(doc([image('i')]), call('update_cards', { cards: [{ id: 'i', text: '<!doctype html><p>x' }] }), ctx())
+    assert.equal(out.doc.cards[0].text.length <= canvas.MAX_IMAGE_NAME, true)
+    const blank = agent.runCanvasTool(doc([image('i')]), call('update_cards', { cards: [{ id: 'i', text: '  ' }] }), ctx())
+    assert.equal(blank.doc.cards[0].text, 'Image')
+  })
+})
+
 describe('reading', () => {
   test('read_canvas lists cards by title with frames, arrows, selection and the view', () => {
     const d = doc([note('a', 0, 0, '# Plan\nmore'), { ...canvas.newHtmlCard(500, 500, 'h'), text: '<title>Chart</title>' }], {

@@ -1,9 +1,11 @@
 /** Rust stores the document opaquely, so reading one back trusts nothing. */
 
+import { MAX_IMAGE_NAME, readImage, type CardImage } from '@/features/canvas/lib/cardImage'
 import { isNoteShape, SHAPE_SIZE, type NoteShape } from '@/features/canvas/lib/canvasShapes'
 import { fuzzyMatch } from '@/lib/palette'
 
-export { SHAPE_SIZE }
+export { MAX_IMAGE_NAME, SHAPE_SIZE }
+export type { CardImage }
 
 export interface CanvasView {
   x: number
@@ -36,7 +38,8 @@ export interface CanvasCard {
   w: number
   text: string
   group?: string
-  kind?: 'html'
+  kind?: 'html' | 'image'
+  image?: CardImage
   h?: number
   color?: CardColor
   fit?: true
@@ -151,17 +154,24 @@ function readCard(raw: unknown): CanvasCard | null {
   if (typeof id !== 'string' || id === '' || id.length > MAX_ID) return null
   if (!finite(x) || !finite(y) || typeof text !== 'string') return null
   const html = kind === 'html'
+  const image = kind === 'image' ? readImage(raw.image) : undefined
+  if (image === null) return null
   const card: CanvasCard = {
     id,
     x: clamp(x, -MAX_COORD, MAX_COORD),
     y: clamp(y, -MAX_COORD, MAX_COORD),
     w: clamp(finite(w) ? w : CARD_WIDTH, MIN_CARD_WIDTH, MAX_CARD_WIDTH),
-    text: text.slice(0, html ? MAX_HTML_TEXT : MAX_CARD_TEXT),
+    text: text.slice(0, html ? MAX_HTML_TEXT : image ? MAX_IMAGE_NAME : MAX_CARD_TEXT),
   }
   if (typeof group === 'string' && group !== '' && group.length <= MAX_ID) card.group = group
   if (isCardColor(color)) card.color = color
-  if (fit === true) card.fit = true
-  if (!html && isNoteShape(shape)) {
+  if (fit === true && !image) card.fit = true
+  if (image) {
+    card.kind = 'image'
+    card.image = image
+    card.h = clamp(finite(h) ? h : (card.w * image.h) / image.w, MIN_SHAPE_HEIGHT, MAX_CARD_HEIGHT)
+  }
+  if (!html && !image && isNoteShape(shape)) {
     card.shape = shape
     card.h = clamp(finite(h) ? h : SHAPE_SIZE[shape].h, MIN_SHAPE_HEIGHT, MAX_CARD_HEIGHT)
   }
@@ -666,8 +676,8 @@ export function withoutFit(card: CanvasCard): CanvasCard {
   return rest
 }
 
-/** Whether a card takes a height of its own: visuals and shaped notes do, plain notes follow their text. */
-export const hasHeight = (card: CanvasCard): boolean => card.kind === 'html' || card.shape !== undefined
+/** Whether a card takes a height of its own: visuals, images and shaped notes do, plain notes follow their text. */
+export const hasHeight = (card: CanvasCard): boolean => card.kind !== undefined || card.shape !== undefined
 
 export const minHeightOf = (card: CanvasCard): number => (card.kind === 'html' ? MIN_CARD_HEIGHT : MIN_SHAPE_HEIGHT)
 
@@ -687,7 +697,7 @@ export function resizeCard(doc: CanvasDoc, id: string, w: number, h: number): Ca
 export function setCardsShape(doc: CanvasDoc, ids: readonly string[], shape: NoteShape | 'rect'): CanvasDoc {
   const picked = new Set(ids)
   const takes = (c: CanvasCard) =>
-    picked.has(c.id) && c.kind !== 'html' && !c.collapsed && (c.shape ?? 'rect') !== shape
+    picked.has(c.id) && c.kind === undefined && !c.collapsed && (c.shape ?? 'rect') !== shape
   if (!doc.cards.some(takes)) return doc
   const turn = (c: CanvasCard): CanvasCard => {
     if (shape !== 'rect') return c.shape ? { ...c, shape } : { ...c, shape, ...SHAPE_SIZE[shape] }
@@ -736,7 +746,7 @@ export function shrinkCards(doc: CanvasDoc, ids: readonly string[]): CanvasDoc {
 
 export function setCardsFit(doc: CanvasDoc, ids: readonly string[], on: boolean): CanvasDoc {
   const picked = new Set(ids)
-  const takes = (c: CanvasCard) => picked.has(c.id) && !!c.fit !== on
+  const takes = (c: CanvasCard) => picked.has(c.id) && c.kind !== 'image' && !!c.fit !== on
   if (!doc.cards.some(takes)) return doc
   const turn = (c: CanvasCard): CanvasCard => (on ? { ...c, fit: true } : withoutFit(c))
   return { ...doc, cards: doc.cards.map((c) => (takes(c) ? turn(c) : c)) }

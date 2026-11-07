@@ -1,8 +1,9 @@
-import { memo, useCallback, useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react'
+import { memo, useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 
 import { AiMarkdown } from '@/features/ai/components/AiMarkdown'
 import { type CanvasCard } from '@/features/canvas/lib/canvas'
 import { titleOf } from '@/features/canvas/lib/canvasAgent'
+import { imageSrc } from '@/features/canvas/lib/canvasImages'
 import { isDrawn } from '@/features/canvas/lib/canvasShapes'
 import { SIDE_SCROLLERS } from '@/features/canvas/lib/canvasWheel'
 import { cx } from '@/lib/cx'
@@ -34,12 +35,41 @@ interface CardProps {
   editing: boolean
   live: boolean
   paused: boolean
+  /** Whether an image card is drawn larger than its preview. */
+  sharp: boolean
   handlers: CardHandlers
 }
 
-/** A collapsed card: an initial, or `</>` for a visual, and its title beneath. */
+/** An image card's picture; the full image falls back to the preview when it fails. */
+function Picture({ id, name, full, className }: { id: string; name: string; full: boolean; className: string }) {
+  const [failed, setFailed] = useState<readonly string[]>([])
+  const wanted = imageSrc(id, full)
+  const src = failed.includes(wanted) ? imageSrc(id, false) : wanted
+  if (failed.includes(src)) return <span className="canvas-image-missing">Image unavailable</span>
+  return (
+    <img
+      className={className}
+      src={src}
+      alt={name}
+      draggable={false}
+      decoding="async"
+      loading="lazy"
+      onError={() => setFailed((was) => (was.includes(src) ? was : [...was, src]))}
+    />
+  )
+}
+
+/** A collapsed card: an initial, `</>` for a visual or the picture itself, and its title beneath. */
 function Folded({ card }: { card: CanvasCard }) {
   const title = titleOf(card) || 'Untitled'
+  if (card.image) {
+    return (
+      <>
+        <Picture id={card.image.id} name={title} full={false} className="canvas-folded-image" />
+        <span className="canvas-folded-label">{title}</span>
+      </>
+    )
+  }
   return (
     <>
       <span className="canvas-folded-glyph" aria-hidden>
@@ -64,8 +94,9 @@ function onBlockScrollbar(e: ReactPointerEvent<HTMLElement>): boolean {
   )
 }
 
-export const Card = memo(function Card({ card, selected, editing, live, paused, handlers }: CardProps) {
+export const Card = memo(function Card({ card, selected, editing, live, paused, sharp, handlers }: CardProps) {
   const html = card.kind === 'html'
+  const image = card.image
   const still = !editing && !live
   const { id } = card
   const root = useRef<HTMLElement | null>(null)
@@ -88,12 +119,13 @@ export const Card = memo(function Card({ card, selected, editing, live, paused, 
         'is-live': live,
         'is-drawn': shape !== undefined && isDrawn(shape),
         'is-collapsed': folded,
+        'is-image': image !== undefined,
       })}
       data-card={card.id}
       data-color={card.color}
       data-shape={shape}
       ref={ref}
-      style={{ width: card.w, height: html || folded ? card.h : undefined, transform: transformOf(card.x, card.y) }}
+      style={{ width: card.w, height: html || image || folded ? card.h : undefined, transform: transformOf(card.x, card.y) }}
       onPointerDown={
         still
           ? (e) => {
@@ -107,12 +139,14 @@ export const Card = memo(function Card({ card, selected, editing, live, paused, 
         if (!still) return
         if (folded) handlers.restore(card.id)
         else if (html) handlers.use(card.id)
-        else handlers.edit(card.id)
+        else if (!image) handlers.edit(card.id)
       }}
     >
       {shape && shaped.height !== undefined && <ShapeOutline shape={shape} w={card.w} h={shaped.height} />}
       {folded ? (
         <Folded card={card} />
+      ) : image ? (
+        <Picture id={image.id} name={card.text || 'Image'} full={sharp} className="canvas-image" />
       ) : editing ? (
         <CardEditor text={card.text} code={html} onDone={(text) => handlers.commit(card.id, text)} />
       ) : html && paused ? (

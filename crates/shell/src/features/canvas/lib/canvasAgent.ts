@@ -7,6 +7,7 @@
 import type { AiFetchResponse, AiSearchResult, AiToolCall, StreamEvent } from '@/bindings/types'
 import { extractUrls, fetchToolContent, searchToolContent, type WireMessage } from '@/features/ai/lib/ai'
 import { attachmentBlock, type Attachment } from '@/features/canvas/lib/canvasAttach'
+import { keepRatio } from '@/features/canvas/lib/canvasImages'
 import { arrange, clearShift, fitFrames, freeSpot, GAP, makeRoom, type Budget } from '@/features/canvas/lib/canvasLayout'
 import {
   addCard,
@@ -27,6 +28,7 @@ import {
   MAX_EDGES,
   MAX_FRAMES,
   MAX_HTML_TEXT,
+  MAX_IMAGE_NAME,
   MIN_CARD_HEIGHT,
   MIN_CARD_WIDTH,
   newFrame,
@@ -133,26 +135,29 @@ export function titleOf(card: CanvasCard): string {
 }
 
 const named = (card: CanvasCard) => titleOf(card) || 'Untitled'
-const labelled = (card: CanvasCard) => (card.kind === 'html' ? `${named(card)} (visual)` : named(card))
+const WORDS = ['note', 'visual', 'image'] as const
+const wordOf = (card: CanvasCard) => (card.kind === 'html' ? 'visual' : (card.kind ?? 'note'))
+const labelled = (card: CanvasCard) => (card.kind ? `${named(card)} (${wordOf(card)})` : named(card))
 const some = (n: number, word: string) => (n === 1 ? `a ${word}` : `${n} ${word}s`)
 
 function kinds(cards: readonly CanvasCard[]): string {
-  const visuals = cards.filter((c) => c.kind === 'html').length
-  const notes = cards.length - visuals
-  if (notes > 0 && visuals > 0) return `${some(notes, 'note')} and ${some(visuals, 'visual')}`
-  return visuals > 0 ? some(visuals, 'visual') : some(notes, 'note')
+  const parts = WORDS.map((word) => [word, cards.filter((c) => wordOf(c) === word).length] as const)
+    .filter(([, n]) => n > 0)
+    .map(([word, n]) => some(n, word))
+  if (parts.length < 2) return parts[0] ?? some(0, 'note')
+  return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
 }
 
 export function estimateHeight(card: CanvasCard): number {
-  if (card.kind === 'html') return card.h ?? HTML_CARD_HEIGHT
+  if (card.kind) return card.h ?? HTML_CARD_HEIGHT
   const perLine = Math.max(8, Math.floor((card.w - 28) / 7))
   const lines = card.text.split('\n').reduce((n, line) => n + Math.max(1, Math.ceil(line.length / perLine)), 0)
   return 24 + lines * 20
 }
 
-/** A card's height as shown: an HTML card's own, a note's as measured. */
+/** A card's height as shown: a visual's or an image's own, a note's as measured. */
 const heightOf = (card: CanvasCard, ctx: AgentContext) =>
-  card.kind === 'html' ? (card.h ?? HTML_CARD_HEIGHT) : ctx.heightOf(card)
+  card.kind ? (card.h ?? HTML_CARD_HEIGHT) : ctx.heightOf(card)
 
 const boxOf = (card: CanvasCard, ctx: AgentContext): Box & { id: string } => ({
   id: card.id,
@@ -314,13 +319,18 @@ function createCards(doc: CanvasDoc, args: Record<string, unknown>, ctx: AgentCo
   }
 }
 
+const imageText = (text: string) =>
+  Array.from(text.replace(/\s+/g, ' ').trim()).slice(0, MAX_IMAGE_NAME).join('') || 'Image'
+
 function patchOf(card: CanvasCard, change: Record<string, unknown>): Partial<CanvasCard> {
   const html = card.kind === 'html'
   const patch: Partial<CanvasCard> = {}
-  if (typeof change.text === 'string') patch.text = change.text.slice(0, html ? MAX_HTML_TEXT : MAX_CARD_TEXT)
+  if (typeof change.text === 'string') patch.text = card.image ? imageText(change.text) : change.text.slice(0, html ? MAX_HTML_TEXT : MAX_CARD_TEXT)
   if (finite(change.x)) patch.x = coord(change.x)
   if (finite(change.y)) patch.y = coord(change.y)
   if (card.collapsed) return patch
+  if (card.image && finite(change.w)) return { ...patch, ...keepRatio(card, 'w', change.w) }
+  if (card.image) return finite(change.h) ? { ...patch, ...keepRatio(card, 'h', change.h) } : patch
   if (finite(change.w)) patch.w = clamp(change.w, MIN_CARD_WIDTH, MAX_CARD_WIDTH)
   if (html && finite(change.h)) patch.h = clamp(change.h, MIN_CARD_HEIGHT, MAX_CARD_HEIGHT)
   return patch
@@ -376,7 +386,7 @@ function updateCards(doc: CanvasDoc, args: Record<string, unknown>, ctx: AgentCo
   const changes = records(args.cards) ?? fail('cards must be a list of objects')
   for (const change of changes) {
     const card = doc.cards.find((c) => c.id === change.id)
-    if (card && card.kind !== 'html' && typeof change.text === 'string' && WEB_PAGE.test(change.text))
+    if (card && card.kind === undefined && typeof change.text === 'string' && WEB_PAGE.test(change.text))
       fail(
         `card ${card.id} is a note, which shows Markdown; to show this as a page, add an HTML card with create_cards (kind "html", near the notes) and keep the note`,
         'Kept the notes as they were',

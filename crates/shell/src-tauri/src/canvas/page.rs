@@ -11,10 +11,12 @@ use serde_json::{json, Value};
 use tauri::http::{self, header::CONTENT_TYPE};
 use tauri::{AppHandle, Manager, UriSchemeContext, UriSchemeResponder};
 use url::Url;
+use wis_core::canvas::image::ImageBytes;
 use wis_core::{CanvasId, WisError, WisResult};
 use wis_storage::Storage;
 
 use crate::canvas::health::{CardHealth, Pulse};
+use crate::canvas::images;
 use crate::canvas::store::{forget_closed_tabs, CanvasMemory, CanvasTab};
 use crate::state::AppState;
 
@@ -41,6 +43,7 @@ const PAGE_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 
 /// page once, and may run scripts but never reach the network or the page.
 const FRAME_PATH: &str = "/frame";
 const FRAME_HTML: &str = include_str!("frame.html");
+const IMAGE_CSP: &str = "default-src 'none'; sandbox";
 const FRAME_CSP: &str = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; \
      style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; \
      connect-src 'none'; form-action 'none'; base-uri 'none'; sandbox allow-scripts";
@@ -319,8 +322,13 @@ pub async fn release_workspace(app: &AppHandle, workspace: wis_core::WorkspaceId
         .lock()
         .expect("canvas memory poisoned")
         .release_workspace(workspace);
+    images::forget_private(workspace);
     let storage = app.state::<AppState>().storage.clone();
-    match tokio::task::spawn_blocking(move || storage.delete_workspace_canvases(workspace)).await {
+    let removed = move || {
+        images::remove_workspace(workspace);
+        storage.delete_workspace_canvases(workspace)
+    };
+    match tokio::task::spawn_blocking(removed).await {
         Ok(Ok(())) => {}
         Ok(Err(err)) => log::warn!("deleting a removed workspace's canvases: {err}"),
         Err(err) => log::warn!("deleting a removed workspace's canvases panicked: {err}"),
@@ -353,6 +361,25 @@ pub fn start(app: AppHandle) {
     }
     load_health(&app);
     crate::canvas::agent::start(app.clone());
+    if let Ok(dir) = app.path().app_local_data_dir() {
+        images::start(&dir);
+        let pruning = app.clone();
+        let launched = std::time::SystemTime::now();
+        tauri::async_runtime::spawn_blocking(move || {
+            let state = pruning.state::<AppState>();
+            let known = state
+                .browser
+                .blocking_lock()
+                .workspaces
+                .iter()
+                .map(|w| w.id)
+                .collect();
+            let storage = state.storage.as_ref();
+            images::prune(launched, &known, |workspace| {
+                images_named(storage, workspace)
+            });
+        });
+    }
 
     let worker_app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -391,6 +418,23 @@ pub fn start(app: AppHandle) {
     });
 }
 
+/// The image ids a workspace's stored canvases name, for the image prune.
+fn images_named(
+    storage: &dyn Storage,
+    workspace: wis_core::WorkspaceId,
+) -> WisResult<std::collections::HashSet<String>> {
+    let failed = |err: wis_storage::StorageError| WisError::PersistenceFailed {
+        reason: err.to_string(),
+    };
+    let mut named = std::collections::HashSet::new();
+    for summary in storage.list_canvases(workspace).map_err(failed)? {
+        if let Some(canvas) = storage.load_canvas(workspace, summary.id).map_err(failed)? {
+            images::named_ids(&canvas.doc, &mut named);
+        }
+    }
+    Ok(named)
+}
+
 /// The page writes `{"id":...` first, so a message too big or too broken to
 /// read can still be answered.
 pub(crate) fn head_id(text: &str) -> Option<u64> {
@@ -412,6 +456,8 @@ fn refuse(label: &str, text: &str, message: &str) {
 fn receive(label: String, text: String) {
     let limit = if crate::canvas::agent::is_document_request(&text) {
         crate::canvas::agent::MAX_DOCUMENT_MESSAGE
+    } else if images::is_put_request(&text) {
+        images::MAX_PUT_MESSAGE
     } else {
         MAX_MESSAGE_BYTES
     };
@@ -434,6 +480,12 @@ fn receive(label: String, text: String) {
     if let Some(worker) = WORKER.get() {
         if let Err(err) = worker.try_send((label, text)) {
             log::warn!("dropped a canvas message: {err}");
+            let (label, text) = err.into_inner();
+            refuse(
+                &label,
+                text.get(..32).unwrap_or(""),
+                "Wis is busy with this canvas. Try again.",
+            );
         }
     }
 }
@@ -453,23 +505,42 @@ pub(crate) fn deliver(app: &AppHandle, label: &str, reply: &str) {
 }
 
 #[derive(Debug, Deserialize)]
-struct Envelope {
+struct Envelope<'a> {
     id: u64,
-    #[serde(flatten)]
-    request: Request,
+    #[serde(flatten, borrow)]
+    request: Request<'a>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
-enum Request {
+enum Request<'a> {
     List,
-    Load { canvas: CanvasId },
-    Create { name: Option<String> },
-    Rename { canvas: CanvasId, name: String },
-    Save { canvas: CanvasId, doc: String },
-    Delete { canvas: CanvasId },
-    Pulse { canvas: CanvasId, state: Pulse },
+    Load {
+        canvas: CanvasId,
+    },
+    Create {
+        name: Option<String>,
+    },
+    Rename {
+        canvas: CanvasId,
+        name: String,
+    },
+    Save {
+        canvas: CanvasId,
+        doc: String,
+    },
+    Delete {
+        canvas: CanvasId,
+    },
+    Pulse {
+        canvas: CanvasId,
+        state: Pulse,
+    },
     Ground,
+    PutImage {
+        data: &'a str,
+        preview: Option<&'a str>,
+    },
 }
 
 fn handle(storage: &dyn Storage, label: &str, text: &str, now: i64) -> String {
@@ -492,7 +563,7 @@ fn handle(storage: &dyn Storage, label: &str, text: &str, now: i64) -> String {
     reply.to_string()
 }
 
-fn run(storage: &dyn Storage, label: &str, request: Request, now: i64) -> WisResult<Value> {
+fn run(storage: &dyn Storage, label: &str, request: Request<'_>, now: i64) -> WisResult<Value> {
     let tab = tab_for(label).ok_or_else(|| WisError::InvalidInput {
         message: "this tab is not a canvas".into(),
     })?;
@@ -506,6 +577,11 @@ fn run(storage: &dyn Storage, label: &str, request: Request, now: i64) -> WisRes
             .pulse(canvas, label, state, now);
         return Ok(json!({ "safe": safe }));
     }
+    if let Request::PutImage { data, preview } = request {
+        let id = images::put(tab, data, preview)?;
+        return Ok(json!({ "id": id }));
+    }
+
     let mut memory = MEMORY.lock().expect("canvas memory poisoned");
     Ok(match request {
         Request::List => json!(memory.list(storage, tab)?),
@@ -533,7 +609,7 @@ fn run(storage: &dyn Storage, label: &str, request: Request, now: i64) -> WisRes
             }
             Value::Null
         }
-        Request::Pulse { .. } | Request::Ground => Value::Null,
+        Request::Pulse { .. } | Request::Ground | Request::PutImage { .. } => Value::Null,
     })
 }
 
@@ -554,8 +630,18 @@ pub fn handle_request(
     request: http::Request<Vec<u8>>,
     responder: UriSchemeResponder,
 ) {
-    if tab_for(ctx.webview_label()).is_none() {
+    let Some(tab) = tab_for(ctx.webview_label()) else {
         responder.respond(status(403, "forbidden"));
+        return;
+    };
+    if let Some((id, preview)) = images::image_path(request.uri().path()) {
+        let id = id.to_owned();
+        tauri::async_runtime::spawn_blocking(move || {
+            responder.respond(match images::find(tab, &id, preview) {
+                Some(image) => image_response(image, tab.ephemeral),
+                None => status(404, "not found"),
+            });
+        });
         return;
     }
 
@@ -667,6 +753,23 @@ fn respond(body: Vec<u8>, mime: &str, csp: &str) -> http::Response<Vec<u8>> {
         .header("Content-Security-Policy", csp)
         .header("X-Content-Type-Options", "nosniff")
         .body(body)
+        .unwrap_or_else(|_| status(500, "bad response"))
+}
+
+/// Ids are content hashes, so a stored image never changes; a private one is never cached.
+fn image_response(image: ImageBytes, private: bool) -> http::Response<Vec<u8>> {
+    let cache = if private {
+        "no-store"
+    } else {
+        "private, max-age=31536000, immutable"
+    };
+    http::Response::builder()
+        .status(200)
+        .header(CONTENT_TYPE, image.kind.mime())
+        .header("Content-Security-Policy", IMAGE_CSP)
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Cache-Control", cache)
+        .body(image.bytes)
         .unwrap_or_else(|_| status(500, "bad response"))
 }
 
@@ -1297,6 +1400,32 @@ mod tests {
             (garbled["id"].clone(), garbled["ok"].clone()),
             (Value::Null, Value::Bool(false))
         );
+        TABS.lock().unwrap().remove(&label);
+    }
+
+    #[test]
+    fn an_image_is_kept_for_the_tabs_workspace_and_named_by_id() {
+        use base64::Engine;
+        let storage = SqliteStorage::open_in_memory().unwrap();
+        let label = format!("tab-test-{}", uuid::Uuid::new_v4());
+        let tab = CanvasTab {
+            workspace: wis_core::WorkspaceId::new(),
+            ephemeral: true,
+        };
+        register(&label, tab);
+        let png = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\nx");
+        let put = format!(r#"{{"id":1,"op":"putImage","data":"{png}"}}"#);
+        assert!(images::is_put_request(&put));
+        let reply: Value = serde_json::from_str(&handle(&storage, &label, &put, 3)).unwrap();
+        let id = reply["value"]["id"].as_str().unwrap();
+        assert!(images::find(tab, id, false).is_some());
+        let escaped = r#"{"id":2,"op":"putImage","data":"iVBO\/w=="}"#;
+        let refused: Value = serde_json::from_str(&handle(&storage, &label, escaped, 4)).unwrap();
+        assert_eq!(
+            refused["ok"], false,
+            "escaped base64 cannot be borrowed and is refused"
+        );
+        images::forget_private(tab.workspace);
         TABS.lock().unwrap().remove(&label);
     }
 }

@@ -132,6 +132,20 @@ describe('the channel', () => {
     assert.equal((await creating).name, 'Trip')
   })
 
+  test('an image is sent with its op first and comes back as its id', async () => {
+    const posted = []
+    const channel = createCanvasChannel((text) => posted.push(text))
+    const id = '0123456789abcdef0123456789abcdef'
+    const putting = channel.putImage('AAAA', 'BBBB')
+    assert.match(posted[0], /^\{"id":1,"op":"putImage",/)
+    channel.reply({ id: 1, ok: true, value: { id } })
+    assert.equal(await putting, id)
+    const odd = channel.putImage('AAAA')
+    assert.equal(JSON.parse(posted[1]).preview, undefined)
+    channel.reply({ id: 2, ok: true, value: { id: '../frame' } })
+    await assert.rejects(odd, /could not keep/)
+  })
+
   test('card health reports say whether to start safe, and anything odd reads as not', async () => {
     const { posted, channel } = setup()
     const first = channel.pulse('b1', 'start')

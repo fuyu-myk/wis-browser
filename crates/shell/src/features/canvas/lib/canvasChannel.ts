@@ -62,6 +62,8 @@ export interface CanvasChannel {
   aiWebFetch: (url: string) => Promise<AiFetchResponse>
   /** Text from a PDF or word processor file, given as base64. */
   aiReadDocument: (kind: DocumentKind, data: string, maxChars: number) => Promise<DocumentOutcome>
+  /** Stores an image, and its preview when given, both as base64; resolves to its id. */
+  putImage: (data: string, preview?: string) => Promise<string>
   /** Starts on-device dictation; what it hears arrives through `onMic`. */
   aiMicStart: () => Promise<null>
   aiMicStop: () => Promise<null>
@@ -76,6 +78,7 @@ interface Waiting {
 }
 
 const UNAVAILABLE = 'Canvases are not available here.'
+const IMAGE_ID = /^[0-9a-f]{32}$/
 
 /** On Linux, where the engine cannot tell frames apart, each message opens
  *  with the tab's token, which only the canvas page holds. */
@@ -141,6 +144,12 @@ export function createCanvasChannel(post: ((text: string) => void) | null): Canv
     aiWebSearch: (query) => request({ op: 'aiWebSearch', query }),
     aiWebFetch: (url) => request({ op: 'aiWebFetch', url }),
     aiReadDocument: (kind, data, maxChars) => request({ op: 'aiReadDocument', kind, max_chars: maxChars, data }),
+    putImage: (data, preview) =>
+      request<unknown>({ op: 'putImage', data, preview }).then((value) => {
+        const id = typeof value === 'object' && value !== null ? (value as { id?: unknown }).id : undefined
+        if (typeof id !== 'string' || !IMAGE_ID.test(id)) throw new Error('Wis could not keep that image.')
+        return id
+      }),
     aiMicStart: () => request({ op: 'aiMicStart' }),
     aiMicStop: () => request({ op: 'aiMicStop' }),
     mic: (raw) => {

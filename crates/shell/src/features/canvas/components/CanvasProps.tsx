@@ -71,7 +71,9 @@ export function CanvasProps({ doc, selected, picked, heightOf, onChange }: Panel
               onCommit={(n) => set('h', n)}
             />
           </div>
-          <FitSwitch value={shown.fit} onToggle={(on) => onChange(setCardsFit(doc, shown.ids, on))} />
+          {shown.fit !== undefined && (
+            <FitSwitch value={shown.fit} onToggle={(on) => onChange(setCardsFit(doc, shown.ids, on))} />
+          )}
           {shown.shape !== undefined && (
             <Choice
               label="Shape"

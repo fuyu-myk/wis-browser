@@ -112,6 +112,19 @@ describe('what the panel changes', () => {
     assert.equal(props.propsView(doc([note('b', 0, 0)]), ids('b'), null, heightOf).collapsed, false)
   })
 
+  test('an image shows as one, takes no shape or fitting, and keeps its proportions when sized', () => {
+    const image = { id: 'i', x: 0, y: 0, w: 400, h: 200, kind: 'image', image: { id: '0123456789abcdef0123456789abcdef', w: 2000, h: 1000 }, text: 'Chart' }
+    const d = doc([image, note('a', 0, 300)])
+    const one = props.propsView(d, ids('i'), null, heightOf)
+    assert.deepEqual([one.label, one.title, one.sized, one.shape, one.fit], ['Image', 'Chart', true, undefined, undefined])
+    assert.equal(props.propsView(d, ids('i', 'a'), null, heightOf).fit, false)
+    const wide = props.setCards(d, ['i'], 'w', 600, heightOf).cards[0]
+    assert.deepEqual([wide.w, wide.h], [600, 300])
+    const tall = props.setCards(d, ['i'], 'h', 100, heightOf).cards[0]
+    assert.deepEqual([tall.w, tall.h], [200, 100])
+    assert.equal(props.setCards(d, ['i'], 'w', 400, heightOf), d)
+  })
+
   test('fit content reads on, off or mixed across the selection', () => {
     const d = doc([{ ...note('a', 0, 0), fit: true }, { ...html('v', 0, 300), fit: true }, note('b', 0, 600)])
     assert.equal(props.propsView(d, ids('a', 'v'), null, heightOf).fit, true)

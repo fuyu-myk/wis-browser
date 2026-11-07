@@ -6,21 +6,13 @@ import { dictated } from '@/features/canvas/lib/canvasDictation'
 import { cx } from '@/lib/cx'
 
 import { CanvasModelPicker } from '@/features/canvas/components/CanvasModelPicker'
+import { readBase64 } from '@/features/canvas/components/dom'
 import type { CanvasAgent } from '@/features/canvas/hooks/useCanvasAgent'
 
 type Listening = 'off' | 'starting' | 'on'
 
 const MAX_PROMPT_PX = 160
 const NOTE_MS = 4000
-
-function encode(file: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ''))
-    reader.onerror = () => reject(reader.error ?? new Error('The file could not be read.'))
-    reader.readAsDataURL(file)
-  })
-}
 
 export function CanvasPrompt({ agent }: { agent: CanvasAgent }) {
   const [text, setText] = useState('')
@@ -115,7 +107,7 @@ export function CanvasPrompt({ agent }: { agent: CanvasAgent }) {
         const { added, notes } = await attachFiles(list, attached.current, {
           documents,
           readDocument: agent.readDocument,
-          encode,
+          encode: readBase64,
         })
         keep([...attached.current, ...added])
         setNote(notes.length > 0 ? notes.join(' · ') : null)

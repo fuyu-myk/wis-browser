@@ -128,7 +128,7 @@ pub fn is_ai_request(text: &str) -> bool {
     op_of(text).is_some_and(|op| op.starts_with("ai"))
 }
 
-fn op_of(text: &str) -> Option<&str> {
+pub(crate) fn op_of(text: &str) -> Option<&str> {
     let head = text.get(..text.len().min(48)).unwrap_or("");
     head.split_once(r#","op":""#).map(|(_, rest)| rest)
 }

@@ -59,6 +59,7 @@ import {
   type CanvasView,
 } from '@/features/canvas/lib/canvas'
 import { estimateHeight } from '@/features/canvas/lib/canvasAgent'
+import { fitImages, needsFull } from '@/features/canvas/lib/canvasImages'
 import { cx } from '@/lib/cx'
 
 import { Card, CardEditor, type CardHandlers, type Side } from '@/features/canvas/components/CanvasCard'
@@ -75,6 +76,7 @@ import { useCardHealth, type CardPulse } from '@/features/canvas/hooks/useCardHe
 import { useLiveCard } from '@/features/canvas/hooks/useLiveCard'
 import { useCardFit } from '@/features/canvas/hooks/useCardFit'
 import { useCanvasKeys } from '@/features/canvas/hooks/useCanvasKeys'
+import { useImageInput, type OnImages } from '@/features/canvas/hooks/useImageInput'
 import { slantOf } from '@/features/canvas/lib/canvasShapes'
 import { useViewGestures } from '@/features/canvas/hooks/useViewGestures'
 
@@ -91,6 +93,7 @@ interface CanvasSurfaceProps {
   onFit: (grow: (doc: CanvasDoc) => CanvasDoc) => void
   onUndo: () => void
   onRedo: () => void
+  onImages: OnImages
   pulse: CardPulse
   handle?: MutableRefObject<SurfaceHandle | null>
 }
@@ -112,6 +115,8 @@ interface Limits {
   maxW: number
   minH: number
   maxH: number
+  /** Width over height, kept while resizing. */
+  ratio?: number
 }
 const FRAME_LIMITS: Limits = { minW: MIN_FRAME_W, maxW: MAX_FRAME_SIZE, minH: MIN_FRAME_H, maxH: MAX_FRAME_SIZE }
 const CARD_LIMITS: Limits = { minW: MIN_CARD_WIDTH, maxW: MAX_CARD_WIDTH, minH: MIN_CARD_HEIGHT, maxH: MAX_CARD_HEIGHT }
@@ -121,7 +126,7 @@ const viewTransform = ({ x, y, k }: CanvasView) => `translate3d(${x}px,${y}px,0)
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n))
 const sameSet = (a: Selection, b: Selection) => a.size === b.size && [...a].every((id) => b.has(id))
 
-export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, pulse, handle }: CanvasSurfaceProps) {
+export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, onImages, pulse, handle }: CanvasSurfaceProps) {
   const viewportRef = useRef<HTMLDivElement>(null)
   const layerRef = useRef<HTMLDivElement>(null)
   const zoomRef = useRef<HTMLButtonElement>(null)
@@ -141,7 +146,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, pu
   const measure = useRef<ReturnType<typeof noteMeasurer> | null>(null)
   /** A card's height as drawn. */
   const heightOf = useRef((card: CanvasCard): number => {
-    if (card.kind === 'html' || card.collapsed) return card.h ?? HTML_CARD_HEIGHT
+    if (card.kind !== undefined || card.collapsed) return card.h ?? HTML_CARD_HEIGHT
     const height = heights.current.get(card.id)
     const shown = measuredFor.current.get(card.id)
     const same = shown?.text === card.text && shown.w === card.w && shown.shape === card.shape && shown.h === card.h
@@ -182,7 +187,8 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, pu
   const [linking, setLinking] = useState<Linking | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; at: Point; html?: string } | null>(null)
   const [panning, setPanning] = useState(false)
-  const [far, setFar] = useState(doc.view.k < FAR_ZOOM)
+  const [zoom, setZoom] = useState(doc.view.k)
+  const far = zoom < FAR_ZOOM
   const awakeCards = useAwakeCards(viewportRef)
   const wanted = !far && doc.cards.some((c) => c.kind === 'html' && !c.collapsed && awakeCards.awake.has(c.id))
   const health = useCardHealth(pulse, wanted)
@@ -245,7 +251,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, pu
     window.clearTimeout(viewTimer.current)
     viewTimer.current = window.setTimeout(() => {
       props.current.onView(view.current)
-      setFar(view.current.k < FAR_ZOOM)
+      setZoom(view.current.k)
     }, VIEW_SETTLE_MS)
   }
   const localPoint = (clientX: number, clientY: number) => {
@@ -301,12 +307,9 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, pu
     follow(
       (ev) => {
         const k = view.current.k
-        sizing.current = {
-          kind,
-          id: target.id,
-          w: clamp(target.w + (ev.clientX - start.px) / k, limits.minW, limits.maxW),
-          h: clamp(target.h + (ev.clientY - start.py) / k, limits.minH, limits.maxH),
-        }
+        const w = clamp(target.w + (ev.clientX - start.px) / k, limits.minW, limits.maxW)
+        const h = limits.ratio ? w / limits.ratio : target.h + (ev.clientY - start.py) / k
+        sizing.current = { kind, id: target.id, w, h: clamp(h, limits.minH, limits.maxH) }
         schedule()
       },
       () => {
@@ -351,6 +354,9 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, pu
     },
     shrink() {
       props.current.onChange(shrinkCards(docRef.current, [...selectedRef.current]))
+    },
+    addImage(at) {
+      imageInput.pick(at)
     },
     newCard(at) {
       select(NONE)
@@ -516,6 +522,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, pu
     setMenu({ x: e.clientX, y: e.clientY, at: canvasPoint(e.clientX, e.clientY), html })
   }
   const closeMenu = useCallback(() => setMenu(null), [])
+  const imageInput = useImageInput(viewportRef, canvasPoint, onImages)
 
   const commitDraft = (text: string) => {
     const card = draft
@@ -609,14 +616,17 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, pu
       select(new Set([target.id]))
       const box = { id: target.id, w: target.w, h: heightOf(target) }
       const kind = hasHeight(target) ? 'card' : 'note'
-      const limits = { ...CARD_LIMITS, minH: minHeightOf(target) }
+      const ratio = target.image && target.image.w / target.image.h
+      const limits = { ...CARD_LIMITS, minH: minHeightOf(target), ratio }
       resizeFrom(e, box, kind, limits, (doc, w, h) => resizeCard(doc, target.id, w, h))
     },
     restore(id) {
       props.current.onChange(setCardsCollapsed(docRef.current, [id], false))
     },
     fit(id) {
-      if (docRef.current.cards.some((c) => c.id === id && c.fit)) refit(id)
+      const card = docRef.current.cards.find((c) => c.id === id)
+      if (card?.image) props.current.onChange(fitImages(docRef.current, [id]))
+      else if (card?.fit) refit(id)
       else props.current.onChange(setCardsFit(docRef.current, [id], true))
     },
     commit(id, text) {
@@ -688,6 +698,8 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, pu
         onPointerDown={onBackgroundDown}
         onDoubleClick={onBackgroundDoubleClick}
         onContextMenu={onContextMenu}
+        onDragOver={imageInput.onDragOver}
+        onDrop={imageInput.onDrop}
       >
         <div className="canvas-layer" ref={layerRef} style={{ transform: viewTransform(view.current) }}>
           {frames.map((f) => (
@@ -718,6 +730,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, pu
               editing={editing === card.id}
               live={live === card.id}
               paused={paused(card)}
+              sharp={needsFull(card, zoom, window.devicePixelRatio)}
               handlers={handlers}
             />
           ))}

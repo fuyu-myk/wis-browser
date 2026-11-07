@@ -29,6 +29,7 @@ import {
 } from '@/features/canvas/lib/canvas'
 import type { NoteShape } from '@/features/canvas/lib/canvasShapes'
 import { titleOf } from '@/features/canvas/lib/canvasAgent'
+import { keepRatio } from '@/features/canvas/lib/canvasImages'
 
 export type Picked = { kind: 'edge' | 'frame'; id: string } | null
 export type Field = 'x' | 'y' | 'w' | 'h'
@@ -51,9 +52,9 @@ export type PropsView =
       sized: boolean
       /** Shared by every card, or null when they differ. */
       color: Tint | null
-      /** Whether every card fits its content, none does, or null when they differ. */
-      fit: boolean | null
-      /** The notes' shape, null when they differ; undefined once a visual or a collapsed card is among them. */
+      /** Whether every card fits its content, none does, or null when they differ; undefined for images alone. */
+      fit: boolean | null | undefined
+      /** The notes' shape, null when they differ; undefined once a visual, an image or a collapsed card is among them. */
       shape: NoteShape | 'rect' | null | undefined
       /** Whether any card is collapsed. */
       collapsed: boolean
@@ -98,18 +99,19 @@ export function propsView(
   if (cards.length === 0) return null
   const boxes = cards.map((c) => boxOf(c, heightOf))
   const one = cards.length === 1 ? cards[0] : null
+  const fitting = cards.filter((c) => c.kind !== 'image').length
   const fits = cards.filter((c) => c.fit).length
   return {
     kind: 'cards',
     ids: cards.map((c) => c.id),
-    label: one ? (one.kind === 'html' ? 'Visual' : 'Note') : `${cards.length} cards`,
+    label: one ? (one.kind === 'html' ? 'Visual' : one.kind === 'image' ? 'Image' : 'Note') : `${cards.length} cards`,
     title: one ? titleOf(one) : '',
     box: frameAround(boxes, 0),
     w: shared(boxes.map((b) => b.w)),
     h: shared(boxes.map((b) => b.h)),
     sized: cards.every(hasHeight),
     color: sharedTint(cards.map((c) => c.color ?? 'none')),
-    fit: fits === cards.length ? true : fits === 0 ? false : null,
+    fit: fitting === 0 ? undefined : fits === fitting ? true : fits === 0 ? false : null,
     shape: sharedShape(cards),
     collapsed: cards.some((c) => c.collapsed),
   }
@@ -118,7 +120,7 @@ export function propsView(
 const sharedTint = (tints: readonly Tint[]) => (tints.every((t) => t === tints[0]) ? tints[0] : null)
 
 function sharedShape(cards: readonly CanvasCard[]): NoteShape | 'rect' | null | undefined {
-  if (cards.some((c) => c.kind === 'html' || c.collapsed)) return undefined
+  if (cards.some((c) => c.kind !== undefined || c.collapsed)) return undefined
   const shapes = cards.map((c) => c.shape ?? 'rect')
   return shapes.every((s) => s === shapes[0]) ? shapes[0] : null
 }
@@ -139,8 +141,8 @@ export function setFrameColor(doc: CanvasDoc, id: string, tint: string): CanvasD
 }
 
 /** Sets a field across cards: X and Y move them together so their bounds
- *  start there, W sets every width, H sizes the visuals among them; a typed
- *  size ends fitting. */
+ *  start there, W sets every width, H sizes the visuals among them; images
+ *  keep their proportions, and a typed size ends fitting. */
 export function setCards(doc: CanvasDoc, ids: readonly string[], field: Field, value: number, heightOf: HeightOf): CanvasDoc {
   if (!Number.isFinite(value)) return doc
   const picked = new Set(ids)
@@ -157,12 +159,19 @@ export function setCards(doc: CanvasDoc, ids: readonly string[], field: Field, v
       ),
     }
   }
-  const size = (c: CanvasCard) =>
-    field === 'w' ? clamp(value, MIN_CARD_WIDTH, MAX_CARD_WIDTH) : clamp(value, minHeightOf(c), MAX_CARD_HEIGHT)
+  const size = (c: CanvasCard): Partial<Pick<CanvasCard, 'w' | 'h'>> => {
+    if (c.image) return keepRatio(c, field, value)
+    if (field === 'w') return { w: clamp(value, MIN_CARD_WIDTH, MAX_CARD_WIDTH) }
+    return { h: clamp(value, minHeightOf(c), MAX_CARD_HEIGHT) }
+  }
+  const changes = (c: CanvasCard) => {
+    const to = size(c)
+    return (to.w !== undefined && to.w !== c.w) || (to.h !== undefined && to.h !== c.h)
+  }
   const takes = (c: CanvasCard) =>
-    picked.has(c.id) && !c.collapsed && (field === 'w' || hasHeight(c)) && (c[field] !== size(c) || c.fit)
+    picked.has(c.id) && !c.collapsed && (field === 'w' || hasHeight(c)) && (changes(c) || c.fit)
   if (!doc.cards.some(takes)) return doc
-  return { ...doc, cards: doc.cards.map((c) => (takes(c) ? { ...withoutFit(c), [field]: size(c) } : c)) }
+  return { ...doc, cards: doc.cards.map((c) => (takes(c) ? { ...withoutFit(c), ...size(c) } : c)) }
 }
 
 /** Sets a frame's field: X and Y move it with the cards and frames it holds,

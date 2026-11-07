@@ -140,6 +140,45 @@ body,
 .canvas-card.is-html {
   padding: 0;
 }
+.canvas-card.is-image {
+  padding: 0;
+}
+.canvas-card.is-image::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 11px;
+  box-shadow: var(--edge-off);
+  transition: box-shadow var(--edge-fade);
+  pointer-events: none;
+}
+.canvas-card.is-image.is-selected::after {
+  box-shadow: var(--edge-on);
+}
+.canvas-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 11px;
+  object-fit: contain;
+  pointer-events: none;
+}
+.canvas-image-missing {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding: 0 12px;
+  color: var(--text-muted);
+  font-size: 12px;
+  text-align: center;
+}
+.canvas-folded-image {
+  width: 100%;
+  height: 100%;
+  border-radius: 13px;
+  object-fit: cover;
+  pointer-events: none;
+}
 .canvas-card.is-collapsed {
   display: grid;
   place-items: center;
@@ -601,7 +640,7 @@ body,
   cursor: nwse-resize;
   transition: opacity 120ms ease-out;
 }
-.canvas-card:not(.is-html) .canvas-card-resize {
+.canvas-card:not(.is-html, .is-image) .canvas-card-resize {
   cursor: ew-resize;
 }
 .canvas-frame.is-selected .canvas-frame-resize,
@@ -631,7 +670,9 @@ body,
 .canvas-layer.is-far .canvas-card > * {
   visibility: hidden;
 }
-.canvas-layer.is-far .canvas-card > .canvas-shape {
+.canvas-layer.is-far .canvas-card > .canvas-shape,
+.canvas-layer.is-far .canvas-card > .canvas-image,
+.canvas-layer.is-far .canvas-card > .canvas-folded-image {
   visibility: visible;
 }
 .canvas-layer.is-far .canvas-edge-hit {

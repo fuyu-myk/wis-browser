@@ -26,6 +26,7 @@ interface CanvasMenuProps {
 export interface CanvasCommands {
   newCard: (at: Point) => void
   newHtmlCard: (at: Point) => void
+  addImage: (at: Point) => void
   newFrame: (at: Point) => void
   editCard: (id: string) => void
   group: () => void
@@ -84,6 +85,7 @@ export function canvasMenuItems(
     ...(html ? [{ label: 'Edit HTML', run: () => commands.editCard(html), divided: false }] : []),
     { label: 'New card', run: () => commands.newCard(at), divided: html !== undefined },
     { label: 'New HTML card', run: () => commands.newHtmlCard(at) },
+    { label: 'Add image…', run: () => commands.addImage(at) },
     { label: 'New frame', run: () => commands.newFrame(at) },
     { label: 'Group', ...hint('Cmd+G'), disabled: !can.group, run: commands.group, divided: true },
     { label: 'Ungroup', ...hint('Cmd+Shift+G'), disabled: !can.ungroup, run: commands.ungroup },

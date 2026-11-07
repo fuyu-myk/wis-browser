@@ -4,6 +4,15 @@ export const transformOf = (x: number, y: number): string => `translate3d(${x}px
 export const typing = (target: EventTarget | null): boolean =>
   target instanceof Element && target.closest('input, textarea') !== null
 
+export function readBase64(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ''))
+    reader.onerror = () => reject(reader.error ?? new Error('The file could not be read.'))
+    reader.readAsDataURL(file)
+  })
+}
+
 export function follow(move: (e: PointerEvent) => void, done: (e: PointerEvent) => void): void {
   const up = (e: PointerEvent) => {
     window.removeEventListener('pointermove', move)

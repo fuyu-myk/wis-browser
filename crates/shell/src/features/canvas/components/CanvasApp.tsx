@@ -19,6 +19,7 @@ import type { CanvasChannel, LoadedCanvas } from '@/features/canvas/lib/canvasCh
 import { CanvasAgentHost } from '@/features/canvas/components/CanvasAgent'
 import { CanvasSurface, type SurfaceHandle } from '@/features/canvas/components/CanvasSurface'
 import { CanvasSwitcher } from '@/features/canvas/components/CanvasSwitcher'
+import { useCanvasImages } from '@/features/canvas/hooks/useCanvasImages'
 
 const SAVE_DELAY_MS = 500
 
@@ -193,6 +194,7 @@ export function CanvasApp({ channel }: { channel: CanvasChannel }) {
     },
     [apply],
   )
+  const addImages = useCanvasImages(channel, openId, docRef, onChange, surface, setNotice)
   const onUndo = useCallback(() => step(undo), [step])
   const onRedo = useCallback(() => step(redo), [step])
 
@@ -288,6 +290,7 @@ export function CanvasApp({ channel }: { channel: CanvasChannel }) {
         onFit={onFit}
         onUndo={onUndo}
         onRedo={onRedo}
+        onImages={addImages}
         pulse={pulse}
         handle={surface}
       />
