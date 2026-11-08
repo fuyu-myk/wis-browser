@@ -5,6 +5,7 @@ pub(crate) mod dictation;
 pub(crate) mod document_text;
 pub(crate) mod health;
 pub(crate) mod images;
+pub(crate) mod inbox;
 pub(crate) mod page;
 pub(crate) mod store;
 pub(crate) mod webview;

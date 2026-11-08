@@ -19,7 +19,7 @@ import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 
 import { commands } from '@/bindings/commands'
-import type { BrowserState, TabId } from '@/bindings/types'
+import type { BrowserState, CanvasTarget, TabId, WorkspaceId } from '@/bindings/types'
 import { useBrowserState } from '@/hooks/useBrowserState'
 import {
   MENU_LABEL_ATTR,
@@ -36,6 +36,7 @@ import {
   MAX_SELECTION_CHARS,
   paintSelection,
 } from '@/features/page-tools/selectionPaint'
+import { isWebUrl } from '@/lib/url'
 import { isWindowFocused } from '@/lib/windowFocus'
 
 /** The page reports a right-click in a tab webview. */
@@ -62,6 +63,16 @@ async function cleanOf(href: string | null): Promise<{ url: string | null; remov
   if (!cleaned || cleaned.removed.length === 0) return { url: null, removed: [] }
   return { url: cleaned.url, removed: cleaned.removed }
 }
+/** How long the menu waits for the canvas list; past that, Rust picks. */
+const CANVAS_LIST_MS = 150
+
+/** The workspace's canvases, for a page that can be sent to one. */
+function canvasesFor(workspaceId: WorkspaceId, url: string): Promise<CanvasTarget[] | null> {
+  if (!isWebUrl(url)) return Promise.resolve(null)
+  const late = new Promise<null>((resolve) => window.setTimeout(() => resolve(null), CANVAS_LIST_MS))
+  return Promise.race([commands.canvasTargets(workspaceId), late]).catch(() => null)
+}
+
 /** How long a press inside a page waits before it dismisses. */
 const PANE_DISMISS_DELAY_MS = 120
 
@@ -155,7 +166,10 @@ export function usePageMenu(): void {
       const y = pane.y + report.y * scale
       const host = document.querySelector('.kb-content-host')?.getBoundingClientRect()
 
-      const clean = await cleanOf(report.linkHref)
+      const [clean, canvases] = await Promise.all([
+        cleanOf(report.linkHref),
+        canvasesFor(tab.workspace_id, tab.url),
+      ])
 
       if (report.selection) paintedTabsRef.current.add(tabId)
       else releaseTab(tabId)
@@ -187,6 +201,7 @@ export function usePageMenu(): void {
         cleanLink: clean.url,
         cleanRemoved: clean.removed,
         ephemeral: workspace?.ephemeral ?? false,
+        canvases,
       }
 
       await openTarget(target)
@@ -306,6 +321,7 @@ export function usePageMenu(): void {
           cleanLink: clean.url,
           cleanRemoved: clean.removed,
           ephemeral: workspace.ephemeral,
+          canvases: null,
         }),
       )
     }

@@ -16,6 +16,7 @@ declare global {
       reply: (raw: unknown) => void
       ai: (requestId: unknown, event: unknown) => void
       mic: (event: unknown) => void
+      sent: (raw: unknown) => void
     }
     __wisSwipeAccent?: unknown
     __wisCanvasTheme?: unknown
@@ -86,9 +87,10 @@ void channelHandler().then((handler) => {
   const channel = createCanvasChannel(handler ? (text) => handler.postMessage(sealMessage(token, text)) : null)
 
   // Rust replies by evaluating `window.__wisCanvas.reply(...)`, streams AI
-  // events through `window.__wisCanvas.ai(...)` and dictation through `.mic(...)`.
+  // events through `window.__wisCanvas.ai(...)`, dictation through `.mic(...)`
+  // and items sent from pages through `.sent(...)`.
   Object.defineProperty(window, '__wisCanvas', {
-    value: Object.freeze({ reply: channel.reply, ai: channel.ai, mic: channel.mic }),
+    value: Object.freeze({ reply: channel.reply, ai: channel.ai, mic: channel.mic, sent: channel.sent }),
     writable: false,
     configurable: false,
   })

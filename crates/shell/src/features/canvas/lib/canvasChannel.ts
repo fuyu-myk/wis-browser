@@ -8,6 +8,7 @@ import type { WireMessage } from '@/features/ai/lib/ai'
 import type { CanvasSummary } from '@/features/canvas/lib/canvas'
 import type { DocumentKind, DocumentOutcome } from '@/features/canvas/lib/canvasAttach'
 import { readMicEvent, type MicEvent } from '@/features/canvas/lib/canvasDictation'
+import { readSent, type SentItem } from '@/features/canvas/lib/canvasSent'
 
 export interface LoadedCanvas {
   id: string
@@ -70,6 +71,14 @@ export interface CanvasChannel {
   /** Rust pushes what dictation hears. */
   mic: (event: unknown) => void
   onMic: (listener: (event: MicEvent) => void) => () => void
+  /** Rust hands over an item sent to a canvas from a page. */
+  sent: (raw: unknown) => void
+  onSent: (listener: (canvas: string, item: SentItem) => void) => () => void
+  /** Keeps an item for a canvas this tab does not show. */
+  keep: (canvas: string, item: SentItem) => Promise<null>
+  /** The canvas the latest load asked for, until it fails. */
+  loading: () => string | null
+  onLoadFailed: (listener: (canvas: string) => void) => () => void
 }
 
 interface Waiting {
@@ -91,6 +100,9 @@ export function createCanvasChannel(post: ((text: string) => void) | null): Canv
   const waiting = new Map<number, Waiting>()
   const streams = new Map<string, (event: StreamEvent) => void>()
   const hearing = new Set<(event: MicEvent) => void>()
+  const receiving = new Set<(canvas: string, item: SentItem) => void>()
+  let loading: string | null = null
+  const failing = new Set<(canvas: string) => void>()
 
   function request<T>(message: Record<string, unknown>): Promise<T> {
     if (post === null) return Promise.reject(new Error(UNAVAILABLE))
@@ -123,7 +135,16 @@ export function createCanvasChannel(post: ((text: string) => void) | null): Canv
     reply,
     ai,
     list: () => request({ op: 'list' }),
-    load: (canvas) => request({ op: 'load', canvas }),
+    load: (canvas) => {
+      loading = canvas
+      return request<LoadedCanvas>({ op: 'load', canvas }).catch((error: unknown) => {
+        if (loading === canvas) {
+          loading = null
+          for (const listener of failing) listener(canvas)
+        }
+        throw error
+      })
+    },
     create: (name) => request({ op: 'create', name }),
     rename: (canvas, name) => request({ op: 'rename', canvas, name }),
     save: (canvas, doc) => request({ op: 'save', canvas, doc }),
@@ -159,6 +180,24 @@ export function createCanvasChannel(post: ((text: string) => void) | null): Canv
     onMic: (listener) => {
       hearing.add(listener)
       return () => hearing.delete(listener)
+    },
+    sent: (raw) => {
+      if (typeof raw !== 'object' || raw === null) return
+      const { canvas, item } = raw as Record<string, unknown>
+      const read = readSent(item)
+      if (typeof canvas !== 'string' || read === null) return
+      if (receiving.size === 0) void request({ op: 'keep', canvas, item: read }).catch(() => undefined)
+      for (const listener of receiving) listener(canvas, read)
+    },
+    onSent: (listener) => {
+      receiving.add(listener)
+      return () => receiving.delete(listener)
+    },
+    keep: (canvas, item) => request({ op: 'keep', canvas, item }),
+    loading: () => loading,
+    onLoadFailed: (listener) => {
+      failing.add(listener)
+      return () => failing.delete(listener)
     },
   }
 }

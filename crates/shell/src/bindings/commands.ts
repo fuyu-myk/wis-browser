@@ -27,7 +27,9 @@ import type {
   AccentColor,
   Background,
   BackupOptions,
+  CanvasTarget,
   ImportSummary,
+  SentItem,
   Bookmark,
   BookmarkFolder,
   BookmarkImportStats,
@@ -997,6 +999,24 @@ export const commands = {
   /** Fetch the image at `src` and put it on the clipboard as an image. */
   async copyImage(workspaceId: WorkspaceId, src: string): Promise<void> {
     return invoke('copy_image', { workspaceId, src })
+  },
+
+  /** The workspace's canvases, the one opened last first. */
+  async canvasTargets(workspaceId: WorkspaceId): Promise<CanvasTarget[]> {
+    return invoke('canvas_targets', { workspaceId })
+  },
+
+  /**
+   * Send `item` to the canvas `canvasId`, a new one when `fresh`, or else the
+   * one opened last (a new one when there is none). Resolves to its name.
+   */
+  async sendToCanvas(
+    workspaceId: WorkspaceId,
+    canvasId: string | null,
+    fresh: boolean,
+    item: SentItem,
+  ): Promise<string> {
+    return invoke('send_to_canvas', { workspaceId, canvasId, fresh, item })
   },
 
   /**

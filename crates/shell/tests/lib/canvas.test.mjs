@@ -146,6 +146,36 @@ describe('the channel', () => {
     await assert.rejects(odd, /could not keep/)
   })
 
+  test('items handed over from a page reach listeners, and are kept when none listens', () => {
+    const { posted, channel } = setup()
+    const item = { kind: 'link', url: 'https://a.example/', text: 'A' }
+    channel.sent({ canvas: 'b1', item })
+    assert.deepEqual(posted[0], { id: 1, op: 'keep', canvas: 'b1', item })
+    const heard = []
+    const stop = channel.onSent((canvas, got) => heard.push([canvas, got]))
+    channel.sent({ canvas: 'b1', item })
+    channel.sent({ canvas: 'b1', item: { kind: 'link', url: 'javascript:x', text: 'A' } })
+    channel.sent({ canvas: 7, item })
+    stop()
+    assert.deepEqual(heard, [['b1', item]])
+    assert.equal(posted.length, 1)
+  })
+
+  test('the canvas a load waits on is known until another is asked for or it fails', async () => {
+    const { channel } = setup()
+    const failed = []
+    channel.onLoadFailed((canvas) => failed.push(canvas))
+    assert.equal(channel.loading(), null)
+    void channel.load('b1').catch(() => undefined)
+    assert.equal(channel.loading(), 'b1')
+    const second = channel.load('b2')
+    assert.equal(channel.loading(), 'b2')
+    channel.reply({ id: 2, ok: false, error: 'gone' })
+    await assert.rejects(second, /gone/)
+    assert.equal(channel.loading(), null)
+    assert.deepEqual(failed, ['b2'])
+  })
+
   test('card health reports say whether to start safe, and anything odd reads as not', async () => {
     const { posted, channel } = setup()
     const first = channel.pulse('b1', 'start')

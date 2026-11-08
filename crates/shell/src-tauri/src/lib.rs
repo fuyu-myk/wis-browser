@@ -689,6 +689,8 @@ pub fn run() {
             pages::devtools::inspect_tab,
             pages::archive::save_page_archive,
             pages::image::copy_image,
+            canvas::inbox::canvas_targets,
+            canvas::inbox::send_to_canvas,
             pages::context_menu::clear_menu_selection,
             vault::signup::fill_generated_password,
             vault::signup::signup_field,

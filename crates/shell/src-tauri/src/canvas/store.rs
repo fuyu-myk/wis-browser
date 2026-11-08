@@ -25,6 +25,7 @@ const MAX_PRIVATE_BYTES: usize = 32 * 1024 * 1024;
 pub struct CanvasMemory {
     pending: HashMap<(WorkspaceId, CanvasId), CanvasDocUpdate>,
     private: HashMap<CanvasId, CanvasRecord>,
+    opened: HashMap<WorkspaceId, CanvasId>,
 }
 
 fn persistence(err: impl std::fmt::Display) -> WisError {
@@ -236,6 +237,15 @@ impl CanvasMemory {
         self.private
             .retain(|_, canvas| canvas.workspace_id != workspace);
         self.pending.retain(|(owner, _), _| *owner != workspace);
+        self.opened.remove(&workspace);
+    }
+
+    pub fn mark_opened(&mut self, workspace: WorkspaceId, canvas: CanvasId) {
+        self.opened.insert(workspace, canvas);
+    }
+
+    pub fn opened(&self, workspace: WorkspaceId) -> Option<CanvasId> {
+        self.opened.get(&workspace).copied()
     }
 
     pub fn private_docs(&self, workspace: WorkspaceId) -> impl Iterator<Item = &str> {

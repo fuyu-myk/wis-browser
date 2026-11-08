@@ -9201,6 +9201,14 @@ body.motion-off .kb-ai-think-label.is-live {
   text-overflow: ellipsis;
   cursor: pointer;
 }
+.kb-pagemenu-section {
+  padding: 6px 8px 2px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
 .kb-pagemenu-item.is-disabled { opacity: 0.45; cursor: default; }
 .kb-pagemenu-item.is-cursor:not(.is-disabled) { background: var(--overlay); }
 .kb-pagemenu-item:focus-visible { outline: 2px solid var(--primary-400); outline-offset: -2px; }

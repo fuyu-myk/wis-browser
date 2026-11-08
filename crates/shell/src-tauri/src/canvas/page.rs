@@ -220,6 +220,11 @@ pub fn navigation_allowed(canvas_tab: bool, url: &Url) -> bool {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn unregister(label: &str) {
+    TABS.lock().expect("canvas tabs poisoned").remove(label);
+}
+
 pub fn register(label: &str, tab: CanvasTab) {
     TABS.lock()
         .expect("canvas tabs poisoned")
@@ -229,6 +234,7 @@ pub fn register(label: &str, tab: CanvasTab) {
 /// Also writes what the tab saved.
 pub fn forget(app: &AppHandle, label: &str) {
     let known = TABS.lock().expect("canvas tabs poisoned").remove(label);
+    crate::canvas::inbox::forgotten(label);
     #[cfg(any(target_os = "linux", windows))]
     seal::forget(label);
     if let Some(tab) = known {
@@ -355,6 +361,7 @@ pub async fn release_workspace(app: &AppHandle, workspace: wis_core::WorkspaceId
         .expect("canvas memory poisoned")
         .release_workspace(workspace);
     images::forget_private(workspace);
+    crate::canvas::inbox::released(workspace);
     let storage = app.state::<AppState>().storage.clone();
     let removed = move || {
         images::remove_workspace(workspace);
@@ -381,7 +388,7 @@ pub fn flush_logged(storage: &dyn Storage) {
     }
 }
 
-fn flush_soon(app: &AppHandle) {
+pub(crate) fn flush_soon(app: &AppHandle) {
     let storage = app.state::<AppState>().storage.clone();
     tauri::async_runtime::spawn_blocking(move || flush_logged(storage.as_ref()));
 }
@@ -533,6 +540,38 @@ fn receive(label: String, text: String) {
     }
 }
 
+pub(crate) fn with_memory<T>(work: impl FnOnce(&mut CanvasMemory) -> T) -> T {
+    work(&mut MEMORY.lock().expect("canvas memory poisoned"))
+}
+
+/// Hands a sent item to the canvas page, which answers whether it took it;
+/// `missed` runs when it did not. False when the script could not be sent.
+pub(crate) fn hand_over(
+    app: &AppHandle,
+    label: &str,
+    canvas: CanvasId,
+    item: &crate::canvas::inbox::Sent,
+    missed: impl Fn() + Send + 'static,
+) -> bool {
+    let Some(webview) = app.get_webview(label) else {
+        return false;
+    };
+    if !webview.url().is_ok_and(|url| is_canvas_url(&url)) {
+        return false;
+    }
+    let sent = json!({ "canvas": canvas, "item": item });
+    let script = format!(
+        "(function(){{var c=window.__wisCanvas;if(!c||!c.sent)return false;c.sent({sent});return true}})()"
+    );
+    webview
+        .eval_with_callback(script, move |took| {
+            if took != "true" {
+                missed();
+            }
+        })
+        .is_ok()
+}
+
 pub(crate) fn deliver(app: &AppHandle, label: &str, reply: &str) {
     let Some(webview) = app.get_webview(label) else {
         return;
@@ -584,6 +623,11 @@ enum Request<'a> {
         data: &'a str,
         preview: Option<&'a str>,
     },
+    /// An item handed to this tab for a canvas it no longer shows.
+    Keep {
+        canvas: CanvasId,
+        item: crate::canvas::inbox::Sent,
+    },
 }
 
 fn handle(storage: &dyn Storage, label: &str, text: &str, now: i64) -> String {
@@ -630,16 +674,21 @@ fn run(storage: &dyn Storage, label: &str, request: Request<'_>, now: i64) -> Wi
         Request::List => json!(memory.list(storage, tab)?),
         Request::Load { canvas } => {
             let canvas = memory.load(storage, tab, canvas)?;
+            memory.mark_opened(tab.workspace, canvas.id);
+            crate::canvas::inbox::shown(label, canvas.id);
+            crate::canvas::inbox::loaded(tab.workspace, canvas.id);
             json!({ "id": canvas.id, "name": canvas.name, "doc": canvas.doc, "updatedAt": canvas.updated_at })
         }
         Request::Create { name } => json!(memory.create(storage, tab, name.as_deref(), now)?),
         Request::Rename { canvas, name } => json!(memory.rename(storage, tab, canvas, &name, now)?),
         Request::Save { canvas, doc } => {
+            let doc = crate::canvas::inbox::saving(tab.workspace, canvas, doc)?;
             memory.save(tab, canvas, doc, now)?;
             Value::Null
         }
         Request::Delete { canvas } => {
             memory.delete(storage, tab, canvas)?;
+            crate::canvas::inbox::loaded(tab.workspace, canvas);
             let forgot = if tab.ephemeral {
                 Ok(false)
             } else {
@@ -650,6 +699,10 @@ fn run(storage: &dyn Storage, label: &str, request: Request<'_>, now: i64) -> Wi
                 Ok(false) => {}
                 Err(err) => log::warn!("forgetting a deleted canvas's closed tabs: {err}"),
             }
+            Value::Null
+        }
+        Request::Keep { canvas, item } => {
+            crate::canvas::inbox::keep(&mut memory, storage, tab, canvas, &item.checked()?, now)?;
             Value::Null
         }
         Request::Pulse { .. } | Request::Ground | Request::PutImage { .. } => Value::Null,
@@ -1470,6 +1523,82 @@ mod tests {
         );
         images::forget_private(tab.workspace);
         TABS.lock().unwrap().remove(&label);
+    }
+
+    #[test]
+    fn a_tab_keeps_items_for_a_canvas_it_no_longer_shows() {
+        let storage = SqliteStorage::open_in_memory().unwrap();
+        let label = format!("tab-test-{}", uuid::Uuid::new_v4());
+        let tab = CanvasTab {
+            workspace: wis_core::WorkspaceId::new(),
+            ephemeral: true,
+        };
+        register(&label, tab);
+        let send = |text: String| -> Value {
+            serde_json::from_str(&handle(&storage, &label, &text, 3)).unwrap()
+        };
+        let canvas = send(json!({"id": 1, "op": "create"}).to_string())["value"]["id"].clone();
+        let item = |url: &str| json!({"kind": "link", "url": url, "text": "Read"});
+        let kept = send(
+            json!({"id": 2, "op": "keep", "canvas": canvas, "item": item("https://a.example/")})
+                .to_string(),
+        );
+        assert_eq!(kept["ok"], true);
+        let refused = send(
+            json!({"id": 3, "op": "keep", "canvas": canvas, "item": item("javascript:x")})
+                .to_string(),
+        );
+        assert_eq!(refused["ok"], false);
+
+        let loaded = send(json!({"id": 4, "op": "load", "canvas": canvas}).to_string());
+        let doc: Value = serde_json::from_str(loaded["value"]["doc"].as_str().unwrap()).unwrap();
+        assert_eq!(doc["inbox"].as_array().map(Vec::len), Some(1));
+        let opened = with_memory(|memory| memory.opened(tab.workspace));
+        assert_eq!(opened.map(|id| json!(id)), Some(canvas.clone()));
+        let id: CanvasId = serde_json::from_value(canvas.clone()).unwrap();
+        let link = crate::canvas::inbox::Sent::Link {
+            url: "https://b.example/".into(),
+            text: "B".into(),
+        };
+        let routed = with_memory(|memory| {
+            crate::canvas::inbox::deliver(memory, &storage, tab, id, &link, 5).unwrap()
+        });
+        assert!(
+            matches!(routed, crate::canvas::inbox::Delivery::Tab(ref to) if *to == label),
+            "a canvas loaded in a tab takes what is sent to it"
+        );
+
+        let waiting = |n: u64| -> Vec<Value> {
+            let loaded = send(json!({"id": n, "op": "load", "canvas": canvas}).to_string());
+            let doc: Value =
+                serde_json::from_str(loaded["value"]["doc"].as_str().unwrap()).unwrap();
+            doc["inbox"].as_array().map_or(Vec::new(), |items| {
+                items.iter().map(|item| item["url"].clone()).collect()
+            })
+        };
+        send(
+            json!({"id": 6, "op": "keep", "canvas": canvas, "item": item("https://c.example/")})
+                .to_string(),
+        );
+        send(
+            json!({"id": 7, "op": "save", "canvas": canvas, "doc": "{\"version\":1}"}).to_string(),
+        );
+        assert_eq!(
+            waiting(8),
+            [json!("https://c.example/")],
+            "a save from before the item came keeps it; one loaded before is the page's"
+        );
+        send(
+            json!({"id": 9, "op": "save", "canvas": canvas, "doc": "{\"version\":1}"}).to_string(),
+        );
+        assert!(
+            waiting(10).is_empty(),
+            "once loaded, the page owns the items"
+        );
+
+        crate::canvas::inbox::forgotten(&label);
+        TABS.lock().unwrap().remove(&label);
+        MEMORY.lock().unwrap().release_workspace(tab.workspace);
     }
 
     #[test]

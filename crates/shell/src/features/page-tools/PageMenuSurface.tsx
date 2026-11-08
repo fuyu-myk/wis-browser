@@ -13,7 +13,7 @@
  * is placed and visible.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 
@@ -38,7 +38,8 @@ import { useAiAvailable } from '@/features/ai/hooks/useAiAvailable'
 import { nextAccent } from '@/lib/accents'
 import { AI_ASK_EVENT } from '@/features/ai/lib/aiAsk'
 import { POPOUT_MENU_EVENT, type PopoutMenuPayload } from '@/features/video-popout/videoPopout'
-import { activeEngine, isStreamPlaylist, isWebUrl, sourceUrlFor } from '@/lib/url'
+import { activeEngine, isCanvasUrl, isStreamPlaylist, isWebUrl, sourceUrlFor } from '@/lib/url'
+import { sendRows, sentItemFor, sentToast } from '@/features/page-tools/sendToCanvas'
 
 /** Kept off the window edges. */
 const MARGIN = 8
@@ -53,9 +54,14 @@ const PEEK_OPEN_EVENT = 'wis-peek-open'
 interface Row {
   id: string
   label: string
+  /** A heading drawn above the row. */
+  section?: string
+  /** Read out instead of the label. */
+  spoken?: string
   disabled?: boolean
   run: () => void | Promise<void>
 }
+
 
 export function PageMenuSurface() {
   const { data: state } = useBrowserState()
@@ -202,26 +208,33 @@ export function PageMenuSurface() {
       onContextMenu={(event) => event.preventDefault()}
     >
       {rows.map((row, index) => (
-        <button
-          key={row.id}
-          type="button"
-          role="menuitem"
-          ref={(element) => {
-            itemsRef.current[index] = element
-          }}
-          className={cx('kb-pagemenu-item', {
-            'is-cursor': index === cursor,
-            'is-disabled': row.disabled,
-          })}
-          aria-disabled={row.disabled ? true : undefined}
-          tabIndex={index === cursor ? 0 : -1}
-          onMouseEnter={() => !row.disabled && setCursor(index)}
-          onClick={() => {
-            if (!row.disabled) void row.run()
-          }}
-        >
-          {row.label}
-        </button>
+        <Fragment key={row.id}>
+          {row.section && (
+            <div className="kb-pagemenu-section" aria-hidden="true">
+              {row.section}
+            </div>
+          )}
+          <button
+            type="button"
+            role="menuitem"
+            ref={(element) => {
+              itemsRef.current[index] = element
+            }}
+            className={cx('kb-pagemenu-item', {
+              'is-cursor': index === cursor,
+              'is-disabled': row.disabled,
+            })}
+            aria-disabled={row.disabled ? true : undefined}
+            aria-label={row.spoken}
+            tabIndex={index === cursor ? 0 : -1}
+            onMouseEnter={() => !row.disabled && setCursor(index)}
+            onClick={() => {
+              if (!row.disabled) void row.run()
+            }}
+          >
+            {row.label}
+          </button>
+        </Fragment>
       ))}
     </div>
   )
@@ -511,6 +524,27 @@ function useRows(
     }
 
     if (target.kind === 'chrome') return rows
+
+    const page = pageTab && !isCanvasUrl(pageTab.url) ? { url: pageTab.url, title: pageTab.title } : null
+    const sent = page && sentItemFor(target, page)
+    if (sent) {
+      for (const row of sendRows(sent, target.canvases)) {
+        rows.push({
+          id: row.id,
+          label: row.label,
+          section: row.section,
+          spoken: row.spoken,
+          run: afterOnce(() =>
+            commands
+              .sendToCanvas(target.workspaceId, row.canvas, row.fresh, sent)
+              .then(
+                (name) => showRemoteToast(target.window, sentToast(name)),
+                reportFailure('Sending to the canvas failed'),
+              ),
+          ),
+        })
+      }
+    }
 
     rows.push(
       {

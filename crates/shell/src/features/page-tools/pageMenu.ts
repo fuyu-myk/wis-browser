@@ -5,7 +5,7 @@
  * sides, so the two cannot drift (`lib/toast.ts` is the same shape).
  */
 
-import type { TabId, WorkspaceId } from '@/bindings/types'
+import type { CanvasTarget, TabId, WorkspaceId } from '@/bindings/types'
 
 /** Chrome to surface: open the menu on this target. */
 export const PAGE_MENU_OPEN_EVENT = 'wis-pagemenu-open'
@@ -85,4 +85,7 @@ export interface PageMenuTarget {
   ephemeral: boolean
   /** Reader mode rewrote the document, so a capture would be Wis's markup. */
   reader: boolean
+  /** The workspace's canvases, the one opened last first; null when not asked 
+   *  or or not had in time. */
+  canvases: CanvasTarget[] | null
 }

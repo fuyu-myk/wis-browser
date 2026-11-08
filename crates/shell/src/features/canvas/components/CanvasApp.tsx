@@ -15,11 +15,13 @@ import {
   type History,
 } from '@/features/canvas/lib/canvas'
 import type { CanvasChannel, LoadedCanvas } from '@/features/canvas/lib/canvasChannel'
+import { readInbox } from '@/features/canvas/lib/canvasSent'
 
 import { CanvasAgentHost } from '@/features/canvas/components/CanvasAgent'
 import { CanvasSurface, type SurfaceHandle } from '@/features/canvas/components/CanvasSurface'
 import { CanvasSwitcher } from '@/features/canvas/components/CanvasSwitcher'
 import { useCanvasImages } from '@/features/canvas/hooks/useCanvasImages'
+import { useSentItems, type Arrived } from '@/features/canvas/hooks/useSentItems'
 
 const SAVE_DELAY_MS = 500
 
@@ -104,12 +106,14 @@ export function CanvasApp({ channel }: { channel: CanvasChannel }) {
   docRef.current = state.kind === 'ready' ? state.doc : null
   const surface = useRef<SurfaceHandle | null>(null)
   const agentStepOpen = useRef(false)
+  const arrived = useRef<Arrived | null>(null)
 
   const show = useCallback(
     async (loaded: LoadedCanvas, mine: number) => {
       const canvases = await channel.list()
       if (mine !== ticket.current) return
       openId.current = loaded.id
+      arrived.current = { canvas: loaded.id, items: readInbox(loaded.doc) }
       history.current = emptyHistory()
       window.history.replaceState(null, '', `?canvas=${encodeURIComponent(loaded.id)}`)
       document.title = loaded.name
@@ -195,6 +199,8 @@ export function CanvasApp({ channel }: { channel: CanvasChannel }) {
     [apply],
   )
   const { add: addImages, spoken } = useCanvasImages(channel, openId, docRef, onChange, surface, setNotice)
+  const ready = state.kind === 'ready' ? state : null
+  useSentItems(channel, ready?.id ?? null, ready?.doc ?? null, docRef, onChange, surface, arrived)
   const onUndo = useCallback(() => step(undo), [step])
   const onRedo = useCallback(() => step(redo), [step])
 

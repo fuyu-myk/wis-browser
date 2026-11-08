@@ -425,6 +425,19 @@ export interface BackupOptions {
   canvases: boolean
 }
 
+/** A canvas as `canvas_targets` lists it (mirror of `wis_core::canvas::board::CanvasSummary`). */
+export interface CanvasTarget {
+  id: string
+  name: string
+  updatedAt: number
+}
+
+/** What Send to canvas carries (mirror of `canvas::inbox::Sent`). */
+export type SentItem =
+  | { kind: 'link'; url: string; text: string }
+  | { kind: 'page'; url: string; title: string }
+  | { kind: 'quote'; text: string; url: string; title: string }
+
 /**
  * What an import applied (mirror of the Rust `ImportSummary`). The profile
  * graph is applied natively; `settings` is returned for the frontend to apply

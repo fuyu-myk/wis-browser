@@ -411,6 +411,7 @@ pub async fn create_tab_webview(
             if matches!(event, PageLoadEvent::Started) {
                 crate::protection::page_blocks::forget(&label_for_load);
                 crate::translation::forget(&label_for_load);
+                crate::canvas::inbox::forgotten(&label_for_load);
                 {
                     let (app_for_auth, label) = (app.clone(), label_for_load.clone());
                     let forget = move || crate::system::http_auth::forget(&app_for_auth, &label);
