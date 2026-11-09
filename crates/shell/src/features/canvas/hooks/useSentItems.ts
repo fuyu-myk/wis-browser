@@ -113,8 +113,8 @@ export function useSentItems(
       const where = routeSent(canvas, shownRef.current, channel.loading())
       if (where === 'place') place([item])
       else if (where === 'hold') early.current.set(canvas, [...(early.current.get(canvas) ?? []), item])
-      else void channel.keep(canvas, item).catch(() => undefined)
       release(channel.loading())
+      return where !== 'keep'
     })
     const stopFailed = channel.onLoadFailed(() => release(null))
     return () => {

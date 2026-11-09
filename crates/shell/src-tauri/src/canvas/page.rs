@@ -544,34 +544,6 @@ pub(crate) fn with_memory<T>(work: impl FnOnce(&mut CanvasMemory) -> T) -> T {
     work(&mut MEMORY.lock().expect("canvas memory poisoned"))
 }
 
-/// Hands a sent item to the canvas page, which answers whether it took it;
-/// `missed` runs when it did not. False when the script could not be sent.
-pub(crate) fn hand_over(
-    app: &AppHandle,
-    label: &str,
-    canvas: CanvasId,
-    item: &crate::canvas::inbox::Sent,
-    missed: impl Fn() + Send + 'static,
-) -> bool {
-    let Some(webview) = app.get_webview(label) else {
-        return false;
-    };
-    if !webview.url().is_ok_and(|url| is_canvas_url(&url)) {
-        return false;
-    }
-    let sent = json!({ "canvas": canvas, "item": item });
-    let script = format!(
-        "(function(){{var c=window.__wisCanvas;if(!c||!c.sent)return false;c.sent({sent});return true}})()"
-    );
-    webview
-        .eval_with_callback(script, move |took| {
-            if took != "true" {
-                missed();
-            }
-        })
-        .is_ok()
-}
-
 pub(crate) fn deliver(app: &AppHandle, label: &str, reply: &str) {
     let Some(webview) = app.get_webview(label) else {
         return;
@@ -670,6 +642,7 @@ fn run(storage: &dyn Storage, label: &str, request: Request<'_>, now: i64) -> Wi
     }
 
     let mut memory = MEMORY.lock().expect("canvas memory poisoned");
+    memory.check_open(tab.workspace)?;
     Ok(match request {
         Request::List => json!(memory.list(storage, tab)?),
         Request::Load { canvas } => {
@@ -1576,7 +1549,7 @@ mod tests {
             crate::canvas::inbox::deliver(memory, &storage, tab, id, &link, 5).unwrap()
         });
         assert!(
-            matches!(routed, crate::canvas::inbox::Delivery::Tab(ref to) if *to == label),
+            matches!(routed, crate::canvas::inbox::Delivery::Tabs(ref to) if *to == [label.clone()]),
             "a canvas loaded in a tab takes what is sent to it"
         );
 

@@ -11,10 +11,11 @@ use wis_core::canvas::image::{ImageBytes, ImageType, MAX_IMAGE_BYTES};
 use wis_core::{CanvasId, WisError, WisResult, WorkspaceId};
 use wis_storage::Storage;
 
+use crate::canvas::handover;
 use crate::canvas::images;
 use crate::canvas::inbox::{self, refused, Delivery, Sent, TOO_LARGE_IMAGE, UNREADABLE_IMAGE};
 use crate::canvas::page;
-use crate::canvas::store::CanvasTab;
+use crate::canvas::store::{CanvasMemory, CanvasTab};
 use crate::data::favicons::Format;
 use crate::pages::image::{image_dimensions, load_image};
 use crate::state::AppState;
@@ -156,6 +157,29 @@ fn hold(tab: CanvasTab, item: &Sent, held: Option<&ImageBytes>) -> WisResult<()>
     }
 }
 
+struct Target {
+    canvas: Option<CanvasId>,
+    fresh: bool,
+}
+
+/// Under the memory lock: the canvas chosen, and whether tabs show it or the
+/// item waits in it.
+fn route(
+    memory: &mut CanvasMemory,
+    storage: &dyn Storage,
+    tab: CanvasTab,
+    to: Target,
+    item: &Sent,
+    held: Option<&ImageBytes>,
+    now: i64,
+) -> WisResult<(CanvasSummary, Delivery)> {
+    memory.check_open(tab.workspace)?;
+    hold(tab, item, held)?;
+    let target = inbox::choose(memory, storage, tab, to.canvas, to.fresh, now)?;
+    let delivery = inbox::deliver(memory, storage, tab, target.id, item, now)?;
+    Ok((target, delivery))
+}
+
 async fn send(
     app: &AppHandle,
     storage: &Arc<dyn Storage>,
@@ -169,10 +193,19 @@ async fn send(
     let (store, sending, holding) = (storage.clone(), item.clone(), held.clone());
     let (target, delivery) = blocking(move || {
         page::with_memory(|memory| {
-            hold(tab, &sending, holding.as_deref())?;
-            let target = inbox::choose(memory, store.as_ref(), tab, canvas_id, fresh, now)?;
-            let delivery = inbox::deliver(memory, store.as_ref(), tab, target.id, &sending, now)?;
-            Ok((target, delivery))
+            let to = Target {
+                canvas: canvas_id,
+                fresh,
+            };
+            route(
+                memory,
+                store.as_ref(),
+                tab,
+                to,
+                &sending,
+                holding.as_deref(),
+                now,
+            )
         })
     })
     .await?;
@@ -182,6 +215,7 @@ async fn send(
         let (storage, item, held) = (storage.clone(), item.clone(), held.clone());
         move || {
             page::with_memory(|memory| {
+                memory.check_open(tab.workspace)?;
                 hold(tab, &item, held.as_deref())?;
                 inbox::keep(memory, storage.as_ref(), tab, canvas, &item, now)
             })
@@ -190,7 +224,6 @@ async fn send(
     let keeping = {
         let (app, keep) = (app.clone(), keep.clone());
         move || {
-            let (app, keep) = (app.clone(), keep.clone());
             tauri::async_runtime::spawn_blocking(move || match keep() {
                 Ok(()) => page::flush_soon(&app),
                 Err(err) => log::warn!("keeping an item a canvas tab missed: {err}"),
@@ -199,8 +232,8 @@ async fn send(
     };
     match delivery {
         Delivery::Kept => page::flush_soon(app),
-        Delivery::Tab(label) => {
-            if !page::hand_over(app, &label, canvas, &item, keeping) {
+        Delivery::Tabs(labels) => {
+            if !handover::hand_over(app, &labels, canvas, &item, keeping) {
                 blocking(keep).await?;
                 page::flush_soon(app);
             }
@@ -293,6 +326,30 @@ mod tests {
         assert_eq!(images::find(tab, id, false).unwrap().bytes, bytes);
         hold(tab, &item, held.as_deref()).unwrap();
         assert_eq!(images::find(tab, id, false).unwrap().bytes, bytes);
+    }
+
+    #[test]
+    fn a_workspace_released_before_the_send_keeps_nothing_of_it() {
+        let storage = wis_storage::SqliteStorage::open_in_memory().unwrap();
+        let mut memory = CanvasMemory::default();
+        let tab = tab(true);
+        let (item, held) = image_item(tab, png(10, 20), String::new()).unwrap();
+        memory.release_workspace(tab.workspace);
+
+        let to = Target {
+            canvas: None,
+            fresh: true,
+        };
+        let routed = route(&mut memory, &storage, tab, to, &item, held.as_deref(), 1);
+        assert_eq!(message(routed), crate::canvas::store::RELEASED);
+        let Sent::Image { ref id, .. } = item else {
+            panic!("an image")
+        };
+        assert!(images::find(tab, id, false).is_none(), "no image held");
+        assert!(
+            memory.list(&storage, tab).unwrap().is_empty(),
+            "no canvas made"
+        );
     }
 
     #[test]

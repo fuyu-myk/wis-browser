@@ -16,7 +16,7 @@ declare global {
       reply: (raw: unknown) => void
       ai: (requestId: unknown, event: unknown) => void
       mic: (event: unknown) => void
-      sent: (raw: unknown) => void
+      sent: (raw: unknown) => boolean
     }
     __wisSwipeAccent?: unknown
     __wisCanvasTheme?: unknown

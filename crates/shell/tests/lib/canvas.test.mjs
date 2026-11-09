@@ -146,19 +146,22 @@ describe('the channel', () => {
     await assert.rejects(odd, /could not keep/)
   })
 
-  test('items handed over from a page reach listeners, and are kept when none listens', () => {
+  test('an item handed over is taken only when a listener places or holds it; Rust keeps the rest', () => {
     const { posted, channel } = setup()
     const item = { kind: 'link', url: 'https://a.example/', text: 'A' }
-    channel.sent({ canvas: 'b1', item })
-    assert.deepEqual(posted[0], { id: 1, op: 'keep', canvas: 'b1', item })
+    assert.equal(channel.sent({ canvas: 'b1', item }), false, 'no one listens')
     const heard = []
-    const stop = channel.onSent((canvas, got) => heard.push([canvas, got]))
-    channel.sent({ canvas: 'b1', item })
-    channel.sent({ canvas: 'b1', item: { kind: 'link', url: 'javascript:x', text: 'A' } })
-    channel.sent({ canvas: 7, item })
+    const stop = channel.onSent((canvas, got) => {
+      heard.push([canvas, got])
+      return canvas === 'b1'
+    })
+    assert.equal(channel.sent({ canvas: 'b1', item }), true)
+    assert.equal(channel.sent({ canvas: 'b2', item }), false, 'a canvas this tab does not show')
+    assert.equal(channel.sent({ canvas: 'b1', item: { kind: 'link', url: 'javascript:x', text: 'A' } }), false)
+    assert.equal(channel.sent({ canvas: 7, item }), false)
     stop()
-    assert.deepEqual(heard, [['b1', item]])
-    assert.equal(posted.length, 1)
+    assert.deepEqual(heard, [['b1', item], ['b2', item]])
+    assert.equal(posted.length, 0, 'the page keeps nothing itself')
   })
 
   test('the canvas a load waits on is known until another is asked for or it fails', async () => {

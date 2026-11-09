@@ -1,7 +1,7 @@
 //! Stored canvases with unsaved documents laid over them, and private
 //! workspaces' canvases, which live only in memory.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use wis_core::canvas::board::{
     canvas_name, check_doc, CanvasDocUpdate, CanvasRecord, CanvasSummary, DEFAULT_CANVAS_NAME,
@@ -20,12 +20,15 @@ pub struct CanvasTab {
 const MAX_PENDING: usize = 64;
 const MAX_PRIVATE_CANVASES: usize = 200;
 const MAX_PRIVATE_BYTES: usize = 32 * 1024 * 1024;
+pub const RELEASED: &str = "That workspace is no longer open.";
 
 #[derive(Debug, Default)]
 pub struct CanvasMemory {
     pending: HashMap<(WorkspaceId, CanvasId), CanvasDocUpdate>,
     private: HashMap<CanvasId, CanvasRecord>,
     opened: HashMap<WorkspaceId, CanvasId>,
+    /// Workspaces removed this session; ids are never reused.
+    released: HashSet<WorkspaceId>,
 }
 
 fn persistence(err: impl std::fmt::Display) -> WisError {
@@ -98,6 +101,7 @@ impl CanvasMemory {
         name: Option<&str>,
         now: i64,
     ) -> WisResult<CanvasSummary> {
+        self.check_open(tab.workspace)?;
         let name = match name {
             Some(raw) => canvas_name(raw)?,
             None => DEFAULT_CANVAS_NAME.to_string(),
@@ -154,6 +158,7 @@ impl CanvasMemory {
     }
 
     pub fn save(&mut self, tab: CanvasTab, id: CanvasId, doc: String, now: i64) -> WisResult<()> {
+        self.check_open(tab.workspace)?;
         check_doc(&doc)?;
         if tab.ephemeral {
             let others: usize = self
@@ -238,6 +243,17 @@ impl CanvasMemory {
             .retain(|_, canvas| canvas.workspace_id != workspace);
         self.pending.retain(|(owner, _), _| *owner != workspace);
         self.opened.remove(&workspace);
+        self.released.insert(workspace);
+    }
+
+    /// Refuses a workspace removed while work for it was on its way.
+    pub fn check_open(&self, workspace: WorkspaceId) -> WisResult<()> {
+        if self.released.contains(&workspace) {
+            return Err(WisError::InvalidInput {
+                message: RELEASED.into(),
+            });
+        }
+        Ok(())
     }
 
     pub fn mark_opened(&mut self, workspace: WorkspaceId, canvas: CanvasId) {
@@ -515,5 +531,39 @@ mod tests {
 
         memory.release_workspace(tab.workspace);
         assert!(memory.list(&storage, tab).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_released_workspace_takes_no_new_canvases_or_saves() {
+        for ephemeral in [false, true] {
+            let (storage, mut memory, mut tab) = setup();
+            tab.ephemeral = ephemeral;
+            let canvas = memory.create(&storage, tab, None, 1).unwrap();
+            memory.release_workspace(tab.workspace);
+
+            let gone = |result: WisResult<()>| match result {
+                Err(WisError::InvalidInput { message }) => message,
+                other => panic!("expected a refusal, got {other:?}"),
+            };
+            assert_eq!(gone(memory.check_open(tab.workspace)), RELEASED);
+            assert_eq!(
+                gone(memory.create(&storage, tab, None, 2).map(|_| ())),
+                RELEASED
+            );
+            assert_eq!(gone(memory.save(tab, canvas.id, "{}".into(), 3)), RELEASED);
+            memory.flush(&storage).unwrap();
+            assert_eq!(
+                storage.list_canvases(tab.workspace).unwrap().len(),
+                usize::from(!ephemeral),
+                "only the canvas made before"
+            );
+
+            let other = CanvasTab {
+                workspace: WorkspaceId::new(),
+                ephemeral,
+            };
+            memory.check_open(other.workspace).unwrap();
+            memory.create(&storage, other, None, 4).unwrap();
+        }
     }
 }

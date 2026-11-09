@@ -3,6 +3,7 @@
 pub(crate) mod agent;
 pub(crate) mod dictation;
 pub(crate) mod document_text;
+pub(crate) mod handover;
 pub(crate) mod health;
 pub(crate) mod images;
 pub(crate) mod inbox;

@@ -75,13 +75,14 @@ pub fn saving(workspace: WorkspaceId, canvas: CanvasId, doc: String) -> WisResul
     }
 }
 
-fn showing(canvas: CanvasId) -> Option<String> {
+fn showing(canvas: CanvasId) -> Vec<String> {
     SHOWING
         .lock()
         .expect(SHOWING_LOCK)
         .iter()
-        .find(|(_, shown)| **shown == canvas)
+        .filter(|(_, shown)| **shown == canvas)
         .map(|(label, _)| label.clone())
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -182,8 +183,8 @@ impl Sent {
 
 #[derive(Debug)]
 pub enum Delivery {
-    /// The webview label of a tab showing the canvas.
-    Tab(String),
+    /// The webview labels of the tabs showing the canvas.
+    Tabs(Vec<String>),
     Kept,
 }
 
@@ -196,8 +197,9 @@ pub fn deliver(
     item: &Sent,
     now: i64,
 ) -> WisResult<Delivery> {
-    if let Some(label) = showing(canvas) {
-        return Ok(Delivery::Tab(label));
+    let labels = showing(canvas);
+    if !labels.is_empty() {
+        return Ok(Delivery::Tabs(labels));
     }
     keep(memory, storage, tab, canvas, item, now)?;
     Ok(Delivery::Kept)
@@ -411,6 +413,23 @@ mod tests {
     }
 
     #[test]
+    fn a_released_workspace_keeps_no_waiting_item() {
+        let (storage, mut memory, tab) = setup();
+        let canvas = memory.create(&storage, tab, None, 1).unwrap();
+        memory.release_workspace(tab.workspace);
+        let sent = link("https://a.example/");
+        assert_eq!(
+            message(keep(&mut memory, &storage, tab, canvas.id, &sent, 2)),
+            crate::canvas::store::RELEASED
+        );
+        assert_eq!(
+            saving(tab.workspace, canvas.id, "{}".into()).unwrap(),
+            "{}",
+            "nothing waits to be put back"
+        );
+    }
+
+    #[test]
     fn a_canvas_holds_only_so_many_waiting_items() {
         let (storage, mut memory, tab) = setup();
         let canvas = memory.create(&storage, tab, None, 1).unwrap();
@@ -557,9 +576,24 @@ mod tests {
         shown(&label, canvas.id);
         let sent = link("https://a.example/x");
         match deliver(&mut memory, &storage, tab, canvas.id, &sent, 2).unwrap() {
-            Delivery::Tab(to) => assert_eq!(to, label),
+            Delivery::Tabs(to) => assert_eq!(to, std::slice::from_ref(&label)),
             Delivery::Kept => panic!("the open tab should take it"),
         }
+
+        let second = format!("tab-inbox-{}", uuid::Uuid::new_v4());
+        page::register(&second, tab);
+        shown(&second, canvas.id);
+        match deliver(&mut memory, &storage, tab, canvas.id, &sent, 2).unwrap() {
+            Delivery::Tabs(mut to) => {
+                to.sort();
+                let mut both = [label.clone(), second.clone()];
+                both.sort();
+                assert_eq!(to, both, "every tab showing the canvas takes it");
+            }
+            Delivery::Kept => panic!("the open tabs should take it"),
+        }
+        forgotten(&second);
+        page::unregister(&second);
         forgotten(&label);
         page::unregister(&label);
         assert!(matches!(

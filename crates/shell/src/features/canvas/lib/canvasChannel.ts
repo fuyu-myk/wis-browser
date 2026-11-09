@@ -72,8 +72,10 @@ export interface CanvasChannel {
   mic: (event: unknown) => void
   onMic: (listener: (event: MicEvent) => void) => () => void
   /** Rust hands over an item sent to a canvas from a page. */
-  sent: (raw: unknown) => void
-  onSent: (listener: (canvas: string, item: SentItem) => void) => () => void
+  /** Whether a listener placed or held the item; Rust keeps it otherwise. */
+  sent: (raw: unknown) => boolean
+  /** A listener answers whether it placed or held the item. */
+  onSent: (listener: (canvas: string, item: SentItem) => boolean) => () => void
   /** Keeps an item for a canvas this tab does not show. */
   keep: (canvas: string, item: SentItem) => Promise<null>
   /** The canvas the latest load asked for, until it fails. */
@@ -100,7 +102,7 @@ export function createCanvasChannel(post: ((text: string) => void) | null): Canv
   const waiting = new Map<number, Waiting>()
   const streams = new Map<string, (event: StreamEvent) => void>()
   const hearing = new Set<(event: MicEvent) => void>()
-  const receiving = new Set<(canvas: string, item: SentItem) => void>()
+  const receiving = new Set<(canvas: string, item: SentItem) => boolean>()
   let loading: string | null = null
   const failing = new Set<(canvas: string) => void>()
 
@@ -182,12 +184,13 @@ export function createCanvasChannel(post: ((text: string) => void) | null): Canv
       return () => hearing.delete(listener)
     },
     sent: (raw) => {
-      if (typeof raw !== 'object' || raw === null) return
+      if (typeof raw !== 'object' || raw === null) return false
       const { canvas, item } = raw as Record<string, unknown>
       const read = readSent(item)
-      if (typeof canvas !== 'string' || read === null) return
-      if (receiving.size === 0) void request({ op: 'keep', canvas, item: read }).catch(() => undefined)
-      for (const listener of receiving) listener(canvas, read)
+      if (typeof canvas !== 'string' || read === null) return false
+      let taken = false
+      for (const listener of receiving) taken = listener(canvas, read) || taken
+      return taken
     },
     onSent: (listener) => {
       receiving.add(listener)
