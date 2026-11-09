@@ -437,6 +437,7 @@ export type SentItem =
   | { kind: 'link'; url: string; text: string }
   | { kind: 'page'; url: string; title: string }
   | { kind: 'quote'; text: string; url: string; title: string }
+  | { kind: 'image'; id: string; w: number; h: number; name: string }
 
 /**
  * What an import applied (mirror of the Rust `ImportSummary`). The profile

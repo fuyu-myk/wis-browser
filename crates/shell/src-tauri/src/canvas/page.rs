@@ -32,11 +32,11 @@ const FRAME_SOURCE: &str = "http://wis-canvas.localhost/frame";
 
 #[cfg(not(windows))]
 const PAGE_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-     img-src 'self' data:; font-src 'self' data:; connect-src 'none'; \
+     img-src 'self' data:; font-src 'self' data:; connect-src 'self'; \
      frame-src wis-canvas://localhost/frame; base-uri 'none'; form-action 'none'";
 #[cfg(windows)]
 const PAGE_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-     img-src 'self' data:; font-src 'self' data:; connect-src 'none'; \
+     img-src 'self' data:; font-src 'self' data:; connect-src 'self'; \
      frame-src http://wis-canvas.localhost/frame; base-uri 'none'; form-action 'none'";
 
 /// The document an HTML card runs in: it takes the card's HTML from the canvas
@@ -733,8 +733,8 @@ pub fn handle_request(
     if let Some((id, preview)) = images::image_path(request.uri().path()) {
         let id = id.to_owned();
         tauri::async_runtime::spawn_blocking(move || {
-            responder.respond(match images::find(tab, &id, preview) {
-                Some(image) => image_response(image, tab.ephemeral),
+            responder.respond(match images::shown(tab, &id, preview) {
+                Some((image, stand_in)) => image_response(image, tab.ephemeral || stand_in),
                 None => status(404, "not found"),
             });
         });
@@ -852,9 +852,10 @@ fn respond(body: Vec<u8>, mime: &str, csp: &str) -> http::Response<Vec<u8>> {
         .unwrap_or_else(|_| status(500, "bad response"))
 }
 
-/// Ids are content hashes, so a stored image never changes; a private one is never cached.
-fn image_response(image: ImageBytes, private: bool) -> http::Response<Vec<u8>> {
-    let cache = if private {
+/// Ids are content hashes, so a stored image never changes. A private one,
+/// or the full image standing in for a preview, is never cached.
+fn image_response(image: ImageBytes, no_store: bool) -> http::Response<Vec<u8>> {
+    let cache = if no_store {
         "no-store"
     } else {
         "private, max-age=31536000, immutable"
@@ -1319,6 +1320,17 @@ mod tests {
 
     fn directives(csp: &str) -> Vec<&str> {
         csp.split(';').map(str::trim).collect()
+    }
+
+    #[test]
+    fn the_page_reaches_its_own_images_and_nothing_further() {
+        for wanted in [
+            "connect-src 'self'",
+            "img-src 'self' data:",
+            "default-src 'none'",
+        ] {
+            assert!(directives(PAGE_CSP).contains(&wanted), "{wanted} missing");
+        }
     }
 
     #[test]

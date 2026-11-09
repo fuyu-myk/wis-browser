@@ -137,6 +137,14 @@ describe('the image a card shows', () => {
     assert.equal(images.needsFull(card, 4, 1), true)
   })
 
+  test('an image placed before its preview was stored shows whole until it is', () => {
+    const card = pictured('a', 480, 240)
+    images.previewDue.add(card.image.id)
+    assert.equal(images.needsFull(card, 1, 2), true)
+    images.previewDue.delete(card.image.id)
+    assert.equal(images.needsFull(card, 1, 2), false)
+  })
+
   test('an animated image always shows whole; its preview is the still for its collapsed square', () => {
     const card = pictured('a', 200, 100, { id: ID, w: 2000, h: 1000, animated: true })
     assert.equal(images.needsFull(card, 0.5, 1), true)
@@ -151,8 +159,13 @@ describe('the image a card shows', () => {
   })
 
   test('the address names the image or its preview', () => {
-    assert.equal(images.imageSrc(ID, true), `/image/${ID}`)
-    assert.equal(images.imageSrc(ID, false), `/image/${ID}/small`)
+    const large = { id: ID, w: 2000, h: 1000 }
+    assert.equal(images.imageSrc(large, true), `/image/${ID}`)
+    assert.equal(images.imageSrc(large, false), `/image/${ID}/small`)
+  })
+
+  test('an image no larger than a preview has none, so its address is always the image', () => {
+    assert.equal(images.imageSrc({ id: ID, w: 1024, h: 600 }, false), `/image/${ID}`)
   })
 })
 

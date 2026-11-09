@@ -97,15 +97,20 @@ export function addCards(doc: CanvasDoc, cards: readonly CanvasCard[]): CanvasDo
   return cards.length === 0 ? doc : { ...doc, cards: [...doc.cards, ...cards] }
 }
 
+/** Images placed before their preview was stored. */
+export const previewDue = new Set<string>()
+
 /** Whether a card is drawn with more pixels than its image's preview holds. */
 export function needsFull(card: CanvasCard, zoom: number, pixelRatio: number): boolean {
   const image = card.image
   if (!image || Math.max(image.w, image.h) <= PREVIEW_SIDE) return false
-  if (image.animated) return true
+  if (image.animated || previewDue.has(image.id)) return true
   return Math.max(card.w, card.h ?? 0) * zoom * pixelRatio > PREVIEW_SIDE
 }
 
-export const imageSrc = (id: string, full: boolean): string => `/image/${id}${full ? '' : '/small'}`
+/** Where an image loads from: itself, or its preview. */
+export const imageSrc = (image: { id: string; w: number; h: number }, full: boolean): string =>
+  `/image/${image.id}${full || Math.max(image.w, image.h) <= PREVIEW_SIDE ? '' : '/small'}`
 
 /** Image cards keep their image's proportions: a width sets the height, a height the width. */
 export function keepRatio(card: CanvasCard, field: 'w' | 'h', value: number): { w: number; h: number } {

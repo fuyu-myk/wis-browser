@@ -1,7 +1,7 @@
 /**
  * "Send to canvas" in the page menu: what a right-click sends (the selection,
- * else the link, else the page) and the rows that send it, the canvas opened
- * last first, then a few others and a new one.
+ * else the image, else the link, else the page) and the rows that send it, the
+ * canvas opened last first, then a few others and a new one.
  */
 
 import type { CanvasTarget, SentItem } from '@/bindings/types'
@@ -10,7 +10,9 @@ import { isWebUrl } from '@/lib/url'
 /** How many other canvases the menu lists. */
 export const MAX_OTHER_CANVASES = 4
 const OTHERS = 'Send to another canvas'
-const WHAT = { quote: 'selection', link: 'link', page: 'page' } as const
+const WHAT = { quote: 'selection', image: 'image', link: 'link', page: 'page' } as const
+
+export type Sending = Exclude<SentItem, { kind: 'image' }> | { kind: 'image'; src: string; name: string }
 
 export interface SendRow {
   id: string
@@ -25,14 +27,28 @@ export interface SendRow {
 
 interface Clicked {
   selection: string | null
+  imageSrc: string | null
   linkHref: string | null
   linkText: string | null
 }
 
-export function sentItemFor(clicked: Clicked, page: { url: string; title: string } | null): SentItem | null {
+/** An image's file name from its address, or empty. */
+function fileOf(src: string): string {
+  const file = new URL(src).pathname.split('/').filter(Boolean).pop() ?? ''
+  try {
+    return decodeURIComponent(file)
+  } catch {
+    return file
+  }
+}
+
+export function sentItemFor(clicked: Clicked, page: { url: string; title: string } | null): Sending | null {
   const onWeb = page !== null && isWebUrl(page.url)
   if (onWeb && clicked.selection?.trim()) {
     return { kind: 'quote', text: clicked.selection, url: page.url, title: page.title }
+  }
+  if (clicked.imageSrc && isWebUrl(clicked.imageSrc)) {
+    return { kind: 'image', src: clicked.imageSrc, name: fileOf(clicked.imageSrc) }
   }
   if (clicked.linkHref && isWebUrl(clicked.linkHref)) {
     return { kind: 'link', url: clicked.linkHref, text: clicked.linkText ?? '' }
@@ -41,7 +57,7 @@ export function sentItemFor(clicked: Clicked, page: { url: string; title: string
 }
 
 /** `canvases` is null when the list could not be had in time. */
-export function sendRows(item: SentItem, canvases: readonly CanvasTarget[] | null): SendRow[] {
+export function sendRows(item: Sending, canvases: readonly CanvasTarget[] | null): SendRow[] {
   const what = WHAT[item.kind]
   if (canvases === null) return [{ id: 'send-canvas', label: `Send ${what} to canvas`, canvas: null, fresh: false }]
   const [last, ...others] = canvases

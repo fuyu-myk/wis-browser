@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 
 import { AiMarkdown } from '@/features/ai/components/AiMarkdown'
-import { type CanvasCard } from '@/features/canvas/lib/canvas'
+import { type CanvasCard, type CardImage } from '@/features/canvas/lib/canvas'
 import { titleOf } from '@/features/canvas/lib/canvasAgent'
 import { imageSrc } from '@/features/canvas/lib/canvasImages'
 import { isDrawn } from '@/features/canvas/lib/canvasShapes'
@@ -41,10 +41,10 @@ interface CardProps {
 }
 
 /** An image card's picture; the full image falls back to the preview when it fails. */
-function Picture({ id, name, full, className }: { id: string; name: string; full: boolean; className: string }) {
+function Picture({ image, name, full, className }: { image: CardImage; name: string; full: boolean; className: string }) {
   const [failed, setFailed] = useState<readonly string[]>([])
-  const wanted = imageSrc(id, full)
-  const src = failed.includes(wanted) ? imageSrc(id, false) : wanted
+  const wanted = imageSrc(image, full)
+  const src = failed.includes(wanted) ? imageSrc(image, false) : wanted
   if (failed.includes(src)) return <span className="canvas-image-missing">Image unavailable</span>
   return (
     <img
@@ -65,7 +65,7 @@ function Folded({ card }: { card: CanvasCard }) {
   if (card.image) {
     return (
       <>
-        <Picture id={card.image.id} name={title} full={false} className="canvas-folded-image" />
+        <Picture image={card.image} name={title} full={false} className="canvas-folded-image" />
         <span className="canvas-folded-label">{title}</span>
       </>
     )
@@ -146,7 +146,7 @@ export const Card = memo(function Card({ card, selected, editing, live, paused, 
       {folded ? (
         <Folded card={card} />
       ) : image ? (
-        <Picture id={image.id} name={card.text || 'Image'} full={sharp} className="canvas-image" />
+        <Picture image={image} name={card.text || 'Image'} full={sharp} className="canvas-image" />
       ) : editing ? (
         <CardEditor text={card.text} code={html} onDone={(text) => handlers.commit(card.id, text)} />
       ) : html && paused ? (

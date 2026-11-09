@@ -3,19 +3,18 @@
 //! canvas, which turns it into a card and saves.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
-use tauri::{AppHandle, State};
 use url::Url;
 use wis_core::canvas::board::{CanvasSummary, MAX_DOC_BYTES};
+use wis_core::canvas::image::is_image_id;
 use wis_core::{CanvasId, WisError, WisResult, WorkspaceId};
 use wis_storage::Storage;
 
 use crate::canvas::page;
 use crate::canvas::store::{CanvasMemory, CanvasTab};
-use crate::state::AppState;
 
 const MAX_URL: usize = 4096;
 /// What a card holds (`MAX_CARD_TEXT` on the page).
@@ -24,6 +23,8 @@ const MAX_TITLE: usize = 500;
 const MAX_WAITING: usize = 100;
 /// Room left for what the page adds when items become cards.
 const DOC_HEADROOM: usize = 1024;
+pub(super) const UNREADABLE_IMAGE: &str = "Wis could not read that image.";
+pub(super) const TOO_LARGE_IMAGE: &str = "That image is too large for a canvas.";
 const SHOWING_LOCK: &str = "shown canvases poisoned";
 const WAITING_LOCK: &str = "waiting canvas items poisoned";
 
@@ -99,9 +100,15 @@ pub enum Sent {
         url: String,
         title: String,
     },
+    Image {
+        id: String,
+        w: u32,
+        h: u32,
+        name: String,
+    },
 }
 
-fn refused(message: &str) -> WisError {
+pub(super) fn refused(message: &str) -> WisError {
     WisError::InvalidInput {
         message: message.into(),
     }
@@ -115,6 +122,17 @@ fn web(url: String) -> WisResult<String> {
         Ok(parsed) if matches!(parsed.scheme(), "http" | "https") => Ok(parsed.into()),
         _ => Err(refused("Only web pages can be sent to a canvas.")),
     }
+}
+
+/// Within what a canvas decodes.
+pub(super) fn sane_size(w: u32, h: u32) -> WisResult<()> {
+    if w == 0 || h == 0 {
+        return Err(refused(UNREADABLE_IMAGE));
+    }
+    if u64::from(w) * u64::from(h) > crate::pages::image::MAX_PIXELS {
+        return Err(refused(TOO_LARGE_IMAGE));
+    }
+    Ok(())
 }
 
 fn cut(text: String, max: usize) -> String {
@@ -144,6 +162,18 @@ impl Sent {
                     text: cut(text, MAX_TEXT),
                     url: web(url)?,
                     title: cut(title, MAX_TITLE),
+                }
+            }
+            Self::Image { id, w, h, name } => {
+                if !is_image_id(&id) {
+                    return Err(refused(UNREADABLE_IMAGE));
+                }
+                sane_size(w, h)?;
+                Self::Image {
+                    id,
+                    w,
+                    h,
+                    name: cut(name, MAX_TITLE),
                 }
             }
         })
@@ -263,7 +293,7 @@ pub fn targets(
     Ok(canvases)
 }
 
-fn choose(
+pub(super) fn choose(
     memory: &mut CanvasMemory,
     storage: &dyn Storage,
     tab: CanvasTab,
@@ -284,117 +314,6 @@ fn choose(
             None => memory.create(storage, tab, None, now),
         },
     }
-}
-
-async fn canvas_tab(state: &AppState, workspace: WorkspaceId) -> WisResult<CanvasTab> {
-    let browser = state.browser.lock().await;
-    let found = browser
-        .workspaces
-        .iter()
-        .find(|w| w.id == workspace)
-        .ok_or(WisError::WorkspaceNotFound { id: workspace })?;
-    Ok(CanvasTab {
-        workspace,
-        ephemeral: found.ephemeral,
-    })
-}
-
-async fn blocking<T: Send + 'static>(
-    work: impl FnOnce() -> WisResult<T> + Send + 'static,
-) -> WisResult<T> {
-    tokio::task::spawn_blocking(work)
-        .await
-        .map_err(|err| WisError::PersistenceFailed {
-            reason: format!("sending to a canvas panicked: {err}"),
-        })?
-}
-
-#[tauri::command]
-pub async fn canvas_targets(
-    state: State<'_, AppState>,
-    workspace_id: WorkspaceId,
-) -> WisResult<Vec<CanvasSummary>> {
-    let tab = canvas_tab(&state, workspace_id).await?;
-    let storage = state.storage.clone();
-    blocking(move || page::with_memory(|memory| targets(memory, storage.as_ref(), tab))).await
-}
-
-/// Sends an item to the canvas named, a new one, or else the one opened last
-/// (a new one when there is none); resolves to that canvas's name.
-#[tauri::command]
-pub async fn send_to_canvas(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    workspace_id: WorkspaceId,
-    canvas_id: Option<CanvasId>,
-    fresh: bool,
-    item: Sent,
-) -> WisResult<String> {
-    let item = item.checked()?;
-    let tab = canvas_tab(&state, workspace_id).await?;
-    send(&app, &state.storage, tab, canvas_id, fresh, item)
-        .await
-        .map_err(|err| match err {
-            WisError::InvalidInput { .. } => err,
-            other => {
-                log::warn!("sending to a canvas: {other}");
-                refused("Wis could not send that to the canvas.")
-            }
-        })
-}
-
-async fn send(
-    app: &AppHandle,
-    storage: &Arc<dyn Storage>,
-    tab: CanvasTab,
-    canvas_id: Option<CanvasId>,
-    fresh: bool,
-    item: Sent,
-) -> WisResult<String> {
-    let now = chrono::Utc::now().timestamp_millis();
-    let (store, sending) = (storage.clone(), item.clone());
-    let (target, delivery) = blocking(move || {
-        page::with_memory(|memory| {
-            let target = choose(memory, store.as_ref(), tab, canvas_id, fresh, now)?;
-            let delivery = deliver(memory, store.as_ref(), tab, target.id, &sending, now)?;
-            Ok((target, delivery))
-        })
-    })
-    .await?;
-
-    let canvas = target.id;
-    let keeping = {
-        let (app, storage, item) = (app.clone(), storage.clone(), item.clone());
-        move || {
-            let (app, storage, item) = (app.clone(), storage.clone(), item.clone());
-            tauri::async_runtime::spawn_blocking(move || {
-                let kept = page::with_memory(|memory| {
-                    keep(memory, storage.as_ref(), tab, canvas, &item, now)
-                });
-                match kept {
-                    Ok(()) => page::flush_soon(&app),
-                    Err(err) => log::warn!("keeping an item a canvas tab missed: {err}"),
-                }
-            });
-        }
-    };
-    match delivery {
-        Delivery::Kept => page::flush_soon(app),
-        Delivery::Tab(label) => {
-            if !page::hand_over(app, &label, canvas, &item, keeping) {
-                let store = storage.clone();
-                blocking(move || {
-                    page::with_memory(|memory| {
-                        keep(memory, store.as_ref(), tab, canvas, &item, now)
-                    })
-                })
-                .await?;
-                page::flush_soon(app);
-            }
-        }
-    }
-
-    Ok(target.name)
 }
 
 #[cfg(test)]
@@ -668,8 +587,53 @@ mod tests {
         assert_ne!(newer.id, older.id);
     }
 
+    const IMAGE: &str = "0123456789abcdef0123456789abcdef";
+
+    fn image(id: &str, w: u32, h: u32) -> Sent {
+        Sent::Image {
+            id: id.into(),
+            w,
+            h,
+            name: "photo.jpg".into(),
+        }
+    }
+
+    #[test]
+    fn an_image_names_a_stored_image_of_a_sane_size() {
+        assert_eq!(
+            image(IMAGE, 640, 480).checked().unwrap(),
+            image(IMAGE, 640, 480)
+        );
+        for bad in [
+            image("../x", 1, 1),
+            image(&IMAGE.to_uppercase(), 1, 1),
+            image(IMAGE, 0, 5),
+            image(IMAGE, 5, 0),
+        ] {
+            assert_eq!(message(bad.checked()), "Wis could not read that image.");
+        }
+        assert_eq!(
+            message(image(IMAGE, 10_000, 10_000).checked()),
+            "That image is too large for a canvas."
+        );
+        let named = Sent::Image {
+            id: IMAGE.into(),
+            w: 1,
+            h: 1,
+            name: "n".repeat(5_000),
+        };
+        let Sent::Image { name, .. } = named.checked().unwrap() else {
+            panic!("still an image")
+        };
+        assert_eq!(name.chars().count(), MAX_TITLE);
+    }
+
     #[test]
     fn a_sent_item_reads_back_as_the_page_expects() {
+        assert_eq!(
+            serde_json::to_value(image(IMAGE, 2, 3)).unwrap(),
+            serde_json::json!({"kind": "image", "id": IMAGE, "w": 2, "h": 3, "name": "photo.jpg"})
+        );
         let item = Sent::Quote {
             text: "Said".into(),
             url: "https://a.example/".into(),

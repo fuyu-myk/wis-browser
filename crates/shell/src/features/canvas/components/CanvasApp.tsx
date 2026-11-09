@@ -200,7 +200,7 @@ export function CanvasApp({ channel }: { channel: CanvasChannel }) {
   )
   const { add: addImages, spoken } = useCanvasImages(channel, openId, docRef, onChange, surface, setNotice)
   const ready = state.kind === 'ready' ? state : null
-  useSentItems(channel, ready?.id ?? null, ready?.doc ?? null, docRef, onChange, surface, arrived)
+  useSentItems(channel, ready?.id ?? null, ready?.doc ?? null, docRef, onChange, onFit, surface, arrived)
   const onUndo = useCallback(() => step(undo), [step])
   const onRedo = useCallback(() => step(redo), [step])
 

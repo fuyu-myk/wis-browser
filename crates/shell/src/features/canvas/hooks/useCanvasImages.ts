@@ -6,7 +6,7 @@
 
 import { useCallback, useRef, useState, type MutableRefObject } from 'react'
 
-import type { CanvasDoc } from '@/features/canvas/lib/canvas'
+import type { CanvasDoc, CardImage } from '@/features/canvas/lib/canvas'
 import type { CanvasChannel } from '@/features/canvas/lib/canvasChannel'
 import {
   addCards,
@@ -69,6 +69,14 @@ async function prepare(file: Blob): Promise<Prepared> {
   }
 }
 
+/** Stores an image as its cards show it; `still` when a moving GIF had to be stilled. */
+export async function storeImage(channel: CanvasChannel, file: Blob): Promise<{ image: CardImage; still: boolean }> {
+  const ready = await prepare(file)
+  const id = await channel.putImage(ready.data, ready.preview)
+  const image = { id, w: ready.w, h: ready.h, ...(ready.animated ? { animated: true as const } : {}) }
+  return { image, still: ready.still }
+}
+
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : 'Wis could not add that image.')
 
 export function useCanvasImages(
@@ -104,11 +112,9 @@ export function useCanvasImages(
         let notice: string | null = images.length > MAX_IMAGES ? `Added the first ${MAX_IMAGES} images.` : null
         for (const file of images.slice(0, MAX_IMAGES)) {
           try {
-            const ready = await prepare(file)
-            const id = await channel.putImage(ready.data, ready.preview)
-            const image = { id, w: ready.w, h: ready.h, ...(ready.animated ? { animated: true as const } : {}) }
+            const { image, still } = await storeImage(channel, file)
             placed.push({ image, name: imageName(file.name) })
-            if (ready.still && notice === null) notice = STILL
+            if (still && notice === null) notice = STILL
           } catch (error) {
             notice = messageOf(error)
           }

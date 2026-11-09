@@ -7,5 +7,6 @@ pub(crate) mod health;
 pub(crate) mod images;
 pub(crate) mod inbox;
 pub(crate) mod page;
+pub(crate) mod send;
 pub(crate) mod store;
 pub(crate) mod webview;

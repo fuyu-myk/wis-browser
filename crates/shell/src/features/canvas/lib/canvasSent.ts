@@ -1,15 +1,20 @@
 /**
- * Items sent to a canvas from a page: a link, the page itself, or a quote
- * from it. Rust keeps them in the canvas's `inbox` until a tab opens it, or
- * hands them to a tab showing it; either way they become note cards here.
+ * Items sent to a canvas from a page: a link, the page itself, a quote from
+ * it, or an image Rust fetched and kept. Rust keeps them in the canvas's
+ * `inbox` until a tab opens it, or hands them to a tab showing it; either way
+ * they become cards here.
  */
 
 import type { SentItem } from '@/bindings/types'
-import { CARD_WIDTH, MAX_CARD_TEXT, type Box, type CanvasCard } from '@/features/canvas/lib/canvas'
+import { CARD_WIDTH, MAX_CARD_TEXT, type Box, type CanvasCard, type CanvasDoc } from '@/features/canvas/lib/canvas'
 import { estimateHeight } from '@/features/canvas/lib/canvasAgent'
+import { cardSize, imageName, PREVIEW_SIDE } from '@/features/canvas/lib/canvasImages'
 import { clearShift } from '@/features/canvas/lib/canvasLayout'
+import { readImage, type CardImage } from '@/features/canvas/lib/cardImage'
 
 export type { SentItem }
+export type SentImage = Extract<SentItem, { kind: 'image' }>
+type SentNote = Exclude<SentItem, { kind: 'image' }>
 
 const QUOTE_WIDTH = 360
 const GAP = 24
@@ -34,7 +39,11 @@ const cut = (text: string, max = MAX_CARD_TEXT) => text.slice(0, max)
 
 export function readSent(raw: unknown): SentItem | null {
   if (typeof raw !== 'object' || raw === null) return null
-  const { kind, url: given, text, title } = raw as Record<string, unknown>
+  const { kind, url: given, text, title, name } = raw as Record<string, unknown>
+  if (kind === 'image') {
+    const image = readImage(raw)
+    return image && typeof name === 'string' ? { kind, id: image.id, w: image.w, h: image.h, name: imageName(name) } : null
+  }
   const url = web(given)
   if (url === null) return null
   if (kind === 'link' && typeof text === 'string') return { kind, url, text: cut(text) }
@@ -52,6 +61,18 @@ export function readSent(raw: unknown): SentItem | null {
 export function routeSent(canvas: string, shown: string | null, loading: string | null): 'place' | 'hold' | 'keep' {
   if (canvas === shown) return 'place'
   return canvas === loading ? 'hold' : 'keep'
+}
+
+/** Rust keeps an image as it came; one larger than its preview is scaled and stored again. */
+export const needsStoring = (item: SentItem): item is SentImage =>
+  item.kind === 'image' && Math.max(item.w, item.h) > PREVIEW_SIDE
+
+/** The document with `to` in place of image `from` on the cards named; the same document when none shows it. */
+export function swapImage(doc: CanvasDoc, cards: readonly string[], from: string, to: CardImage): CanvasDoc {
+  const named = new Set(cards)
+  const takes = (card: CanvasCard) => named.has(card.id) && card.image?.id === from
+  if (!doc.cards.some(takes)) return doc
+  return { ...doc, cards: doc.cards.map((card) => (takes(card) ? { ...card, image: to } : card)) }
 }
 
 /** The items waiting in a stored document; parsed only when it has any. */
@@ -75,7 +96,7 @@ function link(text: string, url: string): string {
   return `[${label(text) || new URL(url).hostname}](${destination(url)})`
 }
 
-export function sentText(item: SentItem): string {
+export function sentText(item: SentNote): string {
   if (item.kind === 'link') return link(item.text, item.url)
   if (item.kind === 'page') return link(item.title, item.url)
   const source = link(item.title, item.url)
@@ -87,7 +108,7 @@ export function sentText(item: SentItem): string {
 }
 
 /**
- * Notes for sent items, in a column centred on a point, or as near it as
+ * Cards for sent items, in a column centred on a point, or as near it as
  * keeps clear of the `taken` boxes.
  */
 export function sentCards(
@@ -97,6 +118,11 @@ export function sentCards(
   newId: () => string = () => crypto.randomUUID(),
 ): CanvasCard[] {
   const cards = items.map((item): CanvasCard => {
+    if (item.kind === 'image') {
+      const { w, h } = cardSize(item)
+      const image = { id: item.id, w: item.w, h: item.h }
+      return { id: newId(), x: at.x - w / 2, y: 0, w, h, kind: 'image', image, text: item.name }
+    }
     const w = item.kind === 'quote' ? QUOTE_WIDTH : CARD_WIDTH
     return { id: newId(), x: at.x - w / 2, y: 0, w, text: sentText(item) }
   })

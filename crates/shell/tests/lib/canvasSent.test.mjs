@@ -63,6 +63,33 @@ describe('reading a sent item', () => {
     assert.equal(sent.routeSent('c', null, null), 'keep')
   })
 
+  test('an image names a stored image by id and size, called by its file', () => {
+    const id = '0123456789abcdef0123456789abcdef'
+    assert.deepEqual(sent.readSent({ kind: 'image', id, w: 640, h: 480, name: 'My photo.jpg' }), {
+      kind: 'image',
+      id,
+      w: 640,
+      h: 480,
+      name: 'My photo',
+    })
+    assert.equal(sent.readSent({ kind: 'image', id, w: 1, h: 1, name: '' }).name, 'Image')
+    for (const bad of [
+      { kind: 'image', id: '../x', w: 1, h: 1, name: 'a' },
+      { kind: 'image', id, w: 0, h: 1, name: 'a' },
+      { kind: 'image', id, w: 1, h: 'tall', name: 'a' },
+      { kind: 'image', id, w: 1, h: 1 },
+    ]) {
+      assert.equal(sent.readSent(bad), null, JSON.stringify(bad))
+    }
+  })
+
+  test('only an image larger than its preview is stored again', () => {
+    const id = '0123456789abcdef0123456789abcdef'
+    assert.equal(sent.needsStoring({ kind: 'image', id, w: 2000, h: 900, name: 'a' }), true)
+    assert.equal(sent.needsStoring({ kind: 'image', id, w: 1024, h: 1024, name: 'a' }), false)
+    assert.equal(sent.needsStoring({ kind: 'link', url: 'https://a.example/', text: 'A' }), false)
+  })
+
   test('a document names its waiting items only when it has some', () => {
     const doc = JSON.stringify({
       version: 1,
@@ -124,6 +151,33 @@ describe('the cards sent items become', () => {
     const bottom = cards[1].y + 50
     assert.ok(top < 300 && bottom > 300, 'the column sits across the point')
     assert.ok(cards.every((c) => c.kind === undefined && c.text.length > 0))
+  })
+
+  test('an image becomes an image card sized like an added one', () => {
+    const id = '0123456789abcdef0123456789abcdef'
+    const [card] = sent.sentCards([{ kind: 'image', id, w: 1200, h: 600, name: 'Chart' }], { x: 500, y: 300 }, [], ids())
+    assert.deepEqual(
+      { kind: card.kind, image: card.image, text: card.text, w: card.w, h: card.h },
+      { kind: 'image', image: { id, w: 1200, h: 600 }, text: 'Chart', w: 480, h: 240 },
+    )
+    assert.equal(card.x + card.w / 2, 500)
+    assert.equal(card.y + card.h / 2, 300)
+  })
+
+  test('a stored-again image replaces the one its cards were placed with', () => {
+    const from = { id: '0123456789abcdef0123456789abcdef', w: 4000, h: 2000 }
+    const to = { id: 'fedcba9876543210fedcba9876543210', w: 2560, h: 1280 }
+    const card = (id, image) => ({ id, x: 0, y: 0, w: 480, h: 240, kind: 'image', image, text: 'A' })
+    const doc = {
+      ...canvas.emptyDoc(),
+      cards: [card('a', from), card('b', from), card('c', { ...from, id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' })],
+    }
+    const next = sent.swapImage(doc, ['a', 'c'], from.id, to)
+    assert.deepEqual(
+      next.cards.map((c) => c.image.id),
+      [to.id, from.id, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'],
+    )
+    assert.equal(sent.swapImage(doc, ['x'], from.id, to), doc, 'nothing to replace keeps the document')
   })
 
   test('they move clear of cards already there', () => {

@@ -82,6 +82,15 @@ pub fn image_id(bytes: &[u8]) -> String {
 pub fn put(tab: CanvasTab, data: &str, preview: Option<&str>) -> WisResult<String> {
     let full = decode(data, MAX_IMAGE_BYTES)?;
     let preview = preview.map(|p| decode(p, MAX_PREVIEW_BYTES)).transpose()?;
+    store(tab, full, preview)
+}
+
+/// Blocking for a stored workspace: keeps an image as it came, with no preview.
+pub fn put_bytes(tab: CanvasTab, full: ImageBytes) -> WisResult<String> {
+    store(tab, full, None)
+}
+
+fn store(tab: CanvasTab, full: ImageBytes, preview: Option<ImageBytes>) -> WisResult<String> {
     let id = image_id(&full.bytes);
     if tab.ephemeral {
         PRIVATE.lock().expect("canvas images poisoned").put(
@@ -104,6 +113,22 @@ pub fn put(tab: CanvasTab, data: &str, preview: Option<&str>) -> WisResult<Strin
     Ok(id)
 }
 
+/// Keeps a private workspace's image again if it was freed meanwhile.
+pub fn hold_private(tab: CanvasTab, id: &str, full: &ImageBytes) -> WisResult<()> {
+    let mut private = PRIVATE.lock().expect("canvas images poisoned");
+    if private.get(tab.workspace, id).is_some() {
+        return Ok(());
+    }
+    private.put(
+        tab.workspace,
+        id,
+        Kept {
+            full: full.clone(),
+            preview: None,
+        },
+    )
+}
+
 /// The image id a path names, and whether it asks for the preview.
 pub fn image_path(path: &str) -> Option<(&str, bool)> {
     let rest = path.strip_prefix(PATH)?;
@@ -114,26 +139,40 @@ pub fn image_path(path: &str) -> Option<(&str, bool)> {
     is_image_id(id).then_some((id, preview))
 }
 
-/// Blocking for a stored workspace, which reads its file.
+#[cfg(test)]
 pub fn find(tab: CanvasTab, id: &str, preview: bool) -> Option<ImageBytes> {
+    shown(tab, id, preview).map(|(image, _)| image)
+}
+
+/// Blocking for a stored workspace: the image a path asks for, and whether it
+/// is the full image standing in for a preview not stored yet.
+pub fn shown(tab: CanvasTab, id: &str, preview: bool) -> Option<(ImageBytes, bool)> {
     if tab.ephemeral {
         let kept = PRIVATE
             .lock()
             .expect("canvas images poisoned")
             .get(tab.workspace, id)?;
-        let shown = match (&kept.preview, preview) {
-            (Some(small), true) => small,
-            _ => &kept.full,
-        };
-        return Some(shown.clone());
+        return Some(match (&kept.preview, preview) {
+            (Some(small), true) => (small.clone(), false),
+            _ => (kept.full.clone(), preview),
+        });
     }
-    FILES
-        .get()?
-        .read(tab.workspace, id, preview)
-        .unwrap_or_else(|err| {
-            log::warn!("reading a canvas image: {err}");
-            None
-        })
+
+    let files = FILES.get()?;
+    let logged = |err: std::io::Error| {
+        log::warn!("reading a canvas image: {err}");
+        None
+    };
+    if preview {
+        if let Some(small) = files.preview(tab.workspace, id).unwrap_or_else(logged) {
+            return Some((small, false));
+        }
+    }
+
+    files
+        .read(tab.workspace, id, false)
+        .unwrap_or_else(logged)
+        .map(|full| (full, preview))
 }
 
 /// Blocking: a stored image and its own preview, for a backup.
@@ -282,6 +321,13 @@ mod tests {
         }
     }
 
+    fn stored_tab() -> CanvasTab {
+        CanvasTab {
+            workspace: WorkspaceId::new(),
+            ephemeral: false,
+        }
+    }
+
     #[test]
     fn an_id_is_the_start_of_the_bytes_hash() {
         let id = image_id(b"abc");
@@ -348,6 +394,18 @@ mod tests {
         assert_eq!(find(two, &id, false), None, "never across workspaces");
         forget_private(one.workspace);
         assert_eq!(find(one, &id, false), None);
+    }
+
+    #[test]
+    fn a_preview_asked_for_before_it_exists_is_the_full_image_standing_in() {
+        test_store();
+        for tab in [private_tab(), stored_tab()] {
+            let id = put_bytes(tab, png()).unwrap();
+            assert_eq!(shown(tab, &id, true), Some((png(), true)));
+            assert_eq!(shown(tab, &id, false), Some((png(), false)));
+            put(tab, &b64(PNG), Some(&b64(JPEG))).unwrap();
+            assert_eq!(shown(tab, &id, true), Some((jpeg(), false)));
+        }
     }
 
     #[test]

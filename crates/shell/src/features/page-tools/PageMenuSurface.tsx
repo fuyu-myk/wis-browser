@@ -535,12 +535,13 @@ function useRows(
           section: row.section,
           spoken: row.spoken,
           run: afterOnce(() =>
-            commands
-              .sendToCanvas(target.workspaceId, row.canvas, row.fresh, sent)
-              .then(
-                (name) => showRemoteToast(target.window, sentToast(name)),
-                reportFailure('Sending to the canvas failed'),
-              ),
+            (sent.kind === 'image'
+              ? commands.sendImageToCanvas(target.workspaceId, row.canvas, row.fresh, sent.src, sent.name)
+              : commands.sendToCanvas(target.workspaceId, row.canvas, row.fresh, sent)
+            ).then(
+              (name) => showRemoteToast(target.window, sentToast(name)),
+              reportFailure('Sending to the canvas failed'),
+            ),
           ),
         })
       }

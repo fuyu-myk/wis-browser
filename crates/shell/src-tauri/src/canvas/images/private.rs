@@ -30,18 +30,25 @@ pub(super) struct PrivateImages {
 impl PrivateImages {
     pub(super) fn put(&mut self, workspace: WorkspaceId, id: &str, kept: Kept) -> WisResult<()> {
         let key = (workspace, id.to_owned());
-        if self.images.contains_key(&key) {
-            return Ok(());
-        }
+        let had = match self.images.get(&key) {
+            Some(have) if have.preview.is_some() || kept.preview.is_none() => return Ok(()),
+            Some(have) => have.weight(),
+            None => 0,
+        };
 
         let held = self.bytes.entry(workspace).or_default();
-        if *held + kept.weight() > MAX_PRIVATE_BYTES {
+        debug_assert!(
+            had <= *held,
+            "a workspace's total counts each of its images"
+        );
+        let next = held.saturating_sub(had) + kept.weight();
+        if next > MAX_PRIVATE_BYTES {
             return Err(refused(
                 "This private workspace is holding as many images as it can.",
             ));
         }
 
-        *held += kept.weight();
+        *held = next;
         self.images.insert(key, Arc::new(kept));
 
         Ok(())
@@ -100,6 +107,30 @@ mod tests {
         memory.release(ws);
         assert_eq!(memory.bytes.get(&ws), None);
         assert!(memory.get(other, "b").is_some());
+    }
+
+    #[test]
+    fn a_preview_joins_an_image_kept_without_one() {
+        let mut memory = PrivateImages::default();
+        let ws = WorkspaceId::new();
+        memory.put(ws, "a", kept(10)).unwrap();
+        let previewed = || Kept {
+            preview: Some(ImageBytes {
+                kind: ImageType::Png,
+                bytes: vec![0; 4],
+            }),
+            ..kept(10)
+        };
+        memory.put(ws, "a", previewed()).unwrap();
+        assert!(memory.get(ws, "a").unwrap().preview.is_some());
+        assert_eq!(memory.bytes.get(&ws), Some(&14));
+
+        memory.put(ws, "a", kept(10)).unwrap();
+        assert!(
+            memory.get(ws, "a").unwrap().preview.is_some(),
+            "a later copy without one keeps it"
+        );
+        assert_eq!(memory.bytes.get(&ws), Some(&14));
     }
 
     #[test]

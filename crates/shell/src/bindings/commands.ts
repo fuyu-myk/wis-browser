@@ -1019,6 +1019,17 @@ export const commands = {
     return invoke('send_to_canvas', { workspaceId, canvasId, fresh, item })
   },
 
+  /** Send the image at `src` like `sendToCanvas`; its card is called `name`. */
+  async sendImageToCanvas(
+    workspaceId: WorkspaceId,
+    canvasId: string | null,
+    fresh: boolean,
+    src: string,
+    name: string,
+  ): Promise<string> {
+    return invoke('send_image_to_canvas', { workspaceId, canvasId, fresh, src, name })
+  },
+
   /**
    * Download `url` in the tab's own session, asking where it goes. A link is
    * cleaned as following it would be; a source is saved as the page loaded it.
