@@ -204,11 +204,9 @@ export function CanvasApp({ channel }: { channel: CanvasChannel }) {
   const onUndo = useCallback(() => step(undo), [step])
   const onRedo = useCallback(() => step(redo), [step])
 
-  const refreshList = () =>
-    attempt(
-      channel.list().then((canvases) => setState((s) => (s.kind === 'ready' ? { ...s, canvases } : s))),
-      'The canvases could not be listed.',
-    )
+  const refreshCanvases = () =>
+    channel.list().then((canvases) => setState((s) => (s.kind === 'ready' ? { ...s, canvases } : s)))
+  const refreshList = () => attempt(refreshCanvases(), 'The canvases could not be listed.')
   const open = (id: string) => {
     flush()
     const mine = ++ticket.current
@@ -258,8 +256,12 @@ export function CanvasApp({ channel }: { channel: CanvasChannel }) {
       'The canvas could not be renamed.',
     )
   }
-  const remove = () => {
+  const remove = (id: string) => {
     if (state.kind !== 'ready') return
+    if (id !== state.id) {
+      attempt(channel.remove(id).then(refreshList), 'The canvas could not be deleted.')
+      return
+    }
     const mine = ++ticket.current
     attempt(
       channel

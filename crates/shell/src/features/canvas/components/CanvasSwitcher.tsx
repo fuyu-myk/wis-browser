@@ -12,12 +12,21 @@ interface CanvasSwitcherProps {
   onOpen: (id: string) => void
   onCreate: () => void
   onRename: (name: string) => void
-  onDelete: () => void
+  onDelete: (id: string) => void
+}
+
+/** A canvas row's own menu, over the list. */
+interface RowMenu {
+  id: string
+  name: string
+  x: number
+  y: number
+  confirming: boolean
 }
 
 type Mode =
   | { kind: 'idle'; shrinkFrom?: number }
-  | { kind: 'list' }
+  | { kind: 'list'; menu: RowMenu | null }
   | { kind: 'rename'; from: number }
   | { kind: 'menu'; x: number; y: number; confirming: boolean }
 
@@ -28,7 +37,10 @@ export function CanvasSwitcher(props: CanvasSwitcherProps) {
   const [mode, setMode] = useState<Mode>({ kind: 'idle' })
   const rootRef = useRef<HTMLDivElement>(null)
   const pillRef = useRef<HTMLButtonElement>(null)
+  const rowMenuRef = useRef<HTMLDivElement>(null)
   const idle = () => setMode({ kind: 'idle' })
+  const listOnly = () => setMode({ kind: 'list', menu: null })
+  const rowMenu = mode.kind === 'list' ? mode.menu : null
   const rename = () =>
     setMode({ kind: 'rename', from: pillRef.current?.getBoundingClientRect().width ?? 0 })
   const shrinkFrom = mode.kind === 'idle' ? mode.shrinkFrom : undefined
@@ -59,7 +71,11 @@ export function CanvasSwitcher(props: CanvasSwitcherProps) {
   useEffect(() => {
     if (mode.kind !== 'list' && mode.kind !== 'menu') return
     const onDown = (e: PointerEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setMode({ kind: 'idle' })
+      const target = e.target as Node
+      if (!rootRef.current?.contains(target)) setMode({ kind: 'idle' })
+      else if (!rowMenuRef.current?.contains(target)) {
+        setMode((m) => (m.kind === 'list' && m.menu ? { kind: 'list', menu: null } : m))
+      }
     }
     window.addEventListener('pointerdown', onDown, true)
     return () => window.removeEventListener('pointerdown', onDown, true)
@@ -90,7 +106,7 @@ export function CanvasSwitcher(props: CanvasSwitcherProps) {
               return
             }
             props.onList()
-            setMode({ kind: 'list' })
+            listOnly()
           }}
           onDoubleClick={rename}
           onContextMenu={(e) => {
@@ -117,8 +133,26 @@ export function CanvasSwitcher(props: CanvasSwitcherProps) {
             idle()
             props.onCreate()
           }}
-          onClose={idle}
+          onRowMenu={(canvas, x, y) => {
+            setMode({ kind: 'list', menu: { ...canvas, x, y, confirming: false } })
+          }}
+          onClose={() => (rowMenu ? listOnly() : idle())}
         />
+      )}
+
+      {rowMenu && (
+        <div ref={rowMenuRef} className="canvas-menu" role="menu" style={{ left: rowMenu.x, top: rowMenu.y }}>
+          <DeleteItem
+            confirming={rowMenu.confirming}
+            question={`Delete “${rowMenu.name}”?`}
+            onArm={() => setMode({ kind: 'list', menu: { ...rowMenu, confirming: true } })}
+            onDelete={() => {
+              if (rowMenu.id === props.currentId) idle()
+              else listOnly()
+              props.onDelete(rowMenu.id)
+            }}
+          />
+        </div>
       )}
 
       {mode.kind === 'menu' && (
@@ -126,24 +160,33 @@ export function CanvasSwitcher(props: CanvasSwitcherProps) {
           <button type="button" role="menuitem" onClick={rename}>
             Rename
           </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="is-danger"
-            onClick={() => {
-              if (!mode.confirming) {
-                setMode({ ...mode, confirming: true })
-                return
-              }
+          <DeleteItem
+            confirming={mode.confirming}
+            question="Delete this canvas?"
+            onArm={() => setMode({ ...mode, confirming: true })}
+            onDelete={() => {
               idle()
-              props.onDelete()
+              props.onDelete(props.currentId)
             }}
-          >
-            {mode.confirming ? 'Delete this canvas?' : 'Delete'}
-          </button>
+          />
         </div>
       )}
     </div>
+  )
+}
+
+interface DeleteItemProps {
+  confirming: boolean
+  question: string
+  onArm: () => void
+  onDelete: () => void
+}
+
+function DeleteItem({ confirming, question, onArm, onDelete }: DeleteItemProps) {
+  return (
+    <button type="button" role="menuitem" className="is-danger" onClick={confirming ? onDelete : onArm}>
+      {confirming ? question : 'Delete'}
+    </button>
   )
 }
 
@@ -152,10 +195,11 @@ interface CanvasListProps {
   currentId: string
   onPick: (id: string) => void
   onCreate: () => void
+  onRowMenu: (canvas: { id: string; name: string }, x: number, y: number) => void
   onClose: () => void
 }
 
-function CanvasList({ canvases, currentId, onPick, onCreate, onClose }: CanvasListProps) {
+function CanvasList({ canvases, currentId, onPick, onCreate, onRowMenu, onClose }: CanvasListProps) {
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
   const results = useMemo(() => matchCanvases(canvases, query), [canvases, query])
@@ -221,6 +265,13 @@ function CanvasList({ canvases, currentId, onPick, onCreate, onClose }: CanvasLi
             })}
             onPointerEnter={() => setActive(i + 1)}
             onClick={() => choose(i + 1)}
+            onMouseDown={(e) => {
+              if (e.button === 2) e.preventDefault()
+            }}
+            onContextMenu={(e) => {
+              e.preventDefault()
+              onRowMenu({ id: canvas.id, name: canvas.name }, e.clientX, e.clientY)
+            }}
           >
             <span className="canvas-option-name">{canvas.name}</span>
           </li>
