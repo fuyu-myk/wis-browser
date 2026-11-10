@@ -229,6 +229,23 @@ impl Storage for SqliteStorage {
         canvases::delete_workspace(&conn, workspace_id)
     }
 
+    fn opened_canvas(
+        &self,
+        workspace_id: wis_core::WorkspaceId,
+    ) -> StorageResult<Option<wis_core::CanvasId>> {
+        let conn = self.conn.lock().expect("storage mutex poisoned");
+        canvases::opened(&conn, workspace_id)
+    }
+
+    fn set_opened_canvas(
+        &self,
+        workspace_id: wis_core::WorkspaceId,
+        id: wis_core::CanvasId,
+    ) -> StorageResult<()> {
+        let conn = self.conn.lock().expect("storage mutex poisoned");
+        canvases::set_opened(&conn, workspace_id, id)
+    }
+
     fn import_history(
         &self,
         workspace_id: wis_core::WorkspaceId,

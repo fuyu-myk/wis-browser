@@ -112,7 +112,39 @@ pub fn delete_workspace(conn: &Connection, workspace_id: WorkspaceId) -> Storage
         "DELETE FROM canvases WHERE workspace_id = ?1",
         params![key(workspace_id.as_uuid())],
     )?;
+    conn.execute(
+        "DELETE FROM meta WHERE key = ?1",
+        params![opened_key(workspace_id)],
+    )?;
     Ok(())
+}
+
+/// The canvas opened last in the workspace, kept in `meta`; an unreadable
+/// entry counts as none.
+pub fn opened(conn: &Connection, workspace_id: WorkspaceId) -> StorageResult<Option<CanvasId>> {
+    let value: Option<String> = conn
+        .query_row(
+            "SELECT value FROM meta WHERE key = ?1",
+            params![opened_key(workspace_id)],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(value
+        .and_then(|text| Uuid::parse_str(&text).ok())
+        .map(CanvasId::from))
+}
+
+pub fn set_opened(conn: &Connection, workspace_id: WorkspaceId, id: CanvasId) -> StorageResult<()> {
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES (?1, ?2)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        params![opened_key(workspace_id), key(id.as_uuid())],
+    )?;
+    Ok(())
+}
+
+fn opened_key(workspace_id: WorkspaceId) -> String {
+    format!("canvas_opened:{}", workspace_id.as_uuid())
 }
 
 fn key(id: &Uuid) -> String {
@@ -233,6 +265,24 @@ mod tests {
             (saved.doc.as_str(), saved.updated_at),
             (r#"{"cards":[]}"#, 9)
         );
+    }
+
+    #[test]
+    fn the_canvas_opened_last_is_kept_per_workspace_and_goes_with_it() {
+        let conn = conn();
+        let (ws, other) = (WorkspaceId::new(), WorkspaceId::new());
+        let (a, b, c) = (CanvasId::new(), CanvasId::new(), CanvasId::new());
+        assert_eq!(opened(&conn, ws).unwrap(), None);
+
+        set_opened(&conn, ws, a).unwrap();
+        set_opened(&conn, other, b).unwrap();
+        set_opened(&conn, ws, c).unwrap();
+        assert_eq!(opened(&conn, ws).unwrap(), Some(c));
+        assert_eq!(opened(&conn, other).unwrap(), Some(b));
+
+        delete_workspace(&conn, ws).unwrap();
+        assert_eq!(opened(&conn, ws).unwrap(), None);
+        assert_eq!(opened(&conn, other).unwrap(), Some(b));
     }
 
     #[test]

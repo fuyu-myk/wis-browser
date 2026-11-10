@@ -14,7 +14,7 @@ import {
   type CanvasView,
   type History,
 } from '@/features/canvas/lib/canvas'
-import type { CanvasChannel, LoadedCanvas } from '@/features/canvas/lib/canvasChannel'
+import { openingCanvas, type CanvasChannel, type LoadedCanvas } from '@/features/canvas/lib/canvasChannel'
 import { readInbox } from '@/features/canvas/lib/canvasSent'
 
 import { CanvasAgentHost } from '@/features/canvas/components/CanvasAgent'
@@ -42,8 +42,8 @@ const messageOf = (error: unknown, fallback: string) =>
 
 async function firstCanvas(channel: CanvasChannel): Promise<LoadedCanvas> {
   const wanted = new URLSearchParams(window.location.search).get('canvas')
-  const canvases = await channel.list()
-  const pick = canvases.find((c) => c.id === wanted) ?? canvases[0] ?? (await channel.create())
+  const [canvases, opened] = await Promise.all([channel.list(), channel.opened().catch(() => null)])
+  const pick = openingCanvas(canvases, wanted, opened) ?? (await channel.create())
   return channel.load(pick.id)
 }
 

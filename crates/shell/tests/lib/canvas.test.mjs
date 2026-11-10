@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
 import * as canvas from '../../src/features/canvas/lib/canvas.ts'
-import { createCanvasChannel, sealMessage } from '../../src/features/canvas/lib/canvasChannel.ts'
+import { createCanvasChannel, openingCanvas, sealMessage } from '../../src/features/canvas/lib/canvasChannel.ts'
 import { followPushed } from '../../src/features/canvas/lib/canvasPushed.ts'
 
 const card = (id, x = 0, y = 0, text = 'note') => ({ id, x, y, w: canvas.CARD_WIDTH, text })
@@ -113,6 +113,20 @@ describe('the channel', () => {
     channel.reply({ id: 1, ok: true, value: [] })
     assert.equal((await loading).name, 'Plans')
     assert.deepEqual(await listing, [])
+  })
+
+  test('the canvas opened last comes back as its id, or null', async () => {
+    const { posted, channel } = setup()
+    const asking = channel.opened()
+    const none = channel.opened()
+    assert.deepEqual(posted, [
+      { id: 1, op: 'opened' },
+      { id: 2, op: 'opened' },
+    ])
+    channel.reply({ id: 1, ok: true, value: 'b1' })
+    channel.reply({ id: 2, ok: true, value: 7 })
+    assert.equal(await asking, 'b1')
+    assert.equal(await none, null)
   })
 
   test('a failed reply rejects with its message', async () => {
@@ -301,6 +315,16 @@ describe('finding canvases', () => {
 
   test('with no query, the most recently changed come first', () => {
     assert.deepEqual(canvas.matchCanvases(list, '  ').map((c) => c.id), ['b', 'c', 'a'])
+  })
+
+  test('a tab opens the canvas it names, else the one opened last, else the most recently changed', () => {
+    const listed = canvas.matchCanvases(list, '')
+    assert.equal(openingCanvas(listed, 'a', 'c')?.id, 'a')
+    assert.equal(openingCanvas(listed, null, 'c')?.id, 'c')
+    assert.equal(openingCanvas(listed, 'gone', 'c')?.id, 'c')
+    assert.equal(openingCanvas(listed, null, 'gone')?.id, 'b')
+    assert.equal(openingCanvas(listed, null, null)?.id, 'b')
+    assert.equal(openingCanvas([], null, 'c'), undefined)
   })
 
   test('a query keeps fuzzy matches, best first', () => {

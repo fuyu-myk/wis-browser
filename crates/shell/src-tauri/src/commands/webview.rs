@@ -35,7 +35,8 @@ pub async fn create_tab_webview(
     let restore_state = match restore_state {
         Some(blob) => Some(blob),
         None => state.pending_restore_states.lock().await.remove(&tab_id),
-    };
+    }
+    .filter(|_| !canvas_tab);
     let initial_url = if restore_state.is_some() {
         Url::parse("about:blank").expect("about:blank is a valid URL")
     } else {
@@ -581,9 +582,11 @@ pub async fn create_tab_webview(
                     // Capture this tab's serialized session (back/forward
                     // history + scroll) to disk, debounced, so it restores
                     // across a full restart. Private tabs never persist.
-                    app.state::<AppState>()
-                        .tab_session_saver
-                        .schedule(app.clone(), tab_id);
+                    if !canvas_tab {
+                        app.state::<AppState>()
+                            .tab_session_saver
+                            .schedule(app.clone(), tab_id);
+                    }
                 }
             }
         });

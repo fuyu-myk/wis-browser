@@ -235,6 +235,7 @@ pub fn register(label: &str, tab: CanvasTab) {
 pub fn forget(app: &AppHandle, label: &str) {
     let known = TABS.lock().expect("canvas tabs poisoned").remove(label);
     crate::canvas::inbox::forgotten(label);
+    crate::canvas::address::forget(label);
     #[cfg(any(target_os = "linux", windows))]
     seal::forget(label);
     if let Some(tab) = known {
@@ -444,6 +445,7 @@ pub fn start(app: AppHandle) {
                 Ok(reply) => deliver(&worker_app, &label, &reply),
                 Err(err) => log::warn!("canvas message panicked: {err}"),
             }
+            crate::canvas::address::follow(&worker_app, &label).await;
             if CLOSED_TABS_CHANGED.swap(false, Ordering::Relaxed) {
                 crate::commands::closed_tabs_changed(&worker_app);
             }
@@ -569,6 +571,7 @@ struct Envelope<'a> {
 #[serde(tag = "op", rename_all = "camelCase")]
 enum Request<'a> {
     List,
+    Opened,
     Load {
         canvas: CanvasId,
     },
@@ -645,9 +648,13 @@ fn run(storage: &dyn Storage, label: &str, request: Request<'_>, now: i64) -> Wi
     memory.check_open(tab.workspace)?;
     Ok(match request {
         Request::List => json!(memory.list(storage, tab)?),
+        Request::Opened => json!(memory.opened(storage, tab)),
         Request::Load { canvas } => {
             let canvas = memory.load(storage, tab, canvas)?;
-            memory.mark_opened(tab.workspace, canvas.id);
+            memory.mark_opened(storage, tab, canvas.id);
+            if !tab.ephemeral {
+                crate::canvas::address::loaded(label, canvas.id, tab.workspace);
+            }
             crate::canvas::inbox::shown(label, canvas.id);
             crate::canvas::inbox::loaded(tab.workspace, canvas.id);
             json!({ "id": canvas.id, "name": canvas.name, "doc": canvas.doc, "updatedAt": canvas.updated_at })
@@ -1468,6 +1475,16 @@ mod tests {
         let load = json!({ "id": 4, "op": "load", "canvas": canvas }).to_string();
         let loaded: Value = serde_json::from_str(&handle(&storage, &label, &load, 7)).unwrap();
         assert_eq!(loaded["value"]["doc"], "{\"cards\":[]}");
+        let opened: Value =
+            serde_json::from_str(&handle(&storage, &label, r#"{"id":11,"op":"opened"}"#, 7))
+                .unwrap();
+        assert_eq!(opened["value"], canvas.as_str());
+        let id: CanvasId = serde_json::from_value(json!(canvas)).unwrap();
+        assert_eq!(
+            crate::canvas::address::due(&label).map(|(shown, _)| shown),
+            Some(id)
+        );
+        assert_eq!(crate::canvas::address::due(&label), None, "due once");
 
         let start =
             json!({ "id": 5, "op": "pulse", "canvas": canvas, "state": "start" }).to_string();
@@ -1538,8 +1555,13 @@ mod tests {
         let loaded = send(json!({"id": 4, "op": "load", "canvas": canvas}).to_string());
         let doc: Value = serde_json::from_str(loaded["value"]["doc"].as_str().unwrap()).unwrap();
         assert_eq!(doc["inbox"].as_array().map(Vec::len), Some(1));
-        let opened = with_memory(|memory| memory.opened(tab.workspace));
+        let opened = with_memory(|memory| memory.opened(&storage, tab));
         assert_eq!(opened.map(|id| json!(id)), Some(canvas.clone()));
+        assert_eq!(
+            crate::canvas::address::due(&label),
+            None,
+            "never for a private tab"
+        );
         let id: CanvasId = serde_json::from_value(canvas.clone()).unwrap();
         let link = crate::canvas::inbox::Sent::Link {
             url: "https://b.example/".into(),

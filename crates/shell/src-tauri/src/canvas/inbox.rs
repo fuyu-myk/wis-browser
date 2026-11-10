@@ -286,7 +286,7 @@ pub fn targets(
 ) -> WisResult<Vec<CanvasSummary>> {
     let mut canvases = memory.list(storage, tab)?;
     let last = memory
-        .opened(tab.workspace)
+        .opened(storage, tab)
         .and_then(|id| canvases.iter().position(|canvas| canvas.id == id));
     if let Some(at) = last {
         let opened = canvases.remove(at);
@@ -615,9 +615,9 @@ mod tests {
                 .collect()
         };
         assert_eq!(names(&memory), ["Newer", "Older"]);
-        memory.mark_opened(tab.workspace, older.id);
+        memory.mark_opened(&storage, tab, older.id);
         assert_eq!(names(&memory), ["Older", "Newer"]);
-        assert_eq!(memory.opened(tab.workspace), Some(older.id));
+        assert_eq!(memory.opened(&storage, tab), Some(older.id));
         assert_ne!(newer.id, older.id);
     }
 

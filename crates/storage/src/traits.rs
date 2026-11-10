@@ -137,6 +137,11 @@ pub trait Storage: Send + Sync {
 
     fn delete_workspace_canvases(&self, workspace_id: WorkspaceId) -> StorageResult<()>;
 
+    /// The canvas opened last in the workspace.
+    fn opened_canvas(&self, workspace_id: WorkspaceId) -> StorageResult<Option<CanvasId>>;
+
+    fn set_opened_canvas(&self, workspace_id: WorkspaceId, id: CanvasId) -> StorageResult<()>;
+
     // -- site usage (see `crate::usage`) ------------------------------------
 
     /// Add active seconds; credits for the same workspace, day, hour and site sum.

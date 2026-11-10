@@ -256,12 +256,29 @@ impl CanvasMemory {
         Ok(())
     }
 
-    pub fn mark_opened(&mut self, workspace: WorkspaceId, canvas: CanvasId) {
-        self.opened.insert(workspace, canvas);
+    /// A stored workspace's is written through, so it outlives a restart.
+    pub fn mark_opened(&mut self, storage: &dyn Storage, tab: CanvasTab, canvas: CanvasId) {
+        self.opened.insert(tab.workspace, canvas);
+        if tab.ephemeral {
+            return;
+        }
+        if let Err(err) = storage.set_opened_canvas(tab.workspace, canvas) {
+            log::warn!("remembering the canvas opened last: {err}");
+        }
     }
 
-    pub fn opened(&self, workspace: WorkspaceId) -> Option<CanvasId> {
-        self.opened.get(&workspace).copied()
+    /// The canvas opened last in the workspace.
+    pub fn opened(&self, storage: &dyn Storage, tab: CanvasTab) -> Option<CanvasId> {
+        if let Some(canvas) = self.opened.get(&tab.workspace) {
+            return Some(*canvas);
+        }
+        if tab.ephemeral {
+            return None;
+        }
+        storage.opened_canvas(tab.workspace).unwrap_or_else(|err| {
+            log::warn!("reading the canvas opened last: {err}");
+            None
+        })
     }
 
     pub fn private_docs(&self, workspace: WorkspaceId) -> impl Iterator<Item = &str> {
@@ -564,6 +581,25 @@ mod tests {
             };
             memory.check_open(other.workspace).unwrap();
             memory.create(&storage, other, None, 4).unwrap();
+        }
+    }
+
+    #[test]
+    fn the_canvas_opened_last_outlives_a_restart_unless_private() {
+        for ephemeral in [false, true] {
+            let (storage, mut memory, mut tab) = setup();
+            tab.ephemeral = ephemeral;
+            let first = memory.create(&storage, tab, Some("First"), 1).unwrap();
+            let used = memory.create(&storage, tab, Some("Used"), 2).unwrap();
+            memory.mark_opened(&storage, tab, used.id);
+            memory.mark_opened(&storage, tab, first.id);
+            memory.mark_opened(&storage, tab, used.id);
+            assert_eq!(memory.opened(&storage, tab), Some(used.id));
+
+            let restarted = CanvasMemory::default();
+            let expected = if ephemeral { None } else { Some(used.id) };
+            assert_eq!(restarted.opened(&storage, tab), expected);
+            assert_eq!(storage.opened_canvas(tab.workspace).unwrap(), expected);
         }
     }
 }

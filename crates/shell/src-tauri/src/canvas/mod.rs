@@ -1,5 +1,6 @@
 //! Canvas tabs and the canvas agent, with the dictation and document text that feed it.
 
+pub(crate) mod address;
 pub(crate) mod agent;
 pub(crate) mod dictation;
 pub(crate) mod document_text;

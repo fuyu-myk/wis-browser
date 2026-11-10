@@ -44,6 +44,8 @@ export interface CanvasChannel {
   /** Rust pushes a streaming AI event for the request it names. */
   ai: (requestId: unknown, event: unknown) => void
   list: () => Promise<CanvasSummary[]>
+  /** The canvas opened last in this workspace. */
+  opened: () => Promise<string | null>
   load: (canvas: string) => Promise<LoadedCanvas>
   create: (name?: string) => Promise<CanvasSummary>
   rename: (canvas: string, name: string) => Promise<CanvasSummary>
@@ -91,6 +93,16 @@ interface Waiting {
 const UNAVAILABLE = 'Canvases are not available here.'
 const IMAGE_ID = /^[0-9a-f]{32}$/
 
+/** The canvas a tab opens: the one it names, else the one opened last, else
+ *  the most recently changed. */
+export function openingCanvas(
+  canvases: readonly CanvasSummary[],
+  wanted: string | null,
+  opened: string | null,
+): CanvasSummary | undefined {
+  return canvases.find((c) => c.id === wanted) ?? canvases.find((c) => c.id === opened) ?? canvases[0]
+}
+
 /** On Linux, where the engine cannot tell frames apart, each message opens
  *  with the tab's token, which only the canvas page holds. */
 export function sealMessage(token: string | null, text: string): string {
@@ -137,6 +149,8 @@ export function createCanvasChannel(post: ((text: string) => void) | null): Canv
     reply,
     ai,
     list: () => request({ op: 'list' }),
+    opened: () =>
+      request<unknown>({ op: 'opened' }).then((value) => (typeof value === 'string' ? value : null)),
     load: (canvas) => {
       loading = canvas
       return request<LoadedCanvas>({ op: 'load', canvas }).catch((error: unknown) => {
