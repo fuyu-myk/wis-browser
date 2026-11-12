@@ -1,6 +1,7 @@
 //! The user's saved records and their import and export: bookmarks, downloads, usage, backup.
 
 pub mod backup;
+pub mod backup_checks;
 pub mod bookmark_tree;
 pub mod chain_cookies;
 pub mod download;

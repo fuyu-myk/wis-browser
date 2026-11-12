@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 use wis_core::canvas::board::{canvas_name, CanvasRecord};
 use wis_core::library::backup::{
-    merge_profile, BackupPayload, BookmarkBackup, CanvasBackup, HistoryBackup, ProfileBackup,
-    WorkspaceBookmarks, WorkspaceCanvases, WorkspaceHistory,
+    BackupPayload, BookmarkBackup, CanvasBackup, HistoryBackup, ProfileBackup, WorkspaceBookmarks,
+    WorkspaceCanvases, WorkspaceHistory,
 };
 use wis_core::{Tab, UserSettings, WisError, WisResult, Workspace, WorkspaceId};
 use wis_secrets::password_vault::Cost;
@@ -32,7 +32,7 @@ use crate::system::panels::{run_open_panel, run_save_panel};
 use bundle::{costly_key, open_backup, passphrase_key, write_backup, MAX_PAYLOAD_BYTES};
 
 /// Per-workspace history is capped on export to bound the bundle size.
-const HISTORY_BACKUP_LIMIT: u32 = 10_000;
+const HISTORY_BACKUP_LIMIT: u32 = wis_core::library::backup_checks::MAX_BACKUP_HISTORY as u32;
 
 /// Which categories an export includes. Defaults to nothing; the frontend sets
 /// the toggles the user turned on.
@@ -82,11 +82,7 @@ pub async fn export_backup(
     vault_password: Option<String>,
 ) -> WisResult<bool> {
     let vault_password = vault_password.map(zeroize::Zeroizing::new);
-    if passphrase.trim().is_empty() {
-        return Err(WisError::InvalidInput {
-            message: "choose a passphrase to encrypt the backup".to_string(),
-        });
-    }
+    wis_core::library::backup_checks::check_passphrase(&passphrase)?;
 
     let (credentials, addresses, cards) = if options.vault {
         crate::vault::passwords::authorize_vault(
@@ -122,6 +118,9 @@ pub async fn export_backup(
         return Err(WisError::InvalidInput {
             message: "select at least one category to back up".to_string(),
         });
+    }
+    if let Some(profile) = &payload.profile {
+        wis_core::library::backup_checks::check_counts(profile)?;
     }
 
     let plaintext = sealed_json(&payload)?;
@@ -193,7 +192,7 @@ pub async fn import_backup(
             message: format!("backup contents are unreadable: {err}"),
         })?;
     payload.validate()?;
-    let payload = payload.reminted();
+    let payload = payload.cleaned().reminted();
 
     let mut summary = ImportSummary {
         settings: payload.settings.clone(),
@@ -308,8 +307,7 @@ async fn apply_profile(
 ) -> WisResult<Applied> {
     let graph = profile.clone();
     let added: Vec<WorkspaceId> = mutate_immediate(app, state, move |s| {
-        let (next, added) = merge_profile(s.clone(), &graph);
-        Ok((next, added))
+        wis_core::library::backup_checks::merged(s.clone(), &graph)
     })
     .await?;
     summary.workspaces_added = added.len();

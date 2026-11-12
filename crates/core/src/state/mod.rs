@@ -143,13 +143,16 @@ impl BrowserState {
 
     /// Check the structural invariant: every TabId mentioned by a workspace
     /// (tab_order, pinned_tab_ids, active_tab_id) must exist in `self.tabs`,
-    /// and every Tab's `workspace_id` must point at an existing workspace.
+    /// a workspace lists only tabs it owns and each tab once, and every Tab's
+    /// `workspace_id` must point at an existing workspace.
     ///
     /// Used by tests and by the storage layer on hydrate.
     pub fn invariant_violations(&self) -> Vec<String> {
         let mut errors = Vec::new();
         let workspace_ids: HashSet<WorkspaceId> = self.workspaces.iter().map(|w| w.id).collect();
-        let tab_ids: HashSet<TabId> = self.tabs.iter().map(|t| t.id).collect();
+        let owners: std::collections::HashMap<TabId, WorkspaceId> =
+            self.tabs.iter().map(|t| (t.id, t.workspace_id)).collect();
+        let mut listed: HashSet<TabId> = HashSet::new();
 
         if !workspace_ids.contains(&self.active_workspace_id) {
             errors.push(format!(
@@ -160,11 +163,19 @@ impl BrowserState {
 
         for ws in &self.workspaces {
             for tab_id in &ws.tab_order {
-                if !tab_ids.contains(tab_id) {
-                    errors.push(format!(
+                match owners.get(tab_id) {
+                    None => errors.push(format!(
                         "workspace {} references missing tab {}",
                         ws.id, tab_id
-                    ));
+                    )),
+                    Some(owner) if *owner != ws.id => errors.push(format!(
+                        "workspace {} lists tab {} owned by workspace {}",
+                        ws.id, tab_id, owner
+                    )),
+                    Some(_) => {}
+                }
+                if !listed.insert(*tab_id) {
+                    errors.push(format!("tab {tab_id} is listed twice"));
                 }
             }
             for tab_id in &ws.pinned_tab_ids {
@@ -281,5 +292,37 @@ mod tests {
             state.active_workspace().tab_order.contains(&tab.id),
             "seeded tab is in the active workspace's order",
         );
+    }
+
+    #[test]
+    fn a_workspace_lists_only_its_own_tabs_and_each_tab_once() {
+        let state = BrowserState::new_first_run();
+        let (state, other) = state.with_new_workspace("Other".into(), AccentColor::Primary);
+        let tab = state.tabs[0].id;
+        let listed_by = |ids: Vec<TabId>| BrowserState {
+            workspaces: state
+                .workspaces
+                .iter()
+                .map(|ws| {
+                    if ws.id == other.id {
+                        Workspace {
+                            tab_order: ids.clone(),
+                            ..ws.clone()
+                        }
+                    } else {
+                        ws.clone()
+                    }
+                })
+                .collect(),
+            ..state.clone()
+        };
+        assert!(state.invariant_violations().is_empty());
+
+        let borrowed = listed_by(vec![tab]).invariant_violations();
+        assert!(
+            borrowed.iter().any(|v| v.contains("owned by")),
+            "{borrowed:?}"
+        );
+        assert!(borrowed.iter().any(|v| v.contains("twice")), "{borrowed:?}");
     }
 }

@@ -120,7 +120,7 @@ Each group maps to a `docs/architecture/` doc that carries the mechanism details
 ### State & storage (`docs/architecture/data-model-and-state.md`)
 
 - **Immutable state, normalized persistence**: `BrowserState` saved across normalized SQLite tables in one transaction, coalesced debounced writes with immediate destructive writes, WAL + `VACUUM INTO` backup resilience.
-- **Encrypted profile backup**: passphrase-sealed `.wisbackup` (Argon2id + ChaCha20-Poly1305), merge-on-import with id re-mint; passwords opt-in via the device vault key.
+- **Encrypted profile backup**: passphrase-sealed `.wisbackup` (Argon2id + ChaCha20-Poly1305, a passphrase of 12+ characters), merge-on-import with id re-mint; passwords opt-in via the device vault key. A restore takes at most 100 workspaces and 10,000 tabs, refuses a file that names anything twice, and opens only addresses the address bar accepts.
 
 ### Chrome shell & layouts (`docs/architecture/chrome-shell-and-layouts.md`)
 

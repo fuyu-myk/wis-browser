@@ -163,6 +163,7 @@ impl BackupPayload {
             }
         }
         if let Some(profile) = &self.profile {
+            crate::library::backup_checks::check_profile(profile)?;
             for canvas in profile.canvases.iter().flat_map(|set| &set.canvases) {
                 canvas_name(&canvas.name)?;
                 check_doc(&canvas.doc)?;
@@ -190,6 +191,13 @@ impl BackupPayload {
         }
 
         Ok(())
+    }
+
+    /// Drops or blanks addresses a restore may not open.
+    #[must_use]
+    pub fn cleaned(mut self) -> Self {
+        self.profile = self.profile.map(crate::library::backup_checks::cleaned);
+        self
     }
 
     /// Regenerate imported IDs so a merge never collides with what's already on

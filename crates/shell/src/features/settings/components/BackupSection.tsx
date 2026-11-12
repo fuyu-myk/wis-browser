@@ -21,6 +21,7 @@ import { useVaultConfirm } from '@/features/vault/components/VaultPassword'
 import { cx } from '@/lib/cx'
 import { errorMessage } from '@/lib/errors'
 import { withImportedRoutes } from '@/features/site/lib/linkRoutes'
+import { MIN_PASSPHRASE_CHARS, passphraseTooShort } from '@/features/settings/lib/backupPassphrase'
 import { BROWSER_STATE_KEY } from '@/hooks/useBrowserState'
 import { useAnnounce } from '@/hooks/useAnnounce'
 import { SettingsGroup } from '@/components/SettingsGroup'
@@ -56,8 +57,11 @@ export function BackupSection({ settings }: BackupSectionProps) {
 
   const runExport = async () => {
     setStatus(null)
-    if (!exportPass.trim()) {
-      setStatus({ kind: 'err', text: 'Choose a passphrase to encrypt the backup.' })
+    if (passphraseTooShort(exportPass)) {
+      setStatus({
+        kind: 'err',
+        text: `Use a passphrase of at least ${MIN_PASSPHRASE_CHARS} characters.`,
+      })
       return
     }
     if (!includeSettings && !includeProfile && !includeVault) {
@@ -245,7 +249,10 @@ export function BackupSection({ settings }: BackupSectionProps) {
         <div className="row">
           <div className="l">
             <span>Backup passphrase</span>
-            <span>Encrypts the file (Argon2id + ChaCha20-Poly1305). It cannot be recovered.</span>
+            <span>
+              At least {MIN_PASSPHRASE_CHARS} characters. Encrypts the file (Argon2id + ChaCha20-Poly1305). It
+              cannot be recovered.
+            </span>
           </div>
           <input
             type="password"
