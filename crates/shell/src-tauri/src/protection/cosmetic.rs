@@ -229,8 +229,9 @@ fn build_cosmetic_apply(
             .ok()
             .and_then(|u| site_url(&u)?.host_str().map(str::to_owned))
         {
-            for selector in state.user_cosmetic_selectors(&host) {
-                host_css.push_str(&selector);
+            let selectors = state.user_cosmetic_selectors(&host);
+            for selector in selectors.iter().filter(|s| wis_core::is_hide_selector(s)) {
+                host_css.push_str(selector);
                 host_css.push_str("{display:none!important;}\n");
             }
         }
@@ -525,7 +526,24 @@ mod imp {
             return;
         }
 
-        let Some(href) = dict_string(body, "href") else {
+        let frame: *mut AnyObject = msg_send![message, frameInfo];
+        if frame.is_null() {
+            return;
+        }
+        let main_frame: bool = msg_send![frame, isMainFrame];
+        if !main_frame {
+            return;
+        }
+        let web_view: *mut AnyObject = msg_send![message, webView];
+        if web_view.is_null() {
+            return;
+        }
+        let url: *mut AnyObject = msg_send![web_view, URL];
+        if url.is_null() {
+            return;
+        }
+        let absolute: *mut AnyObject = msg_send![url, absoluteString];
+        let Some(href) = nsstring_to_string(absolute) else {
             return;
         };
         let Some(selector) = dict_string(body, "selector") else {
@@ -596,13 +614,27 @@ mod imp {
 
     #[cfg(test)]
     mod tests {
-        use objc2::runtime::AnyObject;
+        use objc2::runtime::{AnyObject, Bool};
         use objc2::{class, sel};
 
         #[test]
         fn every_send_matches_its_method() {
             class!(WKUserContentController)
                 .verify_sel::<(*mut AnyObject,), ()>(sel!(addUserScript:))
+                .unwrap();
+            for message in [sel!(frameInfo), sel!(webView)] {
+                class!(WKScriptMessage)
+                    .verify_sel::<(), *mut AnyObject>(message)
+                    .unwrap();
+            }
+            class!(WKFrameInfo)
+                .verify_sel::<(), Bool>(sel!(isMainFrame))
+                .unwrap();
+            class!(WKWebView)
+                .verify_sel::<(), *mut AnyObject>(sel!(URL))
+                .unwrap();
+            class!(NSURL)
+                .verify_sel::<(), *mut AnyObject>(sel!(absoluteString))
                 .unwrap();
         }
     }
@@ -741,6 +773,11 @@ pub fn install<R: tauri::Runtime>(webview: &tauri::webview::Webview<R>) {
 pub async fn persist_zap(app: &tauri::AppHandle, href: &str, selector: &str) {
     use tauri::Manager;
 
+    if !wis_core::is_hide_selector(selector) {
+        log::warn!("element picker: refused a selector that is not a bare selector");
+        return;
+    }
+
     let Some(host) = url::Url::parse(href)
         .ok()
         .and_then(|u| site_url(&u)?.host_str().map(String::from))
@@ -834,7 +871,7 @@ pub(crate) fn dispatch_cosmetic(label: &str, body: &serde_json::Value) {
 /// Windows dispatcher entry for `wisZap`: persist the zapped selector for the
 /// tab's host. The host is read from the **webview's own URL**, never the
 /// page-supplied href, so a page cannot persist a hide-rule for another origin
-/// (stricter than macOS, and identical for the in-page picker, whose
+/// (as macOS does, and identical for the in-page picker, whose
 /// `location.href` is the main-frame URL).
 #[cfg(any(windows, target_os = "linux"))]
 pub(crate) fn dispatch_zap(label: &str, selector: String) {

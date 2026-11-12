@@ -35,6 +35,10 @@ pub async fn update_settings(
         patch.shortcuts = Some(wis_core::sanitize_shortcuts(tiles));
     }
 
+    if let Some(rules) = patch.user_cosmetic_rules.take() {
+        patch.user_cosmetic_rules = Some(wis_core::sanitize_hide_rules(rules));
+    }
+
     // Drop invalid custom search engines and enforce keyword uniqueness and caps.
     if let Some(engines) = patch.custom_search_engines.take() {
         patch.custom_search_engines = Some(wis_core::sanitize_search_engines(engines));

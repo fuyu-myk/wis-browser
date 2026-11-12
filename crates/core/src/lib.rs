@@ -57,6 +57,7 @@ pub use settings::keybinding::{default_keymap, effective_keymap, KeyAction};
 pub use settings::user_settings::AiSettings;
 pub use settings::user_settings::{UserSettings, UserSettingsPatch};
 pub use sites::autoplay::{autoplay_policy_for_host, AutoplayPolicy};
+pub use sites::hide_rules::{is_hide_selector, sanitize_hide_rules};
 pub use sites::protection::{site_protection_for_host, SiteProtection};
 pub use sites::user_agent::{ua_for_host, UaPlatform, UaProfile};
 pub use sites::zoom::{
