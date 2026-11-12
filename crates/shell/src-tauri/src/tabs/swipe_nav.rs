@@ -244,7 +244,7 @@ const SWIPE_NAV_JS: &str = r#"(function () {
       var horizontal = Math.abs(e.deltaX) > Math.abs(e.deltaY);
       var dir = e.deltaX < 0 ? 'back' : 'forward';
       var sign = e.deltaX < 0 ? -1 : 1;
-      if (!e.cancelable || !horizontal || e.shiftKey || poppedOut() || canScroll(e, sign) || !canNavigate(dir)) {
+      if (!horizontal || e.shiftKey || poppedOut() || canScroll(e, sign) || !canNavigate(dir)) {
         seq = 'scroll';
         if (!nativePhase) armQuiet(END_DELAY, function () { seq = null; });
         return;
@@ -256,16 +256,8 @@ const SWIPE_NAV_JS: &str = r#"(function () {
 
     if (!active) return;
 
-    if (!e.cancelable) {
-      seq = 'scroll';
-      active = null;
-      hide();
-      return;
-    }
-
     active.acc += active.dir === 'back' ? -e.deltaX : e.deltaX;
     if (active.acc < 0) active.acc = 0;
-    e.preventDefault();
     e.stopPropagation();
 
     update(active.acc / THRESHOLD, active.dir);
@@ -274,7 +266,7 @@ const SWIPE_NAV_JS: &str = r#"(function () {
 
     if (nativePhase) armQuiet(SAFETY_DELAY, cancel);
     else armQuiet(END_DELAY, finalize);
-  }, { passive: false, capture: true });
+  }, { passive: true, capture: true });
 })();"#;
 
 /// The swipe-nav script, exposed so tab webviews bake it in as a builder-level

@@ -161,7 +161,7 @@ function loadPage({
       evalIn(window, NATIVE.navState.replace('{back}', back).replace('{fwd}', fwd)),
     setAccent: (color) => evalIn(window, NATIVE.accent.replace('{}', JSON.stringify(color))),
 
-    wheel(deltaX, deltaY = 0, { cancelable = true, target = content, ...rest } = {}) {
+    wheel(deltaX, deltaY = 0, { cancelable = false, target = content, ...rest } = {}) {
       const event = {
         deltaX,
         deltaY,
@@ -252,8 +252,8 @@ describe('a wheel sequence', () => {
     const first = p.wheel(-2, 10)
     const later = p.swipe(-60, -60, -60)
     p.ended()
-    assert.equal(first.prevented, false)
-    assert.ok(later.every((e) => !e.prevented))
+    assert.equal(first.stopped, false)
+    assert.ok(later.every((e) => !e.stopped))
     assert.deepEqual(p.navigations, [])
     assert.equal(p.indicator(), null)
   })
@@ -264,7 +264,7 @@ describe('a wheel sequence', () => {
     const first = p.wheel(-40, 40)
     p.swipe(-120)
     p.ended()
-    assert.equal(first.prevented, false)
+    assert.equal(first.stopped, false)
     assert.deepEqual(p.navigations, [])
   })
 
@@ -274,8 +274,8 @@ describe('a wheel sequence', () => {
     const tiny = p.wheel(0, 2)
     const swipe = p.wheel(-120)
     p.ended()
-    assert.equal(tiny.prevented, false)
-    assert.equal(swipe.prevented, true)
+    assert.equal(tiny.stopped, false)
+    assert.equal(swipe.stopped, true)
     assert.deepEqual(p.navigations, ['back'])
 
     p.began()
@@ -285,34 +285,17 @@ describe('a wheel sequence', () => {
     assert.deepEqual(p.navigations, ['back'], 'a 3px vertical start made it a scroll')
   })
 
-  test('a non-cancelable first event makes the whole sequence a scroll', () => {
+  test('a swipe never cancels the wheel, so WebKit keeps scrolling off the main thread', () => {
     const p = loadPage()
-    p.began()
-    p.wheel(-60, 0, { cancelable: false })
-    const later = p.swipe(-60, -60)
-    p.ended()
-    assert.ok(later.every((e) => !e.prevented))
-    assert.deepEqual(p.navigations, [])
-  })
-
-  test('a non-cancelable event mid-gesture abandons it and hides the indicator', () => {
-    const p = loadPage()
-    p.began()
-    p.swipe(-60)
-    assert.equal(p.indicator().visible, true)
-    const passive = p.wheel(-60, 0, { cancelable: false })
-    assert.equal(passive.prevented, false)
-    assert.equal(p.indicator().visible, false)
-    const after = p.wheel(-60)
-    p.ended()
-    assert.equal(after.prevented, false, 'the rest of the sequence is a scroll')
-    assert.deepEqual(p.navigations, [])
+    const swipe = gesture(p, [-60, -60])
+    assert.ok(swipe.every((e) => !e.prevented))
+    assert.deepEqual(p.navigations, ['back'])
   })
 
   test('gesture events are kept from the page, scroll events are not', () => {
     const p = loadPage()
     const swipe = gesture(p, [-40, -40, -40])
-    assert.ok(swipe.every((e) => e.prevented && e.stopped))
+    assert.ok(swipe.every((e) => e.stopped && !e.prevented))
     p.began()
     const scroll = p.wheel(0, 40)
     p.ended()
@@ -324,7 +307,7 @@ describe('horizontal scroll ownership', () => {
   test('an element that can still scroll left keeps a back swipe as a scroll', () => {
     const p = loadPage()
     const events = gesture(p, [-60, -60], scroller(p, { scrollLeft: 300 }))
-    assert.ok(events.every((e) => !e.prevented))
+    assert.ok(events.every((e) => !e.stopped))
     assert.deepEqual(p.navigations, [])
   })
 
@@ -442,7 +425,7 @@ describe('history availability', () => {
   test('the shell report gates each direction on its own', () => {
     const p = loadPage({ nav: [false, true] })
     const back = gesture(p, [-60, -60])
-    assert.ok(back.every((e) => !e.prevented))
+    assert.ok(back.every((e) => !e.stopped))
     assert.equal(p.indicator(), null)
     gesture(p, [60, 60])
     assert.deepEqual(p.navigations, ['forward'])
@@ -498,7 +481,7 @@ describe('finger phases from the shell', () => {
     gesture(p, [-60, -60])
     const tx = p.indicator().tx
     const momentum = p.swipe(-80, -80, -80)
-    assert.ok(momentum.every((e) => !e.prevented))
+    assert.ok(momentum.every((e) => !e.stopped))
     assert.equal(p.indicator().tx, tx)
     assert.deepEqual(p.navigations, ['back'])
   })
@@ -506,7 +489,7 @@ describe('finger phases from the shell', () => {
   test('wheel events with no finger down, like a mouse wheel, are ignored', () => {
     const p = loadPage()
     const events = p.swipe(-200, -200)
-    assert.ok(events.every((e) => !e.prevented))
+    assert.ok(events.every((e) => !e.stopped))
     assert.equal(p.indicator(), null)
   })
 
@@ -598,11 +581,11 @@ describe('without phase signals', () => {
     const p = loadPage({ native: false })
     p.wheel(0, 30)
     p.clock.advance(80)
-    assert.equal(p.wheel(-120).prevented, false)
+    assert.equal(p.wheel(-120).stopped, false)
     p.clock.advance(89)
-    assert.equal(p.wheel(-120).prevented, false)
+    assert.equal(p.wheel(-120).stopped, false)
     p.clock.advance(90)
-    assert.equal(p.wheel(-120).prevented, true)
+    assert.equal(p.wheel(-120).stopped, true)
     p.clock.advance(90)
     assert.deepEqual(p.navigations, ['back'])
   })
@@ -782,12 +765,12 @@ describe('the indicator', () => {
 })
 
 describe('install', () => {
-  test('the script installs once per page, with a capturing non-passive wheel listener', () => {
+  test('the script installs once per page, with a capturing passive wheel listener', () => {
     const p = loadPage()
     const setNav = p.window.__wisSwipeNavState
     p.install()
     assert.equal(p.listeners.wheel.length, 1)
-    assert.deepEqual(p.listeners.wheel[0].options, { passive: false, capture: true })
+    assert.deepEqual(p.listeners.wheel[0].options, { passive: true, capture: true })
     assert.equal(p.window.__wisSwipeNavState, setNav)
   })
 
