@@ -130,7 +130,7 @@ pub fn run() {
 
             let storage: Arc<dyn Storage> = Arc::new(storage);
 
-            // Pick the initial filter list: cached EasyPrivacy if fresh,
+            // Pick the initial filter list: cached EasyPrivacy however old,
             // otherwise the bundled fallback.
             let filter_cache_dir = data_dir.join("filter_lists");
             let (filter_text, _source) = filter_lists::load_cached_or_default(&filter_cache_dir);

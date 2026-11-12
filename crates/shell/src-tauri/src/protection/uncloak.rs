@@ -50,21 +50,33 @@ pub fn forget_workspace(state: &AppState, workspace: WorkspaceId) {
         .retain(|_, owner| *owner != workspace);
 }
 
-/// Before creating the webview labelled `label`.
+/// Before creating the webview labelled `label`. A tab moved from another
+/// workspace stops showing its page there.
 pub fn register(state: &AppState, label: &str, workspace: WorkspaceId) {
-    state
+    let before = state
         .webview_workspaces
         .write()
         .unwrap_or_else(PoisonError::into_inner)
         .insert(label.to_owned(), workspace);
+    if let Some(before) = before.filter(|before| *before != workspace) {
+        cloaking_for(state, before).closed(label);
+    }
 }
 
 pub fn forget(state: &AppState, label: &str) {
+    hidden(state, label);
     state
         .webview_workspaces
         .write()
         .unwrap_or_else(PoisonError::into_inner)
         .remove(label);
+}
+
+/// For slept or closed tabs.
+pub fn hidden(state: &AppState, label: &str) {
+    if let Some(cloaking) = cloaking_of(state, label) {
+        cloaking.closed(label);
+    }
 }
 
 fn cloaking_of(state: &AppState, label: &str) -> Option<Arc<Cloaking>> {
@@ -80,10 +92,25 @@ fn cloaking_of(state: &AppState, label: &str) -> Option<Arc<Cloaking>> {
 }
 
 /// Before the webview's main frame navigates to `url`, so its workspace's
-/// proxy spares the host.
+/// proxy spares the host. A tab's page is also spared by the lists until the
+/// tab moves on.
 pub fn opening_page(state: &AppState, label: &str, url: &str) {
     if let Some(cloaking) = cloaking_of(state, label) {
         cloaking.opening_page(url);
+        if label.starts_with("tab-") {
+            cloaking.navigating(label, url);
+        }
+    }
+}
+
+/// A tab's main-frame navigation to `url` committed. Only then does it show
+/// the site, so a navigation a page starts and stops counts for nothing more.
+pub fn committed(state: &AppState, label: &str, url: &str) {
+    if !label.starts_with("tab-") {
+        return;
+    }
+    if let Some(cloaking) = cloaking_of(state, label) {
+        cloaking.committed(label, url);
     }
 }
 

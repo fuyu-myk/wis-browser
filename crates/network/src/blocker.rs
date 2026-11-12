@@ -9,6 +9,7 @@
 //! launch becomes a file read. The DAT format self-versions; any mismatch
 //! (crate upgrade, corruption) silently falls back to a fresh parse.
 
+use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
@@ -76,6 +77,8 @@ pub enum BlockerVerdict {
 
 pub struct TrackerBlocker {
     engine: Engine,
+    /// Hosts the lists block at a tunnel that an `@@||host` rule also names.
+    excepted: HashSet<String>,
 }
 
 /// Per-page cosmetic filtering payload (see [`TrackerBlocker::cosmetic_for_page`]).
@@ -129,7 +132,24 @@ impl TrackerBlocker {
         }
 
         let engine = Engine::from_filter_set(set, true);
-        Ok(Self { engine })
+        Ok(Self::with_exceptions(engine, texts.iter().chain(trusted)))
+    }
+
+    fn with_exceptions<'a>(engine: Engine, texts: impl Iterator<Item = &'a &'a str>) -> Self {
+        let mut blocker = Self {
+            engine,
+            excepted: HashSet::new(),
+        };
+        let named: HashSet<String> = texts
+            .flat_map(|text| text.lines())
+            .filter_map(|line| line.trim().strip_prefix("@@||"))
+            .filter_map(exception_host)
+            .collect();
+        blocker.excepted = named
+            .into_iter()
+            .filter(|host| blocker.blocks_tunnel(host))
+            .collect();
+        blocker
     }
 
     /// Like [`Self::from_lists`], but memoizing the compiled engine in
@@ -144,8 +164,8 @@ impl TrackerBlocker {
         let file_name = engine_cache_file(texts, trusted);
         let path = cache_dir.join(&file_name);
 
-        if let Some(blocker) = Self::from_engine_cache(&path) {
-            return Ok(blocker);
+        if let Some(engine) = Self::from_engine_cache(&path) {
+            return Ok(Self::with_exceptions(engine, texts.iter().chain(trusted)));
         }
 
         let blocker = Self::from_lists(texts, trusted)?;
@@ -156,7 +176,7 @@ impl TrackerBlocker {
     /// Deserialize a cached engine. Any failure (missing file, version
     /// mismatch after a crate upgrade, corruption) returns `None` so the
     /// caller falls back to a fresh parse.
-    fn from_engine_cache(path: &Path) -> Option<Self> {
+    fn from_engine_cache(path: &Path) -> Option<Engine> {
         let bytes = std::fs::read(path).ok()?;
         let mut engine = Engine::default();
         match engine.deserialize(&bytes) {
@@ -166,7 +186,7 @@ impl TrackerBlocker {
                     bytes.len(),
                     path.display()
                 );
-                Some(Self { engine })
+                Some(engine)
             }
             Err(err) => {
                 tracing::warn!(
@@ -215,7 +235,10 @@ impl TrackerBlocker {
     /// to call.
     pub fn empty() -> Self {
         let engine = Engine::from_filter_set(FilterSet::new(false), true);
-        Self { engine }
+        Self {
+            engine,
+            excepted: HashSet::new(),
+        }
     }
 
     /// Load uBO's scriptlet library (see [`crate::scriptlet_library`]) into
@@ -328,6 +351,15 @@ impl TrackerBlocker {
         )
     }
 
+    /// A page-dependent exception rule names the host or a parent domain.
+    pub fn names_in_exception(&self, host: &str) -> bool {
+        let host = host.to_ascii_lowercase();
+        std::iter::successors(Some(host.as_str()), |rest| {
+            rest.split_once('.').map(|(_, up)| up)
+        })
+        .any(|domain| self.excepted.contains(domain))
+    }
+
     pub fn blocks_tunnel(&self, host: &str) -> bool {
         tunnel_url(host).is_some_and(|url| {
             matches!(
@@ -336,6 +368,39 @@ impl TrackerBlocker {
             )
         })
     }
+}
+
+/// Options whose exceptions let no request through.
+const NOT_ALLOWING: [&str; 14] = [
+    "generichide",
+    "ghide",
+    "elemhide",
+    "ehide",
+    "specifichide",
+    "shide",
+    "csp",
+    "removeparam",
+    "badfilter",
+    "permissions",
+    "redirect-rule",
+    "urlskip",
+    "urltransform",
+    "replace",
+];
+
+/// The host an `@@||` rule starts with, after its `@@||`, when the rule lets
+/// requests through.
+fn exception_host(rule: &str) -> Option<String> {
+    let end = rule
+        .find(['^', '/', '$', ':', '|', '?', '*'])
+        .unwrap_or(rule.len());
+    let host = rule[..end].to_ascii_lowercase();
+    let options = rule.rsplit_once('$').map_or("", |(_, options)| options);
+    let lets_through = !options
+        .split(',')
+        .map(|option| option.split('=').next().unwrap_or_default().trim())
+        .any(|option| NOT_ALLOWING.contains(&option));
+    (host.contains('.') && !rule[end..].starts_with('*') && lets_through).then_some(host)
 }
 
 /// A tunnel hides its path, so the proxy judges it as a document request for
@@ -467,6 +532,48 @@ mod tests {
             TrackerBlocker::from_filter_texts_with_cache(&[list], &[], &dir).expect("reload");
         assert_blocks_tracker(&second);
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_exception_names_a_host_only_when_it_lets_requests_through() {
+        assert_eq!(
+            exception_host("Tags.Example^$script").as_deref(),
+            Some("tags.example")
+        );
+        assert_eq!(
+            exception_host("cdn.example:8080/x.js").as_deref(),
+            Some("cdn.example")
+        );
+        assert_eq!(exception_host("*.wild.example^"), None);
+        assert_eq!(exception_host("prefix.example*"), None);
+        assert_eq!(exception_host("localhost^"), None);
+        for option in [
+            "generichide",
+            "elemhide",
+            "csp=script-src 'none'",
+            "removeparam=utm",
+            "badfilter",
+        ] {
+            assert_eq!(
+                exception_host(&format!("news.example^${option}")),
+                None,
+                "{option}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_cached_engine_keeps_its_exception_index() {
+        let dir = temp_cache_dir("excepted");
+        let list = "||tags.test^\n@@||tags.test/gtm.js$domain=shop.test\n";
+        let built =
+            TrackerBlocker::from_filter_texts_with_cache(&[list], &[], &dir).expect("parse");
+        let cached =
+            TrackerBlocker::from_filter_texts_with_cache(&[list], &[], &dir).expect("cache");
+        assert!(dir.join(engine_cache_file(&[list], &[])).exists());
+        assert!(built.names_in_exception("tags.test"));
+        assert!(cached.names_in_exception("www.tags.test"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

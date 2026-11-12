@@ -72,6 +72,7 @@ pub fn terminate_window_pages(app: &tauri::AppHandle, window_label: &str) {
 
         if label.starts_with("tab-") {
             crate::canvas::dictation::forget(app, &label);
+            crate::protection::uncloak::hidden(&app.state::<crate::state::AppState>(), &label);
         }
         if label.starts_with("tab-")
             || label.starts_with("widget-panel-")

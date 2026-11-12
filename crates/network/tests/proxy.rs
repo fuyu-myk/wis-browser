@@ -941,10 +941,9 @@ fn cloaking_policy(mode: wis_core::PrivacyMode, cloaking: Arc<Cloaking>) -> Requ
         "||tracker.test^$third-party\n||stats.site.test^\n||api.site.test^\n@@||api.site.test^\n",
     ])
     .expect("list");
-    RequestPolicy::new(mode, Arc::new(blocker)).with_cloaking(
-        cloaking,
-        Arc::new(HashSet::from(["unblocked.test".to_owned()])),
-    )
+    RequestPolicy::new(mode, Arc::new(blocker))
+        .with_cloaking(cloaking)
+        .with_unblocked_sites(Arc::new(HashSet::from(["unblocked.test".to_owned()])))
 }
 
 /// Each host resolves to loopback through the aliases given.

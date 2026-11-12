@@ -13,6 +13,7 @@ use crate::blocker::{BlockerVerdict, RequestType, TrackerBlocker};
 use crate::cloaking::Cloaking;
 use crate::error::NetworkResult;
 use crate::upgrader::{is_loopback, HttpsUpgrader, UpgradeAction};
+use wis_core::sites::domain::registrable_domain;
 
 /// Everything the policy engine needs to know about a single outbound
 /// request. Built by the transport layer just before sending.
@@ -46,6 +47,7 @@ pub struct RequestPolicy {
     cloaking: Option<Arc<Cloaking>>,
     /// Registrable domains whose blocking is off in the site panel.
     unblocked_sites: Arc<HashSet<String>>,
+    page_aware_lists: bool,
 }
 
 impl RequestPolicy {
@@ -60,6 +62,7 @@ impl RequestPolicy {
             refuse_all: false,
             cloaking: None,
             unblocked_sites: Arc::default(),
+            page_aware_lists: false,
         }
     }
 
@@ -155,25 +158,75 @@ impl RequestPolicy {
             self.blocker
                 .check_request(&effective_url, request.source_url, request.request_type)?;
         match verdict {
-            BlockerVerdict::Allow => {
-                if effective_url == *request.url {
-                    Ok(Decision::Allow)
-                } else {
-                    Ok(Decision::Rewrite { url: effective_url })
-                }
+            BlockerVerdict::Block { reason }
+                if !self.lists_stand_down(&effective_url, request.source_url) =>
+            {
+                Ok(Decision::Block { reason })
             }
-            BlockerVerdict::Block { reason } => Ok(Decision::Block { reason }),
+            _ if effective_url == *request.url => Ok(Decision::Allow),
+            _ => Ok(Decision::Rewrite { url: effective_url }),
         }
     }
 
-    pub fn with_cloaking(
-        mut self,
-        cloaking: Arc<Cloaking>,
-        unblocked_sites: Arc<HashSet<String>>,
-    ) -> Self {
-        self.cloaking = Some(cloaking);
-        self.unblocked_sites = unblocked_sites;
-        self
+    pub fn with_cloaking(self, cloaking: Arc<Cloaking>) -> Self {
+        Self {
+            cloaking: Some(cloaking),
+            ..self
+        }
+    }
+
+    pub fn with_unblocked_sites(self, unblocked_sites: Arc<HashSet<String>>) -> Self {
+        Self {
+            unblocked_sites,
+            ..self
+        }
+    }
+
+    /// The proxy leaves the layer with the hosts an exception names, and stand
+    /// down while a tab shows a site with blocking off.
+    pub fn with_page_aware_lists(self) -> Self {
+        Self {
+            page_aware_lists: true,
+            ..self
+        }
+    }
+
+    /// The lists leave a request alone in Permissive, from a page of a site
+    /// with blocking off, for the page a tab is opening or shows, and for a
+    /// site with blocking off while a tab shows it. Judged only once the
+    /// lists would block.
+    fn lists_stand_down(&self, url: &Url, source: &Url) -> bool {
+        if self.privacy_mode == PrivacyMode::Permissive {
+            return true;
+        }
+
+        let Some(host) = url.host_str() else {
+            return false;
+        };
+        let site_unblocked = |site: &str| self.unblocked_sites.contains(site);
+        let any_unblocked = !self.unblocked_sites.is_empty();
+        let from_unblocked_page = any_unblocked
+            && source != url
+            && source
+                .host_str()
+                .is_some_and(|page| site_unblocked(&registrable_domain(page)));
+        let page_aware = self.page_aware_lists && self.blocker.names_in_exception(host);
+        if from_unblocked_page || page_aware {
+            return true;
+        }
+
+        let Some(cloaking) = self.cloaking.as_deref() else {
+            return false;
+        };
+        if cloaking.is_open(host) {
+            return true;
+        }
+
+        any_unblocked && {
+            let site = registrable_domain(host);
+            (site_unblocked(&site) && cloaking.shows_site(&site))
+                || (self.page_aware_lists && cloaking.shows_any(&self.unblocked_sites))
+        }
     }
 
     pub fn uncloaks(&self) -> bool {

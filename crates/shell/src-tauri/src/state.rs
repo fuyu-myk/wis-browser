@@ -690,12 +690,11 @@ impl AppState {
         global_privacy_control: bool,
     ) -> RequestPolicy {
         let mut policy = RequestPolicy::new(privacy_mode, self.current_tracker_blocker())
-            .with_global_privacy_control(global_privacy_control);
+            .with_global_privacy_control(global_privacy_control)
+            .with_unblocked_sites(crate::protection::uncloak::unblocked_sites(self));
         if crate::protection::uncloak::SUPPORTED {
-            policy = policy.with_cloaking(
-                crate::protection::uncloak::cloaking_for(self, workspace_id),
-                crate::protection::uncloak::unblocked_sites(self),
-            );
+            policy =
+                policy.with_cloaking(crate::protection::uncloak::cloaking_for(self, workspace_id));
         }
         match upstream {
             Some(up) => policy.with_upstream(up),
@@ -1106,6 +1105,35 @@ mod tests {
             *sites,
             std::collections::HashSet::from(["example.org".to_owned()])
         );
+    }
+
+    #[test]
+    fn a_tab_shows_its_page_until_it_sleeps_closes_or_moves() {
+        use crate::protection::uncloak;
+        let state = app_state_for_test();
+        let (home, other) = (WorkspaceId::new(), WorkspaceId::new());
+        let unblocked = std::collections::HashSet::from(["shop.test".to_owned()]);
+        let shows = |workspace| uncloak::cloaking_for(&state, workspace).shows_any(&unblocked);
+
+        uncloak::register(&state, "tab-a", home);
+        uncloak::opening_page(&state, "tab-a", "https://checkout.shop.test/");
+        assert!(!shows(home), "a navigation counts once it commits");
+        uncloak::committed(&state, "tab-a", "https://checkout.shop.test/");
+        assert_eq!(shows(home), uncloak::SUPPORTED);
+        uncloak::hidden(&state, "tab-a");
+        assert!(!shows(home), "a slept tab shows nothing");
+
+        uncloak::committed(&state, "tab-a", "https://checkout.shop.test/");
+        uncloak::register(&state, "tab-a", other);
+        assert!(!shows(home), "the tab moved away");
+        uncloak::committed(&state, "tab-a", "https://shop.test/");
+        assert_eq!(shows(other), uncloak::SUPPORTED);
+        uncloak::forget(&state, "tab-a");
+        assert!(!shows(other), "the tab closed");
+
+        uncloak::register(&state, "peek-page", home);
+        uncloak::committed(&state, "peek-page", "https://shop.test/");
+        assert!(!shows(home), "only tabs count");
     }
 
     #[test]

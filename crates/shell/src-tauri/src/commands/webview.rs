@@ -410,6 +410,11 @@ pub async fn create_tab_webview(
             // A popped-out tab navigating loses its pinned video.
             let mut tab_closed = false;
             if matches!(event, PageLoadEvent::Started) {
+                crate::protection::uncloak::committed(
+                    &app.state::<crate::state::AppState>(),
+                    &label_for_load,
+                    page_url.as_str(),
+                );
                 crate::protection::page_blocks::forget(&label_for_load);
                 crate::translation::forget(&label_for_load);
                 crate::canvas::inbox::forgotten(&label_for_load);
@@ -1026,6 +1031,7 @@ pub(crate) fn destroy_tab_webview(app: &AppHandle, webview: &tauri::Webview) -> 
     crate::platform::content_world::forget(label);
     crate::translation::forget(label);
     crate::canvas::page::forget(app, label);
+    crate::protection::uncloak::hidden(&app.state::<crate::state::AppState>(), label);
     #[cfg(windows)]
     crate::platform::win_dispatch::forget(label);
     #[cfg(windows)]
