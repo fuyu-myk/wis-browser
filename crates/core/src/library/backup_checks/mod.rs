@@ -12,8 +12,10 @@ use crate::workspaces::workspace::Workspace;
 use crate::{WisError, WisResult};
 
 mod clean;
+mod sensitive;
 
 pub(super) use clean::cleaned;
+pub use sensitive::{held, hold_settings, hold_workspaces, Held, HeldWorkspace};
 
 pub const MAX_BACKUP_WORKSPACES: usize = 100;
 pub const MAX_BACKUP_TABS: usize = 10_000;

@@ -6,12 +6,13 @@
  * the merge reuses their validation and side effects.
  */
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 
 import { commands } from '@/bindings/commands'
 import type {
   CustomTheme,
+  Held,
   ImportSummary,
   UserSettings,
   UserSettingsPatch,
@@ -22,6 +23,8 @@ import { cx } from '@/lib/cx'
 import { errorMessage } from '@/lib/errors'
 import { withImportedRoutes } from '@/features/site/lib/linkRoutes'
 import { MIN_PASSPHRASE_CHARS, passphraseTooShort } from '@/features/settings/lib/backupPassphrase'
+import { heldPatch } from '@/features/settings/lib/backupHeld'
+import { BackupHeld } from '@/features/settings/components/BackupHeld'
 import { BROWSER_STATE_KEY } from '@/hooks/useBrowserState'
 import { useAnnounce } from '@/hooks/useAnnounce'
 import { SettingsGroup } from '@/components/SettingsGroup'
@@ -41,6 +44,24 @@ function sameTheme(a: CustomTheme, b: CustomTheme): boolean {
   return a.name === b.name && JSON.stringify(a.tokens) === JSON.stringify(b.tokens)
 }
 
+/** Applies each held workspace proxy and protection, counting the ones that fail. */
+async function restoreWorkspaces(held: Held): Promise<{ missed: number; failure: unknown }> {
+  let missed = 0
+  let failure: unknown = null
+  for (const workspace of held.workspaces) {
+    try {
+      if (workspace.upstream) await commands.setWorkspaceUpstream(workspace.id, workspace.upstream)
+      if (workspace.privacy_mode) {
+        await commands.setWorkspacePrivacyMode(workspace.id, workspace.privacy_mode)
+      }
+    } catch (error: unknown) {
+      missed += 1
+      failure ??= error
+    }
+  }
+  return { missed, failure }
+}
+
 export function BackupSection({ settings }: BackupSectionProps) {
   const qc = useQueryClient()
   const { confirm, prompt } = useVaultConfirm()
@@ -53,6 +74,14 @@ export function BackupSection({ settings }: BackupSectionProps) {
   const [importPass, setImportPass] = useState('')
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState<Status | null>(null)
+  const [held, setHeld] = useState<Held | null>(null)
+  const restoreButton = useRef<HTMLButtonElement>(null)
+  const chose = useRef(false)
+  useEffect(() => {
+    if (held || busy || !chose.current) return
+    chose.current = false
+    restoreButton.current?.focus()
+  }, [held, busy])
   useAnnounce(status?.kind === 'ok' && status.text)
 
   const runExport = async () => {
@@ -96,6 +125,8 @@ export function BackupSection({ settings }: BackupSectionProps) {
 
   const runImport = async () => {
     setStatus(null)
+    setHeld(null)
+    chose.current = false
     if (!importPass.trim()) {
       setStatus({ kind: 'err', text: "Enter the backup's passphrase." })
       return
@@ -163,6 +194,8 @@ export function BackupSection({ settings }: BackupSectionProps) {
       const cut = summary.images_incomplete
         ? ' Some canvas images could not be restored.'
         : ''
+      const asking = summary.held ? ' Choose below whether to restore the rest.' : ''
+      setHeld(summary.held ?? null)
       setStatus({
         kind: 'ok',
         text:
@@ -170,9 +203,42 @@ export function BackupSection({ settings }: BackupSectionProps) {
             ? `Restored ${applied.join(', ')}.`
             : 'Nothing new to restore (same-named workspaces are skipped).') +
           skipped +
-          cut,
+          cut +
+          asking,
       })
     } catch (error: unknown) {
+      setStatus({ kind: 'err', text: errorMessage(error) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const chooseHeld = async (restore: boolean) => {
+    if (!held) return
+    chose.current = true
+    if (!restore) {
+      setHeld(null)
+      setStatus({ kind: 'ok', text: 'Kept your current settings.' })
+      return
+    }
+    setBusy(true)
+    try {
+      const { link_routes: routes } = await commands.getSettings()
+      await commands.updateSettings(heldPatch(held, routes))
+      const { missed, failure } = await restoreWorkspaces(held)
+      await qc.invalidateQueries({ queryKey: BROWSER_STATE_KEY })
+      setHeld(null)
+      const kept = missed === 1 ? '1 workspace kept its' : `${missed} workspaces kept their`
+      setStatus(
+        missed
+          ? {
+              kind: 'err',
+              text: `Restored the listed settings, but ${kept} current proxy and protection: ${errorMessage(failure)}`,
+            }
+          : { kind: 'ok', text: 'Restored the listed settings too.' },
+      )
+    } catch (error: unknown) {
+      chose.current = false
       setStatus({ kind: 'err', text: errorMessage(error) })
     } finally {
       setBusy(false)
@@ -296,7 +362,13 @@ export function BackupSection({ settings }: BackupSectionProps) {
             <span>Restore backup</span>
             <span>Open a .wisbackup file and merge it in. Imported items get fresh ids, your existing data is kept.</span>
           </div>
-          <button type="button" className="kb-btn" onClick={() => void runImport()} disabled={busy}>
+          <button
+            ref={restoreButton}
+            type="button"
+            className="kb-btn"
+            onClick={() => void runImport()}
+            disabled={busy}
+          >
             Restore backup…
           </button>
         </div>
@@ -308,6 +380,9 @@ export function BackupSection({ settings }: BackupSectionProps) {
           >
             {status.text}
           </p>
+        )}
+        {held && (
+          <BackupHeld held={held} busy={busy} onChoose={(restore) => void chooseHeld(restore)} />
         )}
         {prompt}
       </SettingsGroup>

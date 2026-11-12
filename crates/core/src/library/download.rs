@@ -103,7 +103,7 @@ pub fn sanitize_filename(suggested: &str) -> String {
 
 /// Unicode format characters (category Cf): invisible, and able to reorder
 /// or hide what a name shows.
-fn is_format_char(c: char) -> bool {
+pub(crate) fn is_format_char(c: char) -> bool {
     matches!(
         c,
         '\u{00AD}'

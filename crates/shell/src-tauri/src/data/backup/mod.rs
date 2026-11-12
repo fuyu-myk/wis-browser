@@ -22,6 +22,7 @@ use wis_core::library::backup::{
     BackupPayload, BookmarkBackup, CanvasBackup, HistoryBackup, ProfileBackup, WorkspaceBookmarks,
     WorkspaceCanvases, WorkspaceHistory,
 };
+use wis_core::library::backup_checks::{self, Held};
 use wis_core::{Tab, UserSettings, WisError, WisResult, Workspace, WorkspaceId};
 use wis_secrets::password_vault::Cost;
 
@@ -32,7 +33,7 @@ use crate::system::panels::{run_open_panel, run_save_panel};
 use bundle::{costly_key, open_backup, passphrase_key, write_backup, MAX_PAYLOAD_BYTES};
 
 /// Per-workspace history is capped on export to bound the bundle size.
-const HISTORY_BACKUP_LIMIT: u32 = wis_core::library::backup_checks::MAX_BACKUP_HISTORY as u32;
+const HISTORY_BACKUP_LIMIT: u32 = backup_checks::MAX_BACKUP_HISTORY as u32;
 
 /// Which categories an export includes. Defaults to nothing; the frontend sets
 /// the toggles the user turned on.
@@ -59,6 +60,7 @@ pub struct BackupOptions {
 #[derive(Debug, Serialize)]
 pub struct ImportSummary {
     pub settings: Option<UserSettings>,
+    pub held: Option<Held>,
     pub workspaces_added: usize,
     pub bookmarks_added: usize,
     pub history_added: usize,
@@ -82,7 +84,7 @@ pub async fn export_backup(
     vault_password: Option<String>,
 ) -> WisResult<bool> {
     let vault_password = vault_password.map(zeroize::Zeroizing::new);
-    wis_core::library::backup_checks::check_passphrase(&passphrase)?;
+    backup_checks::check_passphrase(&passphrase)?;
 
     let (credentials, addresses, cards) = if options.vault {
         crate::vault::passwords::authorize_vault(
@@ -120,7 +122,7 @@ pub async fn export_backup(
         });
     }
     if let Some(profile) = &payload.profile {
-        wis_core::library::backup_checks::check_counts(profile)?;
+        backup_checks::check_counts(profile)?;
     }
 
     let plaintext = sealed_json(&payload)?;
@@ -166,8 +168,8 @@ pub async fn export_backup(
 /// graph (workspaces/tabs into state, bookmarks/history into storage) by
 /// **merging** (re-minted ids, same-named workspaces skipped), and return a
 /// summary. This includes the settings for the frontend to apply through the
-/// settings commands. `None` on cancel. A wrong passphrase or a tampered file
-/// surfaces as a decrypt error (AEAD).
+/// settings commands, and what is held until the user agrees. `None` on cancel.
+/// A wrong passphrase or a tampered file surfaces as a decrypt error (AEAD).
 #[tauri::command]
 pub async fn import_backup(
     app: AppHandle,
@@ -196,6 +198,7 @@ pub async fn import_backup(
 
     let mut summary = ImportSummary {
         settings: payload.settings.clone(),
+        held: None,
         workspaces_added: 0,
         bookmarks_added: 0,
         history_added: 0,
@@ -234,8 +237,15 @@ pub async fn import_backup(
         .as_ref()
         .map(|profile| profile.workspaces.clone())
         .unwrap_or_default();
+    let mut held_workspaces = Vec::new();
     if let Some(profile) = payload.profile {
+        let default_mode = state.browser.lock().await.settings.default_privacy_mode;
+        let (profile, holding) = backup_checks::hold_workspaces(profile, default_mode);
         let applied = apply_profile(&app, &state, profile, &mut summary).await?;
+        held_workspaces = holding
+            .into_iter()
+            .filter(|workspace| applied.workspaces.contains(&workspace.id))
+            .collect();
         summary.bookmarks_added = applied.bookmarks;
         summary.history_added = applied.history;
         summary.canvases_added = applied.canvases;
@@ -252,14 +262,21 @@ pub async fn import_backup(
             summary.images_incomplete = restored.incomplete;
         }
     }
-    if let Some(settings) = summary.settings.as_mut() {
-        let live = state.browser.lock().await;
-        settings.link_routes = wis_core::library::backup::link_routes_onto(
-            std::mem::take(&mut settings.link_routes),
-            &imported,
-            &live.workspaces,
-        );
-    }
+    let (patch, changes) = match summary.settings.take() {
+        Some(mut settings) => {
+            let live = state.browser.lock().await;
+            settings.link_routes = wis_core::library::backup::link_routes_onto(
+                std::mem::take(&mut settings.link_routes),
+                &imported,
+                &live.workspaces,
+            );
+            let (safe, patch, changes) = backup_checks::hold_settings(&live.settings, settings);
+            summary.settings = Some(safe);
+            (patch, changes)
+        }
+        None => Default::default(),
+    };
+    summary.held = backup_checks::held(patch, changes, held_workspaces);
 
     Ok(Some(summary))
 }
@@ -294,6 +311,7 @@ struct Applied {
     history: usize,
     canvases: usize,
     images: BTreeMap<String, Vec<WorkspaceId>>,
+    workspaces: std::collections::HashSet<WorkspaceId>,
 }
 
 /// Merge a re-minted profile: splice its non-clashing workspaces + tabs into the
@@ -307,7 +325,7 @@ async fn apply_profile(
 ) -> WisResult<Applied> {
     let graph = profile.clone();
     let added: Vec<WorkspaceId> = mutate_immediate(app, state, move |s| {
-        wis_core::library::backup_checks::merged(s.clone(), &graph)
+        backup_checks::merged(s.clone(), &graph)
     })
     .await?;
     summary.workspaces_added = added.len();
@@ -380,6 +398,7 @@ async fn apply_profile(
         history,
         canvases,
         images,
+        workspaces: added,
     })
 }
 

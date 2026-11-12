@@ -439,13 +439,29 @@ export type SentItem =
   | { kind: 'quote'; text: string; url: string; title: string }
   | { kind: 'image'; id: string; w: number; h: number; name: string }
 
+/** A restored workspace's proxy or protection, held until the user agrees. */
+export interface HeldWorkspace {
+  id: WorkspaceId
+  name: string
+  upstream?: UpstreamProxy | null
+  privacy_mode?: PrivacyMode | null
+}
+
+/** What a restore held back (mirror of `wis_core::library::backup_checks::Held`). */
+export interface Held {
+  settings: UserSettingsPatch
+  workspaces: HeldWorkspace[]
+  changes: string[]
+}
+
 /**
  * What an import applied (mirror of the Rust `ImportSummary`). The profile
  * graph is applied natively; `settings` is returned for the frontend to apply
- * through the settings commands.
+ * through the settings commands, and `held` waits for the user to agree.
  */
 export interface ImportSummary {
   settings?: UserSettings | null
+  held?: Held | null
   workspaces_added: number
   bookmarks_added: number
   history_added: number
