@@ -225,23 +225,23 @@ pub async fn refresh_filter_lists(app: AppHandle, state: State<'_, AppState>) ->
     })
 }
 
-/// Fetches the notice list a settings change switched to, unless cached, and
-/// rebuilds with it. Runs in the background; failures only log.
-pub(crate) fn apply_notice_list(app: AppHandle, notice_list: Option<&'static str>) {
+/// Fetches the built-in lists a settings change added, unless cached, and
+/// rebuilds. Runs in the background; failures only log.
+pub(crate) fn apply_built_in_lists(app: AppHandle, lists: Vec<&'static str>) {
+    use wis_network::filter_lists::fetch::{refresh_subscription, subscription_is_stale};
+
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
         let cache_dir = &state.filter_cache_dir;
-        if let Some(url) = notice_list {
-            if wis_network::filter_lists::fetch::subscription_is_stale(cache_dir, url) {
-                if let Err(err) =
-                    wis_network::filter_lists::fetch::refresh_subscription(cache_dir, url).await
-                {
-                    log::warn!("filter_lists: notice list fetch failed: {err}");
+        for url in lists {
+            if subscription_is_stale(cache_dir, url) {
+                if let Err(err) = refresh_subscription(cache_dir, url).await {
+                    log::warn!("filter_lists: {url} fetch failed: {err}");
                 }
             }
         }
         if let Err(err) = rebuild_filter_lists(&app, &state).await {
-            log::warn!("filter_lists: rebuild for the notice list failed: {err}");
+            log::warn!("filter_lists: rebuild for the built-in lists failed: {err}");
         }
     });
 }

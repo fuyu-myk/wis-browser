@@ -798,6 +798,8 @@ export interface UserSettings {
   block_cookie_notices: boolean
   /** Fanboy's Annoyance list, which contains the cookie list. */
   block_annoyances: boolean
+  /** Adds HaGeZi Light to Peter Lowe's list and the engine's own lists. */
+  extra_protection: boolean
   /** Element-picker hide rules, keyed by host. */
   user_cosmetic_rules: Record<string, string[]>
   /** Tampermonkey-style user scripts. */
@@ -887,6 +889,7 @@ export interface UserSettingsPatch {
   link_routes?: LinkRoute[]
   block_cookie_notices?: boolean
   block_annoyances?: boolean
+  extra_protection?: boolean
   user_cosmetic_rules?: Record<string, string[]>
   userscripts?: Userscript[]
   /**

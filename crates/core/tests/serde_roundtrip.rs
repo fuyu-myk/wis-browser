@@ -206,6 +206,7 @@ fn settings_patch_round_trips_when_all_fields_set() {
         }]),
         block_cookie_notices: Some(false),
         block_annoyances: Some(true),
+        extra_protection: Some(true),
         user_cosmetic_rules: Some(std::collections::HashMap::from([(
             "example.test".to_string(),
             vec![".ad".to_string()],

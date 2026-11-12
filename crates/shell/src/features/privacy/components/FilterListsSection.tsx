@@ -1,8 +1,9 @@
 /**
  * Settings -> Privacy: filter lists. Shows the built-in sources (EasyPrivacy,
- * EasyList, uBO scriptlets), lets the user subscribe to extra
- * Adblock-Plus-syntax lists by URL (https only; engine-only, never the
- * WKContentRuleList compiler), and offers a manual update of everything.
+ * EasyList, Peter Lowe's list, HaGeZi Light with extra protection, uBO
+ * scriptlets), lets the user subscribe to extra Adblock-Plus-syntax lists by
+ * URL (https only; engine-only, never the WKContentRuleList compiler), and
+ * offers a manual update of everything.
  */
 
 import { useState } from 'react'
@@ -11,6 +12,7 @@ import { commands } from '@/bindings/commands'
 import type { UserSettingsPatch } from '@/bindings/types'
 import { Switch } from '@/components/controls'
 import { XIcon } from '@/lib/icons'
+import { builtInLists } from '@/features/privacy/lib/builtInLists'
 import { noticeListsPatch } from '@/features/privacy/lib/noticeLists'
 import { DEFAULT_KEYMAP } from '@/lib/palette'
 import { useAnnounce } from '@/hooks/useAnnounce'
@@ -18,16 +20,11 @@ import { useAnnounce } from '@/hooks/useAnnounce'
 // Element-picker default, host-localized (Cmd on macOS, Ctrl elsewhere).
 const PICKER_SHORTCUT = DEFAULT_KEYMAP.element_picker ?? 'Cmd+Shift+X'
 
-const BUILTINS = [
-  { name: 'EasyPrivacy', detail: 'Tracker rules (also compiled for WebKit blocking)' },
-  { name: 'EasyList', detail: 'Ad + element-hiding rules' },
-  { name: 'uBO scriptlets', detail: "uBlock Origin's library for +js(...) rules, from Ghostery's copy" },
-]
-
 interface FilterListsSectionProps {
   blockCookieNotices: boolean
   blockAnnoyances: boolean
-  onNoticeListsChange: (patch: UserSettingsPatch) => void
+  extraProtection: boolean
+  onListSwitchChange: (patch: UserSettingsPatch) => void
   subscriptions: string[]
   onChange: (next: string[]) => void
   /** Zapped element-hiding rules keyed by host. */
@@ -38,7 +35,8 @@ interface FilterListsSectionProps {
 export function FilterListsSection({
   blockCookieNotices,
   blockAnnoyances,
-  onNoticeListsChange,
+  extraProtection,
+  onListSwitchChange,
   subscriptions,
   onChange,
   cosmeticRules,
@@ -89,7 +87,7 @@ export function FilterListsSection({
         </div>
         <Switch
           checked={blockCookieNotices}
-          onChange={(on) => onNoticeListsChange(noticeListsPatch('cookie_notices', on))}
+          onChange={(on) => onListSwitchChange(noticeListsPatch('cookie_notices', on))}
           label="Block cookie notices"
         />
       </div>
@@ -100,8 +98,22 @@ export function FilterListsSection({
         </div>
         <Switch
           checked={blockAnnoyances}
-          onChange={(on) => onNoticeListsChange(noticeListsPatch('annoyances', on))}
+          onChange={(on) => onListSwitchChange(noticeListsPatch('annoyances', on))}
           label="Block annoyances"
+        />
+      </div>
+      <div className="row">
+        <div className="l">
+          <span>Extra protection</span>
+          <span>
+            Adds HaGeZi’s Light list of ad and tracking hosts. Blocks more, and
+            occasionally something a site needs. Uses about 4 MB more memory.
+          </span>
+        </div>
+        <Switch
+          checked={extraProtection}
+          onChange={(on) => onListSwitchChange({ extra_protection: on })}
+          label="Extra protection"
         />
       </div>
       <div className="row">
@@ -119,7 +131,7 @@ export function FilterListsSection({
         </p>
       )}
       <ul className="kb-taskman-list">
-        {BUILTINS.map((b) => (
+        {builtInLists(extraProtection).map((b) => (
           <li className="kb-taskman-row" key={b.name}>
             <span className="kb-taskman-kind">Built in</span>
             <span className="kb-taskman-name">{b.name}</span>

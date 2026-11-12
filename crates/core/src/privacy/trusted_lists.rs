@@ -12,6 +12,7 @@ pub fn is_trusted_list(url: &str) -> bool {
 mod tests {
     use super::*;
     use crate::privacy::notice_lists::{ANNOYANCES_LIST, COOKIE_NOTICES_LIST};
+    use crate::privacy::protection_lists::{HAGEZI_LIGHT_LIST, PETER_LOWE_LIST};
     use crate::settings::user_settings::UserSettings;
 
     #[test]
@@ -22,6 +23,8 @@ mod tests {
         for list in [
             COOKIE_NOTICES_LIST,
             ANNOYANCES_LIST,
+            PETER_LOWE_LIST,
+            HAGEZI_LIGHT_LIST,
             "https://ublockorigin.github.io/uAssets/filters/annoyances-cookies.txt",
             "https://ublockorigin.github.io.evil.test/uAssets/filters/filters.txt",
             "http://ublockorigin.github.io/uAssets/filters/filters.txt",

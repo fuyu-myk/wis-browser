@@ -255,6 +255,9 @@ pub struct UserSettings {
     pub block_cookie_notices: bool,
     #[serde(default)]
     pub block_annoyances: bool,
+    /// See [`crate::privacy::protection_lists`].
+    #[serde(default)]
+    pub extra_protection: bool,
     /// When true, every download asks where to save via a native save panel
     /// instead of landing in the default downloads directory.
     #[serde(default)]
@@ -535,6 +538,7 @@ impl Default for UserSettings {
             filter_subscriptions: default_filter_subscriptions(),
             block_cookie_notices: true,
             block_annoyances: false,
+            extra_protection: false,
             link_routes: Vec::new(),
             user_cosmetic_rules: std::collections::HashMap::new(),
             userscripts: Vec::new(),
@@ -679,6 +683,8 @@ pub struct UserSettingsPatch {
     pub block_cookie_notices: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub block_annoyances: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_protection: Option<bool>,
     /// Replaces the whole map (the zapper/UI sends the full map).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_cosmetic_rules: Option<std::collections::HashMap<String, Vec<String>>>,
@@ -832,6 +838,7 @@ impl UserSettings {
                 .block_cookie_notices
                 .unwrap_or(self.block_cookie_notices),
             block_annoyances: patch.block_annoyances.unwrap_or(self.block_annoyances),
+            extra_protection: patch.extra_protection.unwrap_or(self.extra_protection),
             user_cosmetic_rules: patch
                 .user_cosmetic_rules
                 .unwrap_or_else(|| self.user_cosmetic_rules.clone()),

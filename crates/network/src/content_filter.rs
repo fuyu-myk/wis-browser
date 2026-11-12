@@ -23,7 +23,8 @@ pub fn content_blocking_json(
     mode_rules(filter_texts, mode)?.map(serialize).transpose()
 }
 
-/// [`list_blocking_json`] within `cap` rules, with its rule count. Lists are
+/// Content-blocker JSON for lists compiled on their own, without a privacy
+/// mode's extra rules, within `cap` rules and with its rule count. Lists are
 /// left out from the end until the rest fit; `None` when the first does not.
 pub fn capped_list_blocking_json(
     filter_texts: &[&str],
@@ -73,13 +74,6 @@ fn mode_rules(filter_texts: &[&str], mode: PrivacyMode) -> NetworkResult<Option<
 
 fn serialize(rules: Vec<Value>) -> NetworkResult<String> {
     serde_json::to_string(&rules)
-        .map_err(|err| NetworkError::FilterList(format!("serialize content rules: {err}")))
-}
-
-/// Content-blocker JSON for lists compiled on their own, without a privacy
-/// mode's extra rules.
-pub fn list_blocking_json(filter_texts: &[&str]) -> NetworkResult<String> {
-    serde_json::to_string(&tracker_rules(filter_texts)?)
         .map_err(|err| NetworkError::FilterList(format!("serialize content rules: {err}")))
 }
 
@@ -167,7 +161,12 @@ mod tests {
 
     #[test]
     fn a_list_on_its_own_gets_no_privacy_mode_extras() {
-        let json = list_blocking_json(&["||consent.test^\n@@||consent.test/ok.js\n"]).unwrap();
+        let (json, _) = capped_list_blocking_json(
+            &["||consent.test^\n@@||consent.test/ok.js\n"],
+            MAX_WEBKIT_RULES,
+        )
+        .unwrap()
+        .unwrap();
         assert!(json.contains("consent"));
         assert!(json.contains("ignore-previous-rules"));
         let rules: Vec<Value> = serde_json::from_str(&json).unwrap();

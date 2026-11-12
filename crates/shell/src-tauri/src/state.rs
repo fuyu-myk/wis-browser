@@ -853,10 +853,10 @@ impl AppState {
     /// tabs, which keep the port they were built with. Live tab webviews still hold
     /// the previous rule list attached by [`crate::protection::content_filter`]; the
     /// caller is responsible for re-attaching the new specs to active tabs.
-    /// 
+    ///
     /// `ready` gets each new list before the swap, so it can compile them
     /// while new tabs still take the previous lists.
-    /// 
+    ///
     /// Returns the number of bytes in the new filter text for diagnostics.
     pub async fn rebuild_filter_engine(
         &self,
@@ -930,6 +930,7 @@ mod tests {
             std::env::temp_dir().join("wis-filter-test"),
             crate::protection::content_filter::build_rule_specs_from(
                 &[std::sync::Arc::from(DEFAULT_TRACKER_LIST)],
+                None,
                 None,
             ),
         )

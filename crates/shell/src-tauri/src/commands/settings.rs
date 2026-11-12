@@ -107,9 +107,9 @@ pub async fn update_settings(
     let canvas_page_touched = patch.canvas_theme.is_some()
         || patch.layout.is_some()
         || patch.top_tabs_rail_side.is_some();
-    let (settings, doh_changed, notice_list_changed) = mutate_immediate(&app, &state, |s| {
+    let (settings, doh_changed, lists_added) = mutate_immediate(&app, &state, |s| {
         let before = crate::state::doh_provider_of(s.settings.doh_resolver.as_deref());
-        let notice_list_before = s.settings.notice_list();
+        let lists_before = s.settings.built_in_lists();
         let mut patch = patch;
         if let Some(routes) = patch.link_routes.take() {
             patch.link_routes = Some(wis_core::workspaces::link_routing::sanitized_link_routes(
@@ -120,14 +120,20 @@ pub async fn update_settings(
         let next = s.with_settings(patch);
         let settings = next.settings.clone();
         let changed = crate::state::doh_provider_of(settings.doh_resolver.as_deref()) != before;
-        let notice_list_changed = settings.notice_list() != notice_list_before;
+        let lists_after = settings.built_in_lists();
+        let lists_added = (lists_after != lists_before).then(|| {
+            lists_after
+                .into_iter()
+                .filter(|list| !lists_before.contains(list))
+                .collect::<Vec<_>>()
+        });
 
-        Ok((next, (settings, changed, notice_list_changed)))
+        Ok((next, (settings, changed, lists_added)))
     })
     .await?;
 
-    if notice_list_changed {
-        super::apply_notice_list(app.clone(), settings.notice_list());
+    if let Some(added) = lists_added {
+        super::apply_built_in_lists(app.clone(), added);
     }
 
     if doh_changed {

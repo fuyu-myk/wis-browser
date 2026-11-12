@@ -152,6 +152,7 @@ pub fn run() {
                         protection::content_filter::build_rule_specs_from(
                             &[std::sync::Arc::from(filter_text.as_str())],
                             None,
+                            None,
                         ),
                     )
                 }

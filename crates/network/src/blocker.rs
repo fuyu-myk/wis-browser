@@ -148,9 +148,10 @@ impl TrackerBlocker {
             .filter_map(|line| line.trim().strip_prefix("@@||"))
             .filter_map(exception_host)
             .collect();
-        let only_here = match engine_only {
-            [] => None,
-            texts => match Self::from_filter_texts(texts) {
+        let (only_hosts, rest) = host_rules(engine_only);
+        let only_here = match rest.as_str() {
+            "" => None,
+            rest => match Self::from_filter_texts(&[rest]) {
                 Ok(only) => Some(only),
                 Err(err) => {
                     tracing::warn!("blocker: engine-only lists unreadable ({err}); deferring none");
@@ -163,6 +164,7 @@ impl TrackerBlocker {
             .into_iter()
             .filter(|host| {
                 self.blocks_tunnel(host)
+                    && !listed(&only_hosts, host)
                     && only_here
                         .as_ref()
                         .is_none_or(|only| !only.blocks_tunnel(host))
@@ -375,11 +377,7 @@ impl TrackerBlocker {
 
     /// A page-dependent exception rule names the host or a parent domain.
     pub fn names_in_exception(&self, host: &str) -> bool {
-        let host = host.to_ascii_lowercase();
-        std::iter::successors(Some(host.as_str()), |rest| {
-            rest.split_once('.').map(|(_, up)| up)
-        })
-        .any(|domain| self.excepted.contains(domain))
+        listed(&self.excepted, host)
     }
 
     pub fn blocks_tunnel(&self, host: &str) -> bool {
@@ -409,6 +407,44 @@ const NOT_ALLOWING: [&str; 14] = [
     "urltransform",
     "replace",
 ];
+
+/// The lists' plain `||host^` rules as hosts, which block at the tunnel
+/// without an engine, and their other rules as one list.
+fn host_rules<'a>(texts: &[&'a str]) -> (HashSet<&'a str>, String) {
+    let mut hosts = HashSet::new();
+    let mut rest = String::new();
+    for line in texts.iter().flat_map(|text| text.lines()).map(str::trim) {
+        let host = line
+            .strip_prefix("||")
+            .and_then(|rule| rule.strip_suffix('^'))
+            .filter(|host| {
+                !host.is_empty()
+                    && host
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-.".contains(&b))
+            });
+        match host {
+            Some(host) => {
+                hosts.insert(host);
+            }
+            None if line.is_empty() || line.starts_with(['!', '[']) => {}
+            None => {
+                rest.push_str(line);
+                rest.push('\n');
+            }
+        }
+    }
+    (hosts, rest)
+}
+
+/// The host or a parent domain is in `hosts`.
+fn listed<S: std::borrow::Borrow<str> + Eq + Hash>(hosts: &HashSet<S>, host: &str) -> bool {
+    let host = host.to_ascii_lowercase();
+    std::iter::successors(Some(host.as_str()), |rest| {
+        rest.split_once('.').map(|(_, up)| up)
+    })
+    .any(|domain| hosts.contains(domain))
+}
 
 /// The host an `@@||` rule starts with, after its `@@||`, when the rule lets
 /// requests through.
@@ -596,6 +632,30 @@ mod tests {
             !blocker.names_in_exception("cdn.test"),
             "WebKit would not block it"
         );
+    }
+
+    #[test]
+    fn an_engine_list_s_host_rule_keeps_its_subdomains_at_the_proxy() {
+        let judged = "||ads.test^\n@@||px.cdn.test/a.js$domain=shop.test\n";
+        let engine_only = "! Title: hosts\n||cdn.test^\n||other.test^$third-party\n";
+        let mut blocker = TrackerBlocker::from_filter_texts(&[judged, engine_only]).expect("lists");
+        blocker.index_exceptions(&[judged], &[engine_only]);
+        assert!(!blocker.names_in_exception("px.cdn.test"));
+    }
+
+    #[test]
+    fn plain_host_rules_are_read_without_an_engine() {
+        let (hosts, rest) = host_rules(&[
+            "! Title: hosts\n[Adblock Plus]\n||cdn.test^\n  ||b.test^  \n\n",
+            "||c.test^$third-party\n||d.test/ad.js\n@@||e.test^\nf.test##.ad\n||g_h.test^\n",
+        ]);
+        assert_eq!(hosts, HashSet::from(["cdn.test", "b.test"]));
+        assert_eq!(
+            rest,
+            "||c.test^$third-party\n||d.test/ad.js\n@@||e.test^\nf.test##.ad\n||g_h.test^\n"
+        );
+        assert!(listed(&hosts, "px.cdn.test") && listed(&hosts, "cdn.test"));
+        assert!(!listed(&hosts, "xcdn.test") && !listed(&hosts, "test"));
     }
 
     #[test]

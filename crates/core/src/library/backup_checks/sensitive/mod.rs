@@ -100,6 +100,12 @@ fn hold_protection(current: &UserSettings, imported: &mut UserSettings, holding:
             &mut imported.filter_list_auto_update,
             &mut patch.filter_list_auto_update,
         ),
+        (
+            "Extra protection",
+            current.extra_protection,
+            &mut imported.extra_protection,
+            &mut patch.extra_protection,
+        ),
     ];
     for (label, was_on, next, held) in switches {
         if was_on && !*next {

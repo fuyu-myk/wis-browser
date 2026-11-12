@@ -17,12 +17,20 @@ impl UserSettings {
         }
     }
 
-    /// The user's subscriptions and the notice list, each once.
+    /// The lists switches and the protection tier add: the tier's, then the
+    /// notice list.
+    pub fn built_in_lists(&self) -> Vec<&'static str> {
+        let mut lists = self.protection_lists();
+        lists.extend(self.notice_list());
+        lists
+    }
+
+    /// The user's subscriptions and the built-in lists, each once.
     pub fn subscribed_lists(&self) -> Vec<String> {
         let mut lists = self.filter_subscriptions.clone();
-        if let Some(notices) = self.notice_list() {
-            if !lists.iter().any(|url| url == notices) {
-                lists.push(notices.to_owned());
+        for list in self.built_in_lists() {
+            if !lists.iter().any(|url| url == list) {
+                lists.push(list.to_owned());
             }
         }
         lists
@@ -64,21 +72,24 @@ mod tests {
     fn the_notice_list_joins_the_subscriptions_once() {
         let settings = with(true, false);
         let lists = settings.subscribed_lists();
+        let tier = settings.protection_lists().len();
         assert_eq!(lists.last().map(String::as_str), Some(COOKIE_NOTICES_LIST));
-        assert_eq!(lists.len(), settings.filter_subscriptions.len() + 1);
+        assert_eq!(lists.len(), settings.filter_subscriptions.len() + tier + 1);
 
         let subscribed = settings.with_patch(UserSettingsPatch {
             filter_subscriptions: Some(vec![COOKIE_NOTICES_LIST.to_owned()]),
             ..Default::default()
         });
+        assert_eq!(subscribed.subscribed_lists().len(), 1 + tier);
         assert_eq!(
-            subscribed.subscribed_lists(),
-            vec![COOKIE_NOTICES_LIST.to_owned()]
+            subscribed.subscribed_lists()[0],
+            COOKIE_NOTICES_LIST.to_owned()
         );
 
-        assert_eq!(
-            with(false, false).subscribed_lists(),
-            UserSettings::default().filter_subscriptions
-        );
+        let off = with(false, false);
+        assert!(!off
+            .subscribed_lists()
+            .iter()
+            .any(|url| url == COOKIE_NOTICES_LIST));
     }
 }

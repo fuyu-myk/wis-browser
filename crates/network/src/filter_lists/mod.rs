@@ -50,10 +50,10 @@ pub fn load_cached_easylist(cache_dir: &Path) -> Option<String> {
 
 /// Read the cached texts of the given subscription URLs. Missing caches are
 /// skipped (the background refresh will fill them in).
-pub fn load_cached_subscriptions(cache_dir: &Path, urls: &[String]) -> Vec<String> {
+pub fn load_cached_subscriptions(cache_dir: &Path, urls: &[impl AsRef<str>]) -> Vec<String> {
     let mut out = Vec::new();
     for url in urls {
-        let path = fetch::subscription_path(cache_dir, url);
+        let path = fetch::subscription_path(cache_dir, url.as_ref());
         if !path.exists() {
             continue;
         }

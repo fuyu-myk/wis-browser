@@ -55,12 +55,7 @@ impl RuleSpec {
                 let texts: Vec<&str> = texts.iter().map(|text| &**text).collect();
                 capped_list_blocking_json(&texts, MAX_WEBKIT_RULES)
             }
-            RuleSource::List(text) => {
-                wis_network::content_filter::list_blocking_json(&[text]).map(|json| {
-                    let count = rule_count(&json);
-                    Some((json, count))
-                })
-            }
+            RuleSource::List(text) => capped_list_blocking_json(&[text], MAX_WEBKIT_RULES),
         };
         match made {
             Ok(made) => made,
@@ -124,10 +119,15 @@ pub fn each_list(specs: &RuleSpecs) -> Vec<RuleSpec> {
 }
 
 /// Strict's script block, then the tracker lists as one list, then the
-/// notice list's network rules. Each compiles apart. Identifiers hash the
-/// input, so a refreshed list gets a new one and WebKit recompiles, while
-/// the same lists keep their compiled copy.
-pub fn build_rule_specs_from(tracker_texts: &[Arc<str>], notice_rules: Option<&str>) -> RuleSpecs {
+/// notice list's and the extra protection list's network rules. Each compiles
+/// apart, and a list of its own past WebKit's cap stays with the engine.
+/// Identifiers hash the input, so a refreshed list gets a new one and WebKit
+/// recompiles, while the same lists keep their compiled copy.
+pub fn build_rule_specs_from(
+    tracker_texts: &[Arc<str>],
+    notice_rules: Option<&str>,
+    extra_rules: Option<&str>,
+) -> RuleSpecs {
     let texts: Vec<&str> = tracker_texts.iter().map(|text| &**text).collect();
     let trackers = RuleSpec {
         identifier: identifier_for("trackers", &texts),
@@ -136,10 +136,19 @@ pub fn build_rule_specs_from(tracker_texts: &[Arc<str>], notice_rules: Option<&s
             fits: estimated_rules(tracker_texts) <= MAX_WEBKIT_RULES,
         }),
     };
-    let notices = notice_rules.map(|rules| RuleSpec {
-        identifier: identifier_for("notices", &[rules]),
-        source: Arc::new(RuleSource::List(Arc::from(rules))),
-    });
+    let list = |slug: &str, rules: &str| {
+        let rules: Arc<str> = Arc::from(rules);
+        if estimated_rules(std::slice::from_ref(&rules)) > MAX_WEBKIT_RULES {
+            log::warn!("content filter: the {slug} list passes WebKit's cap; the engine keeps it");
+            return None;
+        }
+        Some(RuleSpec {
+            identifier: identifier_for(slug, &[&rules]),
+            source: Arc::new(RuleSource::List(rules)),
+        })
+    };
+    let notices = notice_rules.and_then(|rules| list("notices", rules));
+    let extra = extra_rules.and_then(|rules| list("extra", rules));
     let strict = match wis_network::content_filter::strict_rules_json() {
         Ok(json) => Some(RuleSpec {
             identifier: identifier_for("strict", &[&json]),
@@ -150,7 +159,10 @@ pub fn build_rule_specs_from(tracker_texts: &[Arc<str>], notice_rules: Option<&s
             None
         }
     };
-    let balanced: Vec<RuleSpec> = std::iter::once(trackers).chain(notices).collect();
+    let balanced: Vec<RuleSpec> = std::iter::once(trackers)
+        .chain(notices)
+        .chain(extra)
+        .collect();
     let strict = strict.into_iter().chain(balanced.iter().cloned()).collect();
     HashMap::from([
         (PrivacyMode::Strict, strict),
@@ -216,8 +228,8 @@ mod tests {
     #[test]
     fn the_same_lists_get_the_same_identifier_every_launch() {
         let trackers = list();
-        let first = build_rule_specs_from(&texts(&[&trackers]), None);
-        let second = build_rule_specs_from(&texts(&[&trackers]), None);
+        let first = build_rule_specs_from(&texts(&[&trackers]), None, None);
+        let second = build_rule_specs_from(&texts(&[&trackers]), None, None);
         assert_eq!(
             tracker_id(&first, PrivacyMode::Strict),
             tracker_id(&second, PrivacyMode::Strict)
@@ -237,7 +249,7 @@ mod tests {
         assert_ne!(
             tracker_id(&first, PrivacyMode::Balanced),
             tracker_id(
-                &build_rule_specs_from(&texts(&["||other.test^\n"]), None),
+                &build_rule_specs_from(&texts(&["||other.test^\n"]), None, None),
                 PrivacyMode::Balanced
             )
         );
@@ -248,8 +260,8 @@ mod tests {
     #[test]
     fn every_tracker_list_joins_one_webkit_list() {
         let trackers = list();
-        let alone = build_rule_specs_from(&texts(&[&trackers]), None);
-        let joined = build_rule_specs_from(&texts(&[&trackers, "||ads.test^\n"]), None);
+        let alone = build_rule_specs_from(&texts(&[&trackers]), None, None);
+        let joined = build_rule_specs_from(&texts(&[&trackers, "||ads.test^\n"]), None, None);
         let balanced = &joined[&PrivacyMode::Balanced];
         assert_eq!(balanced.len(), 1);
         let rules = json(&balanced[0]);
@@ -265,10 +277,11 @@ mod tests {
     #[test]
     fn a_notice_list_compiles_on_its_own_beside_the_tracker_list() {
         let trackers = list();
-        let alone = build_rule_specs_from(&texts(&[&trackers]), None);
+        let alone = build_rule_specs_from(&texts(&[&trackers]), None, None);
         let joined = build_rule_specs_from(
             &texts(&[&trackers]),
             Some("||consent.test^\n@@||cdn.test/consent.js\n"),
+            None,
         );
 
         for mode in [PrivacyMode::Strict, PrivacyMode::Balanced] {
@@ -292,6 +305,7 @@ mod tests {
         let specs = build_rule_specs_from(
             &texts(&[&trackers, "@@||lib.wisprobe.test/a.js$script\n"]),
             None,
+            None,
         );
         let strict = &specs[&PrivacyMode::Strict];
         assert_eq!(strict.len(), 2);
@@ -305,7 +319,7 @@ mod tests {
     #[test]
     fn only_a_tracker_list_that_fits_lets_the_proxy_defer() {
         let trackers = list();
-        let specs = build_rule_specs_from(&texts(&[&trackers]), Some("||consent.test^\n"));
+        let specs = build_rule_specs_from(&texts(&[&trackers]), Some("||consent.test^\n"), None);
         let balanced = &specs[&PrivacyMode::Balanced];
         assert!(balanced[0].readies_page_aware());
         assert!(!balanced[1].readies_page_aware(), "the notice list");
@@ -317,8 +331,20 @@ mod tests {
         let huge: String = (0..MAX_WEBKIT_RULES)
             .map(|n| format!("||h{n}.test^\n"))
             .collect();
-        let over = build_rule_specs_from(&texts(&[&huge]), None);
+        let over = build_rule_specs_from(&texts(&[&huge]), None, None);
         assert!(!over[&PrivacyMode::Balanced][0].readies_page_aware());
+    }
+
+    #[test]
+    fn a_list_of_its_own_past_webkit_s_cap_stays_with_the_engine() {
+        let trackers = list();
+        let huge: String = (0..MAX_WEBKIT_RULES)
+            .map(|n| format!("||h{n}.test^\n"))
+            .collect();
+        let specs = build_rule_specs_from(&texts(&[&trackers]), None, Some(&huge));
+        assert_eq!(specs[&PrivacyMode::Balanced].len(), 1);
+        let fits = build_rule_specs_from(&texts(&[&trackers]), None, Some("||h.test^\n"));
+        assert_eq!(fits[&PrivacyMode::Balanced].len(), 2);
     }
 
     #[test]

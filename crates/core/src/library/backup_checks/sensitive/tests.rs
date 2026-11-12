@@ -45,6 +45,7 @@ fn mine() -> UserSettings {
     UserSettings {
         fraud_warning_enabled: true,
         global_privacy_control: true,
+        extra_protection: true,
         doh_resolver: Some("https://dns.quad9.net/dns-query".into()),
         filter_subscriptions: vec!["https://lists.example/one.txt".into()],
         userscripts: vec![script("Mine")],
@@ -82,6 +83,7 @@ fn weaker_protection_waits_and_stronger_comes_in() {
         global_privacy_control: false,
         always_private: false,
         filter_list_auto_update: false,
+        extra_protection: false,
         ..mine()
     };
     let (safe, patch, changes) = hold_settings(&current, weaker);
@@ -91,6 +93,7 @@ fn weaker_protection_waits_and_stronger_comes_in() {
     assert_eq!(patch.global_privacy_control, Some(false));
     assert_eq!(patch.always_private, Some(false));
     assert_eq!(patch.filter_list_auto_update, Some(false));
+    assert_eq!(patch.extra_protection, Some(false));
     assert_eq!(
         changes,
         [
@@ -99,6 +102,7 @@ fn weaker_protection_waits_and_stronger_comes_in() {
             "Global Privacy Control: off",
             "Always launch private: off",
             "Auto-update filter lists: off",
+            "Extra protection: off",
         ]
     );
 
@@ -388,6 +392,7 @@ fn restored_settings_never_weaken_what_was_held() {
         global_privacy_control: false,
         always_private: false,
         filter_list_auto_update: false,
+        extra_protection: false,
         doh_resolver: Some("https://dns.google/dns-query".into()),
         homepage: Some("https://start.evil.example/".into()),
         filter_subscriptions: Vec::new(),
@@ -416,7 +421,7 @@ fn restored_settings_never_weaken_what_was_held() {
 
     let (safe, _, changes) = hold_settings(&current, crafted);
     assert_eq!(applied(&current, &safe), current);
-    assert_eq!(changes.len(), 17);
+    assert_eq!(changes.len(), 18);
 }
 
 #[test]

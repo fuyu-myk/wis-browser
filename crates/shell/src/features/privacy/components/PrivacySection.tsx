@@ -292,7 +292,8 @@ export function PrivacySection({ settings, activeWorkspace, onUpdate }: PrivacyS
           <FilterListsSection
             blockCookieNotices={settings.block_cookie_notices}
             blockAnnoyances={settings.block_annoyances}
-            onNoticeListsChange={onUpdate}
+            extraProtection={settings.extra_protection}
+            onListSwitchChange={onUpdate}
             subscriptions={settings.filter_subscriptions}
             onChange={(filter_subscriptions) => onUpdate({ filter_subscriptions })}
             cosmeticRules={settings.user_cosmetic_rules}
