@@ -266,10 +266,17 @@ pub fn run() {
             commands::sweep_ephemeral_webview_data(app.handle());
 
             // Drop compiled rule lists from previous filter-list versions so
-            // the WebKit store doesn't accumulate stale entries forever.
+            // the WebKit store doesn't accumulate stale entries forever, and
+            // ready the current ones for the tabs about to be restored.
             {
                 let state = app.state::<AppState>();
                 protection::content_filter::prune_stale_rule_lists(state.wis_rule_list_ids());
+                let lists = state.each_rule_list();
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    use protection::content_filter::{ready, REFRESH_WAIT};
+                    ready(&handle, lists, false, REFRESH_WAIT).await;
+                });
             }
 
             // Background EasyPrivacy refresh. Runs once per launch when the

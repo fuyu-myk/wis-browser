@@ -249,11 +249,16 @@ pub(crate) fn apply_notice_list(app: AppHandle, notice_list: Option<&'static str
 /// Rebuilds from the cached lists and re-attaches the new WebKit rules to
 /// every live tab.
 pub(crate) async fn rebuild_filter_lists(app: &AppHandle, state: &AppState) -> WisResult<()> {
+    use crate::protection::content_filter::{forget_unwanted, ready, REFRESH_WAIT};
+
     let (text, _) = wis_network::filter_lists::load_cached_or_default(&state.filter_cache_dir);
-    state
-        .rebuild_filter_engine(text)
-        .await
-        .map_err(wis_core::WisError::from)?;
+    let rebuilt = state
+        .rebuild_filter_engine(text, async |lists| {
+            ready(app, lists, true, REFRESH_WAIT).await;
+        })
+        .await;
+    forget_unwanted(app);
+    rebuilt.map_err(wis_core::WisError::from)?;
 
     let tabs: Vec<(wis_core::TabId, wis_core::PrivacyMode, bool)> = {
         let browser = state.browser.lock().await;

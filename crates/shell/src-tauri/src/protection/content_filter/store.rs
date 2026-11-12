@@ -1,168 +1,11 @@
-//! Engine-level content filtering via `WKContentRuleList` (macOS).
-//!
-//! WebKit applies these rules to requests it makes as the legitimate TLS
-//! endpoint, so filtering happens at the URL layer with TLS, HSTS, and
-//! certificate pinning intact. The rule JSON is generated from the same
-//! filter lists the proxy uses (see `wis_network::content_filter`).
+//! The WebKit side: compiled lists looked up or compiled in the store, and
+//! attached to webviews.
 
 use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
-use std::sync::Arc;
 
-use wis_core::PrivacyMode;
-use wis_network::content_filter::{capped_list_blocking_json, MAX_WEBKIT_RULES};
-
-/// A rule list: a stable identifier (so the WebKit store caches across
-/// launches) and what it compiles from. The JSON is made only when the store
-/// has no compiled copy.
-#[derive(Clone)]
-pub struct RuleSpec {
-    pub identifier: String,
-    source: Arc<RuleSource>,
-}
-
-enum RuleSource {
-    /// The tracker lists as one list, and whether they fit in WebKit's cap.
-    Trackers {
-        texts: Vec<Arc<str>>,
-        fits: bool,
-    },
-    /// A filter list compiled on its own.
-    List(Arc<str>),
-    Json(String),
-}
-
-impl RuleSpec {
-    /// The content-blocker JSON and how many rules it holds.
-    pub fn json(&self) -> Option<(String, usize)> {
-        let made = match &*self.source {
-            RuleSource::Json(json) => return Some((json.clone(), rule_count(json))),
-            RuleSource::Trackers { texts, .. } => {
-                let texts: Vec<&str> = texts.iter().map(|text| &**text).collect();
-                capped_list_blocking_json(&texts, MAX_WEBKIT_RULES)
-            }
-            RuleSource::List(text) => {
-                wis_network::content_filter::list_blocking_json(&[text]).map(|json| {
-                    let count = rule_count(&json);
-                    Some((json, count))
-                })
-            }
-        };
-        match made {
-            Ok(made) => made,
-            Err(err) => {
-                log::warn!(
-                    "content filter: rules for '{}' failed: {err}",
-                    self.identifier
-                );
-                None
-            }
-        }
-    }
-
-    /// Whether this is the whole tracker list.
-    pub fn readies_page_aware(&self) -> bool {
-        matches!(*self.source, RuleSource::Trackers { fits: true, .. })
-    }
-}
-
-fn rule_count(json: &str) -> usize {
-    json.matches("\"trigger\"").count()
-}
-
-/// At most the rules the lists convert to: each network rule makes one, or
-/// two when it also matches documents, plus the first-party document pass
-/// each list gains.
-fn estimated_rules(texts: &[Arc<str>]) -> usize {
-    texts
-        .iter()
-        .map(|text| {
-            1 + text
-                .lines()
-                .map(str::trim)
-                .filter(|line| !line.is_empty() && !line.starts_with(['!', '[']))
-                .map(|line| if matches_documents(line) { 2 } else { 1 })
-                .sum::<usize>()
-        })
-        .sum()
-}
-
-fn matches_documents(rule: &str) -> bool {
-    rule.rsplit_once('$').is_some_and(|(_, options)| {
-        options
-            .split(',')
-            .any(|option| matches!(option.trim(), "doc" | "document" | "all"))
-    })
-}
-
-/// The rule lists each privacy mode attaches, none with Permissive privacy.
-pub type RuleSpecs = HashMap<PrivacyMode, Vec<RuleSpec>>;
-
-/// Strict's script block, then the tracker lists as one list, then the
-/// notice list's network rules. Each compiles apart. Identifiers hash the
-/// input, so a refreshed list gets a new one and WebKit recompiles, while
-/// the same lists keep their compiled copy.
-pub fn build_rule_specs_from(tracker_texts: &[Arc<str>], notice_rules: Option<&str>) -> RuleSpecs {
-    let texts: Vec<&str> = tracker_texts.iter().map(|text| &**text).collect();
-    let trackers = RuleSpec {
-        identifier: identifier_for("trackers", &texts),
-        source: Arc::new(RuleSource::Trackers {
-            texts: tracker_texts.to_vec(),
-            fits: estimated_rules(tracker_texts) <= MAX_WEBKIT_RULES,
-        }),
-    };
-    let notices = notice_rules.map(|rules| RuleSpec {
-        identifier: identifier_for("notices", &[rules]),
-        source: Arc::new(RuleSource::List(Arc::from(rules))),
-    });
-    let strict = match wis_network::content_filter::strict_rules_json() {
-        Ok(json) => Some(RuleSpec {
-            identifier: identifier_for("strict", &[&json]),
-            source: Arc::new(RuleSource::Json(json)),
-        }),
-        Err(err) => {
-            log::warn!("content filter: Strict's script rules failed: {err}");
-            None
-        }
-    };
-    let balanced: Vec<RuleSpec> = std::iter::once(trackers).chain(notices).collect();
-    let strict = strict.into_iter().chain(balanced.iter().cloned()).collect();
-    HashMap::from([
-        (PrivacyMode::Strict, strict),
-        (PrivacyMode::Balanced, balanced),
-        (PrivacyMode::Permissive, Vec::new()),
-    ])
-}
-
-/// The list that keeps a Tor or SOCKS workspace's pages off this machine.
-pub fn local_spec() -> &'static RuleSpec {
-    static SPEC: std::sync::LazyLock<RuleSpec> = std::sync::LazyLock::new(|| {
-        let json = wis_network::content_filter::local_blocking_json();
-        RuleSpec {
-            identifier: identifier_for("local", &[&json]),
-            source: Arc::new(RuleSource::Json(json)),
-        }
-    });
-    &SPEC
-}
-
-pub const RULE_LIST_PREFIX: &str = "wis-cb-";
-/// The local list's identifiers, which [`identifier_for`] gives.
-pub const LOCAL_LIST_PREFIX: &str = "wis-cb-local-";
-
-/// Bump when the conversion to WebKit rules changes, so lists compiled by the
-/// old conversion are replaced.
-const RULES_VERSION: u32 = 3;
-
-/// Hashes the input rather than the JSON: the converter emits each rule's
-/// resource types in hash order, so the same list never converts to the same
-/// text twice.
-fn identifier_for(slug: &str, filter_texts: &[&str]) -> String {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    RULES_VERSION.hash(&mut hasher);
-    filter_texts.hash(&mut hasher);
-    format!("{RULE_LIST_PREFIX}{slug}-{:016x}", hasher.finish())
-}
+use super::RuleSpec;
+#[cfg(target_os = "macos")]
+use super::RULE_LIST_PREFIX;
 
 /// Callers waiting on one compile per identifier.
 struct Waiters<F> {
@@ -201,10 +44,10 @@ impl<F> Waiters<F> {
 ///
 /// The `WKContentRuleListStore` persists compiled lists by identifier, so the
 /// store is asked to **look the identifier up first** and the expensive
-/// compile (a full parse of a 110k-rule list, seconds of CPU) runs only on a
-/// miss: in practice once per filter-list version, instead of on every tab
-/// creation and every launch. The identifier hashes the input lists (see
-/// [`build_rule_specs_from`]), so a refreshed list misses naturally.
+/// compile (a full parse of a 110k-rule list) runs only on a miss. In
+/// practice, this occurs once per filter-list version, instead of on every
+/// tab creation and every launch. The identifier hashes the input lists (see
+/// [`super::build_rule_specs_from`]), so a refreshed list misses naturally.
 #[cfg(target_os = "macos")]
 pub fn attach_rule_list<R: tauri::Runtime>(
     webview: &tauri::webview::Webview<R>,
@@ -224,7 +67,7 @@ pub fn attach_rule_list<R: tauri::Runtime>(
                 log::warn!("content filter: WKWebView pointer was null");
                 return;
             };
-            resolve(app, spec, move |list| {
+            resolve(app, spec, true, move |list| {
                 if !list.is_null() {
                     swap_in(&wkwebview, false, &[list]);
                 }
@@ -266,7 +109,7 @@ pub fn replace_rule_lists<R: tauri::Runtime>(
             for spec in specs {
                 let left = left.clone();
                 let wkwebview = wkwebview.clone();
-                resolve(app.clone(), spec, move |list| {
+                resolve(app.clone(), spec, true, move |list| {
                     let mut left = left.borrow_mut();
                     if let Some(list) = Id::retain(list) {
                         left.1.push(list);
@@ -310,6 +153,7 @@ unsafe fn swap_in(
 /// Hands `spec`'s compiled list to `then`, compiling it on a store miss, or a
 /// null list when it fails or a later rebuild no longer wants it. The store
 /// calls back on the main thread; a miss makes the JSON on a blocking thread.
+/// `attaching` when `then` adds the list to a webview.
 ///
 /// # Safety
 /// Main thread.
@@ -317,6 +161,7 @@ unsafe fn swap_in(
 unsafe fn resolve<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     spec: RuleSpec,
+    attaching: bool,
     then: impl FnOnce(*mut objc2::runtime::AnyObject) + 'static,
 ) {
     use std::cell::Cell;
@@ -328,11 +173,19 @@ unsafe fn resolve<R: tauri::Runtime>(
     use objc2::{class, msg_send};
 
     let then = Rc::new(Cell::new(Some(then)));
+    let (marking, marked) = (app.clone(), spec.clone());
     let finish = move |list: *mut AnyObject| {
         if let Some(then) = then.take() {
             then(list);
+            if attaching && !list.is_null() {
+                mark_attached(&marking, &marked);
+            }
         }
     };
+
+    if with_ready(&spec.identifier, &finish) {
+        return;
+    }
 
     let store: *mut AnyObject = msg_send![class!(WKContentRuleListStore), defaultStore];
     let Ok(id_c) = CString::new(spec.identifier.as_str()) else {
@@ -353,13 +206,12 @@ unsafe fn resolve<R: tauri::Runtime>(
             return;
         }
         if !list.is_null() {
-            mark_attached(&app, &spec);
+            keep_ready(identifier, list);
             finish(list);
-            log::info!("content filter: attached '{identifier}' from compiled cache");
+            log::info!("content filter: '{identifier}' from compiled cache");
             return;
         }
 
-        // Cache miss: one compile per list, however many tabs ask for it.
         let first = COMPILING.with(|compiling| {
             compiling
                 .borrow_mut()
@@ -456,9 +308,9 @@ unsafe fn compile<R: tauri::Runtime>(
             return;
         }
 
-        mark_attached(&app, &spec);
+        keep_ready(identifier, list);
         settle(identifier, list);
-        log::info!("content filter: compiled + attached '{identifier}' ({rule_count} rules)");
+        log::info!("content filter: compiled '{identifier}' ({rule_count} rules)");
     });
 
     let _: () = msg_send![
@@ -469,11 +321,11 @@ unsafe fn compile<R: tauri::Runtime>(
     ];
 }
 
-/// The whole tracker list reached a tab, so the proxy can leave WebKit the
-/// hosts its exceptions name. Under the rules' lock, so a rebuild clearing the
-/// flag cannot fall between the check and the store.
+/// A webview took `spec`. Once that is the whole current tracker list, the
+/// proxy can leave WebKit the hosts its exceptions name. Under the rules'
+/// lock.
 #[cfg(target_os = "macos")]
-fn mark_attached<R: tauri::Runtime>(app: &tauri::AppHandle<R>, spec: &RuleSpec) {
+pub fn mark_attached<R: tauri::Runtime>(app: &tauri::AppHandle<R>, spec: &RuleSpec) {
     use tauri::Manager;
     if !spec.readies_page_aware() {
         return;
@@ -528,6 +380,149 @@ thread_local! {
     /// Lists compiling on the main thread, with the tabs waiting for each.
     static COMPILING: std::cell::RefCell<Waiters<Waiter>> =
         std::cell::RefCell::new(Waiters::default());
+    /// Compiled lists, for webviews to take as they are created.
+    static READY: std::cell::RefCell<HashMap<String, objc2::rc::Id<objc2::runtime::AnyObject>>> =
+        std::cell::RefCell::new(HashMap::new());
+    /// A refresh's lists, compiled before they replace the current ones.
+    static AHEAD: std::cell::RefCell<std::collections::HashSet<String>> =
+        std::cell::RefCell::new(std::collections::HashSet::new());
+}
+
+#[cfg(target_os = "macos")]
+fn is_ready(identifier: &str) -> bool {
+    READY.with(|ready| ready.borrow().contains_key(identifier))
+}
+
+/// Runs `then` with the identifier's compiled list, if one is at hand.
+#[cfg(target_os = "macos")]
+pub(super) fn with_ready(
+    identifier: &str,
+    then: impl FnOnce(*mut objc2::runtime::AnyObject),
+) -> bool {
+    let list = READY.with(|ready| ready.borrow().get(identifier).cloned());
+    list.map(|list| then(objc2::rc::Id::as_ptr(&list).cast_mut()))
+        .is_some()
+}
+
+#[cfg(target_os = "macos")]
+fn keep_ready(identifier: &str, list: *mut objc2::runtime::AnyObject) {
+    // SAFETY: a `WKContentRuleList` the store just handed over, on the main
+    // thread.
+    if let Some(list) = unsafe { objc2::rc::Id::retain(list) } {
+        READY.with(|ready| ready.borrow_mut().insert(identifier.to_owned(), list));
+    }
+}
+
+/// Compiles the lists the store lacks, and waits at most `limit`. `ahead`
+/// marks a refresh's lists, not yet current.
+#[cfg(target_os = "macos")]
+pub async fn ready<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    specs: Vec<RuleSpec>,
+    ahead: bool,
+    limit: std::time::Duration,
+) {
+    if specs.is_empty() {
+        return;
+    }
+    let (done, readied) = tokio::sync::oneshot::channel();
+    let on_main = app.clone();
+    // SAFETY: `run_on_main_thread` runs it on the main thread.
+    let readying = move || unsafe { ready_on_main(on_main, specs, ahead, done) };
+    if let Err(err) = app.run_on_main_thread(readying) {
+        log::warn!("content filter: lists not readied: {err}");
+        return;
+    }
+    if tokio::time::timeout(limit, readied).await.is_err() {
+        log::info!("content filter: lists still compiling after {limit:?}");
+    }
+}
+
+/// # Safety
+/// Main thread.
+#[cfg(target_os = "macos")]
+unsafe fn ready_on_main<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    specs: Vec<RuleSpec>,
+    ahead: bool,
+    done: tokio::sync::oneshot::Sender<()>,
+) {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let missing: Vec<RuleSpec> = specs
+        .into_iter()
+        .filter(|spec| !is_ready(&spec.identifier))
+        .collect();
+    if ahead {
+        AHEAD.with(|lists| {
+            let ids = missing.iter().map(|spec| spec.identifier.clone());
+            lists.borrow_mut().extend(ids);
+        });
+    }
+    if missing.is_empty() {
+        let _ = done.send(());
+        return;
+    }
+
+    let countdown = Rc::new(RefCell::new(Countdown::new(missing.len(), done)));
+    for spec in missing {
+        let countdown = countdown.clone();
+        resolve(app.clone(), spec, false, move |_| {
+            countdown.borrow_mut().tick()
+        });
+    }
+}
+
+/// Sends `done` once `left` lists have resolved. Dropped first, it ends the
+/// wait too.
+#[cfg(any(target_os = "macos", test))]
+struct Countdown {
+    left: usize,
+    done: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl Countdown {
+    fn new(left: usize, done: tokio::sync::oneshot::Sender<()>) -> Self {
+        Self {
+            left,
+            done: Some(done),
+        }
+    }
+
+    fn tick(&mut self) {
+        self.left = self.left.saturating_sub(1);
+        if self.left == 0 {
+            if let Some(done) = self.done.take() {
+                let _ = done.send(());
+            }
+        }
+    }
+}
+
+/// After a refresh swaps its lists in, drops the compiled lists no webview
+/// will take.
+#[cfg(target_os = "macos")]
+pub fn forget_unwanted<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    use tauri::Manager;
+
+    let on_main = app.clone();
+    let forgetting = move || {
+        let current = on_main
+            .try_state::<crate::state::AppState>()
+            .map(|state| state.wis_rule_list_ids())
+            .unwrap_or_default();
+        AHEAD.with(|ahead| ahead.borrow_mut().retain(|id| !current.contains(id)));
+        READY.with(|ready| {
+            ready
+                .borrow_mut()
+                .retain(|id, _| current.contains(id) || AHEAD.with(|a| a.borrow().contains(id)))
+        });
+    };
+    if let Err(err) = app.run_on_main_thread(forgetting) {
+        log::warn!("content filter: old lists not released: {err}");
+    }
 }
 
 /// Hands a finished compile to every waiting tab.
@@ -554,14 +549,14 @@ pub fn attach_rule_lists<R: tauri::Runtime>(
 #[cfg(target_os = "macos")]
 fn still_wanted<R: tauri::Runtime>(app: &tauri::AppHandle<R>, identifier: &str) -> bool {
     use tauri::Manager;
-    app.try_state::<crate::state::AppState>()
-        .is_none_or(|state| state.wis_rule_list_ids().iter().any(|id| id == identifier))
+    AHEAD.with(|ahead| ahead.borrow().contains(identifier))
+        || app
+            .try_state::<crate::state::AppState>()
+            .is_none_or(|state| state.wis_rule_list_ids().iter().any(|id| id == identifier))
 }
 
 /// Remove compiled rule lists left behind by previous filter-list versions.
-/// Every Wis identifier is `wis-cb-<list>-<hash>`; anything with the prefix
-/// that isn't in `keep` is stale (the hash changed with a list refresh) and
-/// would otherwise accumulate on disk forever. Call once at startup.
+/// Every Wis identifier is `wis-cb-<list>-<hash>`. Called once at startup.
 #[cfg(target_os = "macos")]
 pub fn prune_stale_rule_lists(keep: Vec<String>) {
     use std::ffi::{CStr, CString};
@@ -581,6 +576,7 @@ pub fn prune_stale_rule_lists(keep: Vec<String>) {
             if identifiers.is_null() {
                 return;
             }
+
             let count: usize = msg_send![identifiers, count];
             for i in 0..count {
                 let ns_id: *mut AnyObject = msg_send![identifiers, objectAtIndex: i];
@@ -605,6 +601,7 @@ pub fn prune_stale_rule_lists(keep: Vec<String>) {
                 if store.is_null() {
                     return;
                 }
+
                 let done = RcBlock::new(move |_error: *mut AnyObject| {});
                 let _: () = msg_send![
                     store,
@@ -621,6 +618,21 @@ pub fn prune_stale_rule_lists(keep: Vec<String>) {
 
 #[cfg(not(target_os = "macos"))]
 pub fn prune_stale_rule_lists(_keep: Vec<String>) {}
+
+#[cfg(not(target_os = "macos"))]
+pub async fn ready<R: tauri::Runtime>(
+    _app: &tauri::AppHandle<R>,
+    _specs: Vec<RuleSpec>,
+    _ahead: bool,
+    _limit: std::time::Duration,
+) {
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn forget_unwanted<R: tauri::Runtime>(_app: &tauri::AppHandle<R>) {}
+
+#[cfg(not(target_os = "macos"))]
+pub fn mark_attached<R: tauri::Runtime>(_app: &tauri::AppHandle<R>, _spec: &RuleSpec) {}
 
 #[cfg(not(target_os = "macos"))]
 pub fn attach_rule_list<R: tauri::Runtime>(
@@ -642,140 +654,6 @@ pub fn replace_rule_lists<R: tauri::Runtime>(
 mod tests {
     use super::*;
 
-    /// Rules with several resource types, which the converter emits in hash
-    /// order.
-    fn list() -> String {
-        (0..50)
-            .map(|n| format!("/beacon{n}?$script,image,font,stylesheet,media\n"))
-            .collect()
-    }
-
-    fn texts(lists: &[&str]) -> Vec<Arc<str>> {
-        lists.iter().map(|list| Arc::from(*list)).collect()
-    }
-
-    fn tracker_id(specs: &RuleSpecs, mode: PrivacyMode) -> Option<String> {
-        specs[&mode].first().map(|spec| spec.identifier.clone())
-    }
-
-    fn json(spec: &RuleSpec) -> String {
-        spec.json().expect("rules").0
-    }
-
-    #[test]
-    fn the_same_lists_get_the_same_identifier_every_launch() {
-        let trackers = list();
-        let first = build_rule_specs_from(&texts(&[&trackers]), None);
-        let second = build_rule_specs_from(&texts(&[&trackers]), None);
-        assert_eq!(
-            tracker_id(&first, PrivacyMode::Strict),
-            tracker_id(&second, PrivacyMode::Strict)
-        );
-        assert_eq!(
-            tracker_id(&first, PrivacyMode::Balanced),
-            tracker_id(&second, PrivacyMode::Balanced)
-        );
-        assert_eq!(
-            first[&PrivacyMode::Strict][1].identifier,
-            first[&PrivacyMode::Balanced][0].identifier,
-            "one tracker list for every mode"
-        );
-        assert!(first[&PrivacyMode::Strict][0]
-            .identifier
-            .starts_with("wis-cb-strict-"));
-        assert_ne!(
-            tracker_id(&first, PrivacyMode::Balanced),
-            tracker_id(
-                &build_rule_specs_from(&texts(&["||other.test^\n"]), None),
-                PrivacyMode::Balanced
-            )
-        );
-    }
-
-    /// One list, so each list's exceptions lift the blocks of the others,
-    /// as they do in the proxy's engine.
-    #[test]
-    fn every_tracker_list_joins_one_webkit_list() {
-        let trackers = list();
-        let alone = build_rule_specs_from(&texts(&[&trackers]), None);
-        let joined = build_rule_specs_from(&texts(&[&trackers, "||ads.test^\n"]), None);
-        let balanced = &joined[&PrivacyMode::Balanced];
-        assert_eq!(balanced.len(), 1);
-        let rules = json(&balanced[0]);
-        assert!(rules.contains("beacon0") && rules.contains("ads\\\\.test"));
-        assert_ne!(
-            tracker_id(&alone, PrivacyMode::Balanced),
-            tracker_id(&joined, PrivacyMode::Balanced)
-        );
-    }
-
-    /// WebKit applies a list's exceptions only within that list, so the
-    /// notice list's own cannot lift Strict's script block or EasyPrivacy's.
-    #[test]
-    fn a_notice_list_compiles_on_its_own_beside_the_tracker_list() {
-        let trackers = list();
-        let alone = build_rule_specs_from(&texts(&[&trackers]), None);
-        let joined = build_rule_specs_from(
-            &texts(&[&trackers]),
-            Some("||consent.test^\n@@||cdn.test/consent.js\n"),
-        );
-
-        for mode in [PrivacyMode::Strict, PrivacyMode::Balanced] {
-            let specs = &joined[&mode];
-            let notices = specs.last().expect("notice list");
-            assert_eq!(specs.len(), alone[&mode].len() + 1);
-            assert!(specs[..specs.len() - 1]
-                .iter()
-                .all(|spec| !json(spec).contains("consent")));
-            assert!(json(notices).contains("consent"));
-            assert!(notices.identifier.starts_with("wis-cb-notices-"));
-        }
-        assert!(joined[&PrivacyMode::Permissive].is_empty());
-    }
-
-    /// WebKit applies a list's exceptions only within it, so no filter list's
-    /// exception can lift Strict's script block.
-    #[test]
-    fn strict_s_script_block_compiles_apart_from_the_filter_lists() {
-        let trackers = list();
-        let specs = build_rule_specs_from(
-            &texts(&[&trackers, "@@||lib.wisprobe.test/a.js$script\n"]),
-            None,
-        );
-        let strict = &specs[&PrivacyMode::Strict];
-        assert_eq!(strict.len(), 2);
-        assert!(json(&strict[0]).contains("third-party"));
-        assert!(!json(&strict[0]).contains("wisprobe"));
-        assert!(json(&strict[1]).contains("wisprobe"));
-        assert!(!json(&strict[1]).contains("third-party"));
-        assert_eq!(specs[&PrivacyMode::Balanced].len(), 1);
-    }
-
-    #[test]
-    fn only_a_tracker_list_that_fits_lets_the_proxy_defer() {
-        let trackers = list();
-        let specs = build_rule_specs_from(&texts(&[&trackers]), Some("||consent.test^\n"));
-        let balanced = &specs[&PrivacyMode::Balanced];
-        assert!(balanced[0].readies_page_aware());
-        assert!(!balanced[1].readies_page_aware(), "the notice list");
-        assert!(
-            !specs[&PrivacyMode::Strict][0].readies_page_aware(),
-            "Strict's own list"
-        );
-
-        let huge: String = (0..MAX_WEBKIT_RULES)
-            .map(|n| format!("||h{n}.test^\n"))
-            .collect();
-        let over = build_rule_specs_from(&texts(&[&huge]), None);
-        assert!(!over[&PrivacyMode::Balanced][0].readies_page_aware());
-    }
-
-    #[test]
-    fn a_rule_that_also_matches_documents_counts_twice() {
-        let lists = texts(&["||a.test^\n||b.test^$all\n! comment\n||c.test^$script,document\n"]);
-        assert_eq!(estimated_rules(&lists), 1 + 1 + 2 + 2);
-    }
-
     #[test]
     fn tabs_asking_for_one_list_share_its_compile() {
         let mut waiters = Waiters::default();
@@ -788,9 +666,23 @@ mod tests {
     }
 
     #[test]
-    fn the_local_list_carries_its_rules() {
-        let (rules, count) = local_spec().json().expect("rules");
-        assert!(rules.contains("localhost"));
-        assert_eq!(count, 8);
+    fn a_wait_ends_when_its_last_list_resolves() {
+        use tokio::sync::oneshot::error::TryRecvError;
+
+        let (done, mut readied) = tokio::sync::oneshot::channel();
+        let mut countdown = Countdown::new(2, done);
+        countdown.tick();
+        assert_eq!(readied.try_recv(), Err(TryRecvError::Empty));
+        countdown.tick();
+        assert_eq!(readied.try_recv(), Ok(()));
+    }
+
+    #[test]
+    fn a_wait_whose_lists_never_resolve_ends_when_they_are_dropped() {
+        use tokio::sync::oneshot::error::TryRecvError;
+
+        let (done, mut readied) = tokio::sync::oneshot::channel();
+        drop(Countdown::new(1, done));
+        assert_eq!(readied.try_recv(), Err(TryRecvError::Closed));
     }
 }

@@ -19,6 +19,8 @@ pub fn install_configuration_hook() {
     wry::set_configuration_hook(Box::new(|label, config| {
         // SAFETY: wry calls this on the main thread with the live
         // WKWebViewConfiguration the webview is about to be created from.
+        unsafe { crate::protection::content_filter::creation::add(label, config.cast()) };
+        // SAFETY: as above.
         let config = unsafe { &*config.cast::<WKWebViewConfiguration>() };
         // SAFETY: the same call, on the main thread, before the webview exists.
         unsafe { crate::protection::hardening::apply(label, config) };

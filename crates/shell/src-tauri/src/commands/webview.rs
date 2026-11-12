@@ -681,6 +681,13 @@ pub async fn create_tab_webview(
                 builder.initialization_script(crate::canvas::page::token_script(&label_ident));
         }
     }
+    {
+        use crate::protection::content_filter::{creation, ready, TAB_WAIT};
+
+        let lists = creation::lists_for(&state, workspace_id).await;
+        ready(&app, lists, false, TAB_WAIT).await;
+    }
+    let specs = crate::protection::content_filter::creation::lists_for(&state, workspace_id).await;
     let tab_workspace = state
         .browser
         .lock()
@@ -693,6 +700,7 @@ pub async fn create_tab_webview(
         crate::protection::hardening::wanted(&state, tab_workspace).await
     };
     crate::protection::hardening::mark(&label_ident, hardening);
+    crate::protection::content_filter::creation::mark(&label_ident, &specs);
     crate::protection::uncloak::register(&state, &label_ident, workspace_id);
     crate::protection::uncloak::opening_page(&state, &label_ident, &url);
     let child = window
@@ -706,6 +714,7 @@ pub async fn create_tab_webview(
                 &label_ident,
                 crate::protection::hardening::Hardening::default(),
             );
+            crate::protection::content_filter::creation::abandon(&label_ident);
             crate::canvas::page::forget(&app, &label_ident);
             WisError::InvalidInput {
                 message: format!("add_child failed: {err}"),
@@ -751,23 +760,7 @@ pub async fn create_tab_webview(
         });
     }
 
-    #[cfg(not(target_os = "macos"))]
-    let _ = label_ident;
-
-    let (privacy_mode, local) = {
-        let browser = state.browser.lock().await;
-        browser
-            .workspace(workspace_id)
-            .map_or((wis_core::PrivacyMode::default(), false), |w| {
-                (w.privacy_mode, crate::protection::local_block::applies(w))
-            })
-    };
-
-    // Engine-level filtering is best-effort: a failure must not block the tab.
-    let specs = state.rule_specs(privacy_mode, local);
-    if let Err(err) = crate::protection::content_filter::attach_rule_lists(&child, &specs) {
-        log::warn!("content filter: attach skipped: {err}");
-    }
+    attach_lists(&app, &state, &child, &label_ident, workspace_id, &specs).await;
 
     // Apple-proxied Safe Browsing warning.
     crate::platform::webview_prefs::apply_fraud_warning(&child, fraud_warning);
@@ -852,6 +845,12 @@ pub async fn create_tab_webview(
 
     // Cosmetic filtering (element hiding). Permissive workspaces opt out of
     // blocking entirely, so they skip the channel too.
+    let privacy_mode = state
+        .browser
+        .lock()
+        .await
+        .workspace(workspace_id)
+        .map_or(wis_core::PrivacyMode::default(), |w| w.privacy_mode);
     if privacy_mode != wis_core::PrivacyMode::Permissive && !canvas_tab {
         crate::protection::cosmetic::install(&child);
         // Seed the document-start scriptlet for the first URL now, before the
@@ -1023,6 +1022,36 @@ pub async fn close_tab_webview(app: AppHandle, label: String) -> WisResult<()> {
     })?;
 
     Ok(())
+}
+
+/// Attaches the lists the tab's configuration did not take, or the current
+/// ones when its workspace changed lists while it was being created. Filtering
+/// is best-effort.
+async fn attach_lists(
+    app: &AppHandle,
+    state: &AppState,
+    child: &tauri::Webview,
+    label: &str,
+    workspace: WorkspaceId,
+    specs: &[crate::protection::content_filter::RuleSpec],
+) {
+    use crate::protection::content_filter::{
+        attach_rule_lists, creation, mark_attached, replace_rule_lists,
+    };
+
+    let creation::Created { taken, late } = creation::created(label, specs);
+    let current = creation::lists_for(state, workspace).await;
+    let attached = if creation::same_lists(&current, specs) {
+        for spec in &taken {
+            mark_attached(app, spec);
+        }
+        attach_rule_lists(child, &late)
+    } else {
+        replace_rule_lists(child, &current)
+    };
+    if let Err(err) = attached {
+        log::warn!("content filter: attach skipped: {err}");
+    }
 }
 
 pub(crate) fn destroy_tab_webview(app: &AppHandle, webview: &tauri::Webview) -> tauri::Result<()> {

@@ -464,6 +464,14 @@ impl AppState {
         crate::protection::site_protection::for_url(&saved, &session, url)
     }
 
+    /// Every list a webview may attach, each once.
+    pub fn each_rule_list(&self) -> Vec<RuleSpec> {
+        let rules = self.content_rules.read().expect("content_rules poisoned");
+        let mut lists = crate::protection::content_filter::each_list(&rules);
+        lists.push(crate::protection::content_filter::local_spec().clone());
+        lists
+    }
+
     pub fn wis_rule_list_ids(&self) -> Vec<String> {
         let mut ids = self.blockable_rule_list_ids();
         ids.push(
@@ -845,8 +853,16 @@ impl AppState {
     /// tabs, which keep the port they were built with. Live tab webviews still hold
     /// the previous rule list attached by [`crate::protection::content_filter`]; the
     /// caller is responsible for re-attaching the new specs to active tabs.
+    /// 
+    /// `ready` gets each new list before the swap, so it can compile them
+    /// while new tabs still take the previous lists.
+    /// 
     /// Returns the number of bytes in the new filter text for diagnostics.
-    pub async fn rebuild_filter_engine(&self, filter_text: String) -> Result<usize, WisShellError> {
+    pub async fn rebuild_filter_engine(
+        &self,
+        filter_text: String,
+        ready: impl AsyncFnOnce(Vec<RuleSpec>),
+    ) -> Result<usize, WisShellError> {
         let _one_at_a_time = self.filter_rebuild.lock().await;
         let subscriptions = {
             let browser = self.browser.lock().await;
@@ -860,6 +876,7 @@ impl AppState {
         .await
         .map_err(|err| WisShellError::Other(format!("rebuild blocker: {err}")))?
         .map_err(|err| WisShellError::Other(format!("rebuild blocker: {err}")))?;
+        ready(crate::protection::content_filter::each_list(&rules)).await;
 
         {
             let mut rules_guard = self.content_rules.write().expect("content_rules poisoned");
@@ -1077,13 +1094,41 @@ mod tests {
         let before = state.content_rule_specs(PrivacyMode::Balanced).remove(0);
         let new_text = "||example.test^\n||another.test^\n";
         state
-            .rebuild_filter_engine(new_text.to_string())
+            .rebuild_filter_engine(new_text.to_string(), async |_| {})
             .await
             .expect("rebuild succeeds");
         let after = state.content_rule_specs(PrivacyMode::Balanced).remove(0);
         assert_ne!(
             before.identifier, after.identifier,
             "swap must produce a fresh identifier"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_rebuild_readies_the_new_lists_while_tabs_still_get_the_old() {
+        let state = app_state_for_test();
+        let before = state.content_rule_specs(PrivacyMode::Strict);
+        let seen = std::sync::Mutex::new(None);
+        state
+            .rebuild_filter_engine("||example.test^\n".to_owned(), async |specs| {
+                let current = state.content_rule_specs(PrivacyMode::Strict);
+                *seen.lock().unwrap() = Some((specs, current));
+            })
+            .await
+            .expect("rebuild succeeds");
+
+        let (readied, current) = seen.into_inner().unwrap().expect("readied before the swap");
+        let ids = |specs: &[RuleSpec]| -> Vec<String> {
+            specs.iter().map(|spec| spec.identifier.clone()).collect()
+        };
+        assert_eq!(ids(&current), ids(&before), "not swapped in yet");
+        let after = ids(&state.content_rule_specs(PrivacyMode::Strict));
+        let readied = ids(&readied);
+        assert!(after.iter().all(|id| readied.contains(id)));
+        assert_eq!(
+            readied.len(),
+            after.len(),
+            "each list once, Balanced's inside Strict's"
         );
     }
 
@@ -1190,7 +1235,7 @@ mod tests {
         let port = state.ensure_proxy_for(ws_id).await.expect("start");
 
         state
-            .rebuild_filter_engine("||example.test^\n".to_string())
+            .rebuild_filter_engine("||example.test^\n".to_string(), async |_| {})
             .await
             .expect("rebuild succeeds");
 
