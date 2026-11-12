@@ -17,9 +17,11 @@ declare const WidgetIdBrand: unique symbol
 declare const TabFolderIdBrand: unique symbol
 declare const DownloadIdBrand: unique symbol
 declare const ThemeIdBrand: unique symbol
+declare const ContainerIdBrand: unique symbol
 
 export type TabId = string & { readonly [TabIdBrand]: never }
 export type WorkspaceId = string & { readonly [WorkspaceIdBrand]: never }
+export type ContainerId = string & { readonly [ContainerIdBrand]: never }
 export type WidgetId = string & { readonly [WidgetIdBrand]: never }
 export type TabFolderId = string & { readonly [TabFolderIdBrand]: never }
 export type DownloadId = string & { readonly [DownloadIdBrand]: never }
@@ -380,14 +382,12 @@ export interface Workspace {
   selected_folder_id: TabFolderId | null
   essentials: EssentialPin[]
   active_tab_id: TabId | null
-  privacy_mode: PrivacyMode
+  /** The container its pages run in (site data, route, protection). */
+  container_id: ContainerId
   /** In-window split layout; null = single pane (active tab). */
   pane_tree: PaneNode | null
   /** Private/incognito workspace: non-persistent data store, never saved. */
   ephemeral: boolean
-  /** Upstream proxy this workspace routes through (Tor/SOCKS5/HTTP); null = direct. */
-  upstream_proxy: UpstreamProxy | null
-  lockdown: boolean
   /** Custom page background; null = theme default. */
   background: Background | null
   /** Custom flat dot colour overriding the accent preset; null = preset. */
@@ -947,8 +947,24 @@ export interface Widget {
   group: WidgetGroup | null
 }
 
+/** Mirrors `wis_core::ContainerKind`. */
+export type ContainerKind = 'global' | 'regular' | 'private'
+
+/** Isolates its pages: site data, network route and protection. Mirrors `wis_core::Container`. */
+export interface Container {
+  id: ContainerId
+  name: string
+  kind: ContainerKind
+  privacy_mode: PrivacyMode
+  /** Upstream proxy its pages route through (Tor/SOCKS5); null = direct. */
+  upstream_proxy: UpstreamProxy | null
+  lockdown: boolean
+}
+
 export interface BrowserState {
   workspaces: Workspace[]
+  /** Global first; private ones are never saved. */
+  containers: Container[]
   tabs: Tab[]
   active_workspace_id: WorkspaceId
   settings: UserSettings
@@ -960,6 +976,7 @@ export interface BrowserState {
 
 export type WisError =
   | { code: 'workspace_not_found'; id: WorkspaceId }
+  | { code: 'container_not_found'; id: ContainerId }
   | { code: 'tab_not_found'; id: TabId }
   | { code: 'invalid_url'; url: string }
   | { code: 'cannot_delete_last_workspace' }

@@ -345,6 +345,29 @@ CREATE TABLE cards (
 );
 "#;
 
+/// Containers take each workspace's protection: every workspace gets its own,
+/// under its id so its site data stays its own, and the built-in Global
+/// container (`wis_core::workspaces::container::GLOBAL_CONTAINER_ID`) joins
+/// them. The workspace columns stay, written from the container.
+const M0027_CONTAINERS: &str = r#"
+CREATE TABLE containers (
+    id              TEXT    NOT NULL PRIMARY KEY,
+    position        INTEGER NOT NULL,
+    name            TEXT    NOT NULL,
+    kind            TEXT    NOT NULL,
+    privacy_mode    TEXT    NOT NULL,
+    upstream_proxy  TEXT,
+    lockdown        INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO containers (id, position, name, kind, privacy_mode)
+    VALUES ('4cb5fe05-8715-4617-877b-8487639a5b16', 0, 'Global', 'global', 'balanced');
+INSERT INTO containers (id, position, name, kind, privacy_mode, upstream_proxy, lockdown)
+    SELECT id, position + 1, name, 'regular', privacy_mode, upstream_proxy, lockdown
+    FROM workspaces;
+ALTER TABLE workspaces ADD COLUMN container_id TEXT;
+UPDATE workspaces SET container_id = id;
+"#;
+
 /// Every migration, in order. The index of the last entry is the schema
 /// version a fresh database lands on.
 const ALL: &[&str] = &[
@@ -374,6 +397,7 @@ const ALL: &[&str] = &[
     M0024_CLOSED_TAB_ARCHIVED,
     M0025_ADDRESSES,
     M0026_CARDS,
+    M0027_CONTAINERS,
 ];
 
 fn all() -> Migrations<'static> {
@@ -501,6 +525,153 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM cards", [], |row| row.get(0))
             .expect("card table");
         assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn a_profile_from_before_containers_gives_each_workspace_its_own() {
+        let mut conn = Connection::open_in_memory().expect("open in-memory db");
+        Migrations::new(ALL[..26].iter().copied().map(M::up).collect())
+            .to_latest(&mut conn)
+            .expect("migrate to version 26");
+        conn.execute_batch(
+            "INSERT INTO workspaces (id, position, name, accent, privacy_mode, upstream_proxy, lockdown)
+             VALUES ('11111111-1111-4111-8111-111111111111', 0, 'Home', 'primary', 'strict', '{\"kind\":\"tor\"}', 1),
+                    ('22222222-2222-4222-8222-222222222222', 1, 'Work', 'mint', 'permissive', NULL, 0);",
+        )
+        .expect("workspaces");
+
+        run(&mut conn).expect("migrate to latest");
+
+        let rows: Vec<(String, String, String, String, Option<String>, bool)> = conn
+            .prepare(
+                "SELECT id, name, kind, privacy_mode, upstream_proxy, lockdown
+                 FROM containers ORDER BY position",
+            )
+            .expect("select")
+            .query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                ))
+            })
+            .expect("rows")
+            .collect::<Result<_, _>>()
+            .expect("read");
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].2, "global");
+        assert_eq!(rows[0].0, "4cb5fe05-8715-4617-877b-8487639a5b16");
+        assert_eq!(
+            rows[1],
+            (
+                "11111111-1111-4111-8111-111111111111".into(),
+                "Home".into(),
+                "regular".into(),
+                "strict".into(),
+                Some("{\"kind\":\"tor\"}".into()),
+                true
+            )
+        );
+        assert_eq!(rows[2].3, "permissive");
+        let linked: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM workspaces WHERE container_id = id",
+                [],
+                |row| row.get(0),
+            )
+            .expect("links");
+        assert_eq!(linked, 2);
+    }
+
+    #[test]
+    fn a_workspace_whose_container_is_gone_gets_its_own_back_from_its_columns() {
+        let mut conn = Connection::open_in_memory().expect("open in-memory db");
+        run(&mut conn).expect("migrate");
+        let state = wis_core::BrowserState::new_with_defaults();
+        let id = state.workspaces[0].id;
+        let state = state.with_workspace_lockdown(id, true).expect("lockdown");
+        let tx = conn.transaction().expect("tx");
+        crate::sqlite::repo::save(&tx, &state).expect("save");
+        tx.commit().expect("commit");
+        conn.execute("DELETE FROM containers WHERE kind = 'regular'", [])
+            .expect("drop");
+
+        let loaded = crate::sqlite::repo::load(&conn)
+            .expect("load")
+            .expect("state");
+        assert!(loaded.container_of(id).expect("repaired").lockdown);
+        assert!(loaded.invariant_violations().is_empty());
+    }
+
+    #[test]
+    fn a_migrated_profile_loads_whole() {
+        let mut conn = Connection::open_in_memory().expect("open in-memory db");
+        Migrations::new(ALL[..26].iter().copied().map(M::up).collect())
+            .to_latest(&mut conn)
+            .expect("migrate to version 26");
+        conn.execute_batch(
+            "INSERT INTO workspaces (id, position, name, accent, privacy_mode, upstream_proxy, lockdown)
+             VALUES ('11111111-1111-4111-8111-111111111111', 0, 'Home', 'primary', 'strict', '{\"kind\":\"tor\"}', 1);",
+        )
+        .expect("workspace");
+        run(&mut conn).expect("migrate to latest");
+
+        let loaded = crate::sqlite::repo::load(&conn)
+            .expect("load")
+            .expect("state");
+        assert!(loaded.invariant_violations().is_empty());
+        let home = loaded.workspaces[0].id;
+        let container = loaded.container_of(home).expect("its own");
+        assert_eq!(container.id.as_uuid(), home.as_uuid());
+        assert_eq!(container.upstream_proxy, Some(wis_core::UpstreamProxy::Tor));
+        assert!(container.lockdown);
+    }
+
+    #[test]
+    fn a_lost_global_container_comes_back_and_a_bad_container_row_is_rebuilt() {
+        let mut conn = Connection::open_in_memory().expect("open in-memory db");
+        run(&mut conn).expect("migrate");
+        let state = wis_core::BrowserState::new_with_defaults();
+        let id = state.workspaces[0].id;
+        let tx = conn.transaction().expect("tx");
+        crate::sqlite::repo::save(&tx, &state).expect("save");
+        tx.commit().expect("commit");
+        conn.execute_batch(
+            "DELETE FROM containers WHERE kind = 'global';
+             UPDATE containers SET privacy_mode = 'nonsense';",
+        )
+        .expect("damage");
+
+        let loaded = crate::sqlite::repo::load(&conn)
+            .expect("load")
+            .expect("state");
+        assert!(loaded.invariant_violations().is_empty());
+        assert!(loaded.container(wis_core::GLOBAL_CONTAINER_ID).is_ok());
+        assert!(loaded.container_of(id).is_ok());
+    }
+
+    #[test]
+    fn a_container_row_of_the_wrong_kind_is_set_right_on_load() {
+        let mut conn = Connection::open_in_memory().expect("open in-memory db");
+        run(&mut conn).expect("migrate");
+        let state = wis_core::BrowserState::new_with_defaults();
+        let id = state.workspaces[0].id;
+        let tx = conn.transaction().expect("tx");
+        crate::sqlite::repo::save(&tx, &state).expect("save");
+        tx.commit().expect("commit");
+        conn.execute_batch(
+            "UPDATE containers SET kind = CASE kind WHEN 'global' THEN 'regular' ELSE 'private' END;",
+        )
+        .expect("damage");
+
+        let loaded = crate::sqlite::repo::load(&conn)
+            .expect("load")
+            .expect("state");
+        assert!(loaded.invariant_violations().is_empty());
+        assert!(!loaded.container_of(id).expect("own").is_private());
     }
 
     #[test]

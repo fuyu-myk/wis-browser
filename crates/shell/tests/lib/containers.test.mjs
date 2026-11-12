@@ -1,0 +1,25 @@
+// A workspace's container (`features/workspaces/lib/containers.ts`).
+
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import { containerOf } from '../../src/features/workspaces/lib/containers.ts'
+
+const global = { id: 'g', name: 'Global', kind: 'global', privacy_mode: 'balanced', upstream_proxy: null, lockdown: false }
+const own = { id: 'c1', name: 'Work', kind: 'regular', privacy_mode: 'strict', upstream_proxy: { kind: 'tor' }, lockdown: true }
+const state = {
+  workspaces: [{ id: 'w1', container_id: 'c1' }, { id: 'w2', container_id: 'gone' }],
+  containers: [global, own],
+}
+
+test('a workspace’s pages run in the container it links to', () => {
+  assert.equal(containerOf(state, 'w1'), own)
+})
+
+test('no workspace, an unknown one or a lost container gives no container', () => {
+  assert.equal(containerOf(state, null), undefined)
+  assert.equal(containerOf(state, undefined), undefined)
+  assert.equal(containerOf(state, 'nope'), undefined)
+  assert.equal(containerOf(state, 'w2'), undefined)
+  assert.equal(containerOf(undefined, 'w1'), undefined)
+})

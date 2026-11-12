@@ -16,6 +16,7 @@ import { cx } from '@/lib/cx'
 import { SearchIcon } from '@/lib/icons'
 import { applicableProtection, fingerprintingApplies, isUnprotected, siteOf } from '@/features/site/lib/sitePanel'
 import { connectionKind, NEW_TAB_URL } from '@/lib/url'
+import { containerOf } from '@/features/workspaces/lib/containers'
 
 const CONNECTIONS: Record<'secure' | 'local' | 'insecure', { className: string; title: string; label: string; glyph: ReactNode }> = {
   secure: {
@@ -49,7 +50,7 @@ export function SiteButton({ activeTab }: { activeTab: Tab | null }) {
   const url = activeTab?.url ?? ''
   const site = siteOf(url)
   const { data: state } = useBrowserState()
-  const mode = state?.workspaces.find((w) => w.id === activeTab?.workspace_id)?.privacy_mode
+  const mode = containerOf(state, activeTab?.workspace_id)?.privacy_mode
   const unprotected = isUnprotected(applicableProtection(useSiteProtection(site), fingerprintingApplies(mode)))
 
   if (!activeTab || !url || url === NEW_TAB_URL) return <SearchIcon className="ico" />

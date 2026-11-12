@@ -37,6 +37,7 @@ import {
 } from '@/features/site/lib/sitePanel'
 import { forgetSiteRule, siteRules } from '@/features/site/lib/siteRules'
 import { connectionKind, SETTINGS_URL } from '@/lib/url'
+import { containerOf } from '@/features/workspaces/lib/containers'
 
 const CONNECTION = {
   secure: 'Secure connection',
@@ -97,7 +98,7 @@ export function SitePanelSurface() {
   const listed = expanded && counted && blocks.total > 0
   const rules = state && site ? siteRules(state.settings, site) : []
   const workspaceId = state?.tabs.find((t) => t.id === panel?.tabId)?.workspace_id
-  const fingerprintingSwitch = fingerprintingApplies(state?.workspaces.find((w) => w.id === workspaceId)?.privacy_mode)
+  const fingerprintingSwitch = fingerprintingApplies(containerOf(state, workspaceId)?.privacy_mode)
 
   useLayoutEffect(() => {
     const body = bodyRef.current

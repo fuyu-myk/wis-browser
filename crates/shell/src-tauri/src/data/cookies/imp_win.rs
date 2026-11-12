@@ -266,8 +266,11 @@ async fn other_route_webview(
     let state = app.state::<AppState>();
     let proxied = {
         let browser = state.browser.lock().await;
-        match browser.workspace(workspace_id) {
-            Ok(ws) if !ws.ephemeral => ws.upstream_proxy.is_some(),
+        match (
+            browser.workspace(workspace_id),
+            browser.container_of(workspace_id),
+        ) {
+            (Ok(ws), Ok(container)) if !ws.ephemeral => container.upstream_proxy.is_some(),
             _ => return Ok(None),
         }
     };

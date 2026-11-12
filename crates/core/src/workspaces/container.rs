@@ -1,0 +1,142 @@
+//! Containers isolate: a container owns its pages' site data, network route
+//! and protection, and each workspace links to one.
+
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::ids::{ContainerId, WorkspaceId};
+use crate::privacy::policy::PrivacyMode;
+use crate::workspaces::proxy::UpstreamProxy;
+
+/// The built-in container every profile has.
+pub const GLOBAL_CONTAINER_ID: ContainerId =
+    ContainerId::from_uuid(Uuid::from_u128(0x4cb5fe05_8715_4617_877b_8487639a5b16));
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContainerKind {
+    /// Built in, never deleted.
+    Global,
+    Regular,
+    /// In memory only, and never saved.
+    Private,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Container {
+    pub id: ContainerId,
+    pub name: String,
+    pub kind: ContainerKind,
+    pub privacy_mode: PrivacyMode,
+    /// `None` connects directly.
+    #[serde(default)]
+    pub upstream_proxy: Option<UpstreamProxy>,
+    /// WebKit's Lockdown Mode for the container's pages (macOS 14+).
+    #[serde(default)]
+    pub lockdown: bool,
+}
+
+impl ContainerId {
+    /// A workspace's own container shares its id, so the site data stored
+    /// under the workspace's id stays its container's.
+    pub const fn of_workspace(workspace: WorkspaceId) -> Self {
+        Self::from_uuid(*workspace.as_uuid())
+    }
+}
+
+impl Container {
+    pub fn global() -> Self {
+        Self {
+            id: GLOBAL_CONTAINER_ID,
+            name: "Global".to_owned(),
+            kind: ContainerKind::Global,
+            privacy_mode: PrivacyMode::default(),
+            upstream_proxy: None,
+            lockdown: false,
+        }
+    }
+
+    /// The container a workspace gets of its own.
+    pub fn own(workspace: WorkspaceId, name: &str, private: bool, mode: PrivacyMode) -> Self {
+        Self {
+            id: ContainerId::of_workspace(workspace),
+            name: name.to_owned(),
+            kind: if private {
+                ContainerKind::Private
+            } else {
+                ContainerKind::Regular
+            },
+            privacy_mode: mode,
+            upstream_proxy: None,
+            lockdown: false,
+        }
+    }
+
+    pub fn is_private(&self) -> bool {
+        self.kind == ContainerKind::Private
+    }
+
+    pub fn with_name(&self, name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            ..self.clone()
+        }
+    }
+
+    pub fn with_privacy_mode(&self, privacy_mode: PrivacyMode) -> Self {
+        Self {
+            privacy_mode,
+            ..self.clone()
+        }
+    }
+
+    pub fn with_upstream_proxy(&self, upstream_proxy: Option<UpstreamProxy>) -> Self {
+        Self {
+            upstream_proxy,
+            ..self.clone()
+        }
+    }
+
+    pub fn with_lockdown(&self, lockdown: bool) -> Self {
+        Self {
+            lockdown,
+            ..self.clone()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_workspace_s_own_container_keeps_its_id_and_so_its_site_data() {
+        let workspace = WorkspaceId::new();
+        let own = Container::own(workspace, "Work", false, PrivacyMode::Strict);
+        assert_eq!(own.id.as_uuid(), workspace.as_uuid());
+        assert_eq!(own.name, "Work");
+        assert_eq!(own.kind, ContainerKind::Regular);
+        assert_eq!(own.privacy_mode, PrivacyMode::Strict);
+        assert_eq!((own.upstream_proxy, own.lockdown), (None, false));
+    }
+
+    #[test]
+    fn a_private_workspace_s_container_is_private() {
+        let own = Container::own(WorkspaceId::new(), "Private", true, PrivacyMode::Balanced);
+        assert_eq!(own.kind, ContainerKind::Private);
+        assert!(own.is_private());
+        assert!(!Container::global().is_private());
+    }
+
+    #[test]
+    fn the_global_container_has_one_fixed_id() {
+        let global = Container::global();
+        assert_eq!(global.id, GLOBAL_CONTAINER_ID);
+        assert_eq!(global.kind, ContainerKind::Global);
+        assert_eq!(global.privacy_mode, PrivacyMode::default());
+        assert_eq!(
+            GLOBAL_CONTAINER_ID.as_uuid().to_string(),
+            "4cb5fe05-8715-4617-877b-8487639a5b16"
+        );
+    }
+}

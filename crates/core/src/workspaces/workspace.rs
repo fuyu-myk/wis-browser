@@ -2,12 +2,10 @@
 //! essentials, and privacy preset.
 
 use crate::appearance::background::{Background, BackgroundDrafts};
-use crate::ids::{TabFolderId, TabId, WorkspaceId};
-use crate::privacy::policy::PrivacyMode;
+use crate::ids::{ContainerId, TabFolderId, TabId, WorkspaceId};
 use crate::tabs::folder::TabFolder;
 use crate::tabs::pane::{PaneBranch, PaneNode, SplitDir};
 use crate::tabs::tab::Tab;
-use crate::workspaces::proxy::UpstreamProxy;
 use serde::{Deserialize, Serialize};
 
 /// Accent colours available for a workspace,
@@ -56,7 +54,10 @@ pub struct Workspace {
     pub selected_folder_id: Option<TabFolderId>,
     pub essentials: Vec<EssentialPin>,
     pub active_tab_id: Option<TabId>,
-    pub privacy_mode: PrivacyMode,
+    /// The container its pages run in (see [`crate::workspaces::container`]).
+    /// Backups from before containers have none; restoring gives one.
+    #[serde(default)]
+    pub container_id: ContainerId,
     /// In-window split layout. `None` shows a single tab (`active_tab_id`);
     /// `Some(tree)` tiles the leaf tabs side-by-side with `active_tab_id` as
     /// the focused pane. Serde-defaults to `None` so existing state loads
@@ -69,13 +70,6 @@ pub struct Workspace {
     /// existing persisted state deserialises unchanged.
     #[serde(default)]
     pub ephemeral: bool,
-    /// Upstream proxy this workspace routes traffic through (e.g. Tor via a
-    /// local SOCKS5). `None` = direct connection. Serde-defaults to `None`.
-    #[serde(default)]
-    pub upstream_proxy: Option<UpstreamProxy>,
-    /// WebKit's Lockdown Mode for the workspace's pages (macOS 14+).
-    #[serde(default)]
-    pub lockdown: bool,
     /// Custom page background (gradient or imported wallpaper). `None` uses
     /// the theme default. Serde-defaults to `None`.
     #[serde(default)]
@@ -101,8 +95,9 @@ impl Workspace {
     }
 
     fn new_inner(name: String, accent: AccentColor, ephemeral: bool) -> Self {
+        let id = WorkspaceId::new();
         Self {
-            id: WorkspaceId::new(),
+            id,
             name,
             accent,
             icon: None,
@@ -112,11 +107,9 @@ impl Workspace {
             selected_folder_id: None,
             essentials: Vec::new(),
             active_tab_id: None,
-            privacy_mode: PrivacyMode::default(),
+            container_id: ContainerId::of_workspace(id),
             pane_tree: None,
             ephemeral,
-            upstream_proxy: None,
-            lockdown: false,
             background: None,
             custom_accent: None,
             background_drafts: BackgroundDrafts::default(),
@@ -216,20 +209,6 @@ impl Workspace {
         }
 
         next
-    }
-
-    pub fn with_privacy_mode(&self, mode: PrivacyMode) -> Self {
-        Self {
-            privacy_mode: mode,
-            ..self.clone()
-        }
-    }
-
-    pub fn with_lockdown(&self, lockdown: bool) -> Self {
-        Self {
-            lockdown,
-            ..self.clone()
-        }
     }
 
     // -- tab folders --------------------------------------------------------
@@ -332,13 +311,6 @@ impl Workspace {
     pub fn with_ephemeral(&self, ephemeral: bool) -> Self {
         Self {
             ephemeral,
-            ..self.clone()
-        }
-    }
-
-    pub fn with_upstream_proxy(&self, upstream_proxy: Option<UpstreamProxy>) -> Self {
-        Self {
-            upstream_proxy,
             ..self.clone()
         }
     }

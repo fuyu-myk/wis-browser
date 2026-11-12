@@ -5,6 +5,7 @@ use crate::appearance::widget::{Widget, WidgetKind};
 use crate::ids::{UserscriptId, WidgetId};
 use crate::navigation::search::CustomSearchEngine;
 use crate::sites::protection::SiteProtection;
+use crate::workspaces::container::Container;
 use crate::workspaces::link_routing::LinkRoute;
 use crate::workspaces::workspace::Workspace;
 use crate::AccentColor;
@@ -473,36 +474,40 @@ fn long_lists_name_ten_and_count_the_rest() {
 
 #[test]
 fn workspace_proxies_and_weaker_protection_wait() {
-    let mut proxied = Workspace::new("Work".into(), AccentColor::Primary);
-    proxied.upstream_proxy = Some(UpstreamProxy::Socks5 {
+    let socks = UpstreamProxy::Socks5 {
         host: "10.0.0.9".into(),
         port: 1080,
-    });
-    let mut open = Workspace::new("Open".into(), AccentColor::Primary);
-    open.privacy_mode = PrivacyMode::Permissive;
-    let mut tor = Workspace::new("Tor".into(), AccentColor::Primary);
-    tor.upstream_proxy = Some(UpstreamProxy::Tor);
-    tor.privacy_mode = PrivacyMode::Permissive;
+    };
+    let backed = |name: &str, mode: PrivacyMode, upstream: Option<UpstreamProxy>| {
+        let workspace = Workspace::new(name.into(), AccentColor::Primary);
+        let container =
+            Container::own(workspace.id, name, false, mode).with_upstream_proxy(upstream);
+        (workspace, container)
+    };
+    let (proxied, proxied_in) = backed("Work", PrivacyMode::Balanced, Some(socks.clone()));
+    let (open, open_in) = backed("Open", PrivacyMode::Permissive, None);
+    let (tor, tor_in) = backed("Tor", PrivacyMode::Permissive, Some(UpstreamProxy::Tor));
     let profile = ProfileBackup {
         workspaces: vec![proxied.clone(), open.clone(), tor.clone()],
+        containers: vec![proxied_in, open_in, tor_in],
         ..ProfileBackup::default()
     };
 
     let (profile, workspaces) = hold_workspaces(profile, PrivacyMode::Balanced);
-    assert_eq!(profile.workspaces[0].upstream_proxy, None);
-    assert_eq!(profile.workspaces[1].privacy_mode, PrivacyMode::Balanced);
+    assert_eq!(profile.containers[0].upstream_proxy, None);
+    assert_eq!(profile.containers[1].privacy_mode, PrivacyMode::Balanced);
     assert_eq!(
-        profile.workspaces[2].upstream_proxy,
+        profile.containers[2].upstream_proxy,
         Some(UpstreamProxy::Tor)
     );
-    assert_eq!(profile.workspaces[2].privacy_mode, PrivacyMode::Balanced);
+    assert_eq!(profile.containers[2].privacy_mode, PrivacyMode::Balanced);
     assert_eq!(
         workspaces,
         [
             HeldWorkspace {
                 id: proxied.id,
                 name: "Work".into(),
-                upstream: proxied.upstream_proxy,
+                upstream: Some(socks),
                 privacy_mode: None,
             },
             HeldWorkspace {

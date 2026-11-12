@@ -9,7 +9,7 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Url};
-use wis_core::Workspace;
+use wis_core::Container;
 
 /// Per-window frequency.
 const TOAST_EVERY: Duration = Duration::from_secs(30);
@@ -17,10 +17,10 @@ const TOAST: &str = "Local addresses are blocked in Tor and SOCKS workspaces";
 
 static TOASTED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 
-/// Whether `workspace`'s pages need keeping off this machine here rather
+/// Whether a container's pages need keeping off this machine here rather
 /// than by its proxy.
-pub fn applies(workspace: &Workspace) -> bool {
-    cfg!(target_os = "macos") && workspace.upstream_proxy.is_some()
+pub fn applies(container: &Container) -> bool {
+    cfg!(target_os = "macos") && container.upstream_proxy.is_some()
 }
 
 /// For a navigation hook in such a workspace: true when `url` is this
@@ -55,7 +55,7 @@ fn due(toasted: &mut HashMap<String, Instant>, window: &str, now: Instant) -> bo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wis_core::{AccentColor, UpstreamProxy};
+    use wis_core::UpstreamProxy;
 
     #[test]
     fn a_window_hears_why_once_while_a_page_keeps_trying() {
@@ -69,7 +69,12 @@ mod tests {
 
     #[test]
     fn only_a_proxied_workspace_on_macos_needs_it() {
-        let workspace = Workspace::new("w".into(), AccentColor::Primary);
+        let workspace = Container::own(
+            wis_core::WorkspaceId::new(),
+            "w",
+            false,
+            wis_core::PrivacyMode::Balanced,
+        );
         assert!(!applies(&workspace));
         let proxied = workspace.with_upstream_proxy(Some(UpstreamProxy::Tor));
         assert_eq!(applies(&proxied), cfg!(target_os = "macos"));

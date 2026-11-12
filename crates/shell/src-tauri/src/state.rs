@@ -586,12 +586,12 @@ impl AppState {
             .unwrap_or_default()
     }
 
-    /// The lists a workspace's pages attach: its privacy mode's, and the
+    /// The lists a container's pages attach: its privacy mode's, and the
     /// local list where its pages must be kept off this machine.
-    pub fn workspace_rule_specs(&self, workspace: &wis_core::Workspace) -> Vec<RuleSpec> {
+    pub fn container_rule_specs(&self, container: &wis_core::Container) -> Vec<RuleSpec> {
         self.rule_specs(
-            workspace.privacy_mode,
-            crate::protection::local_block::applies(workspace),
+            container.privacy_mode,
+            crate::protection::local_block::applies(container),
         )
     }
 
@@ -619,7 +619,9 @@ impl AppState {
     /// `BrowserState`.
     pub async fn request_policy_for_active_workspace(&self) -> RequestPolicy {
         let browser = self.browser.lock().await;
-        let mode = browser.active_workspace().privacy_mode;
+        let mode = browser
+            .container_of(browser.active_workspace_id)
+            .map_or(PrivacyMode::default(), |c| c.privacy_mode);
         RequestPolicy::new(mode, self.current_tracker_blocker())
             .with_global_privacy_control(browser.settings.global_privacy_control)
     }
@@ -634,12 +636,12 @@ impl AppState {
     pub async fn ensure_proxy_for(&self, workspace_id: WorkspaceId) -> Result<u16, WisShellError> {
         let (privacy_mode, upstream_setting, global_privacy_control) = {
             let browser = self.browser.lock().await;
-            let ws = browser
-                .workspace(workspace_id)
+            let container = browser
+                .container_of(workspace_id)
                 .map_err(WisShellError::from)?;
             (
-                ws.privacy_mode,
-                ws.upstream_proxy.clone(),
+                container.privacy_mode,
+                container.upstream_proxy.clone(),
                 browser.settings.global_privacy_control,
             )
         };
@@ -678,8 +680,8 @@ impl AppState {
         let current = {
             let browser = self.browser.lock().await;
             browser
-                .workspace(workspace_id)
-                .map(|ws| (ws.privacy_mode, ws.upstream_proxy.clone()))
+                .container_of(workspace_id)
+                .map(|c| (c.privacy_mode, c.upstream_proxy.clone()))
                 .ok()
         };
         if let Some((mode_now, upstream_now)) = current {
@@ -736,10 +738,10 @@ impl AppState {
     ) -> Result<(), WisShellError> {
         let (privacy_mode, upstream_setting, global_privacy_control) = {
             let browser = self.browser.lock().await;
-            match browser.workspace(workspace_id) {
-                Ok(ws) => (
-                    ws.privacy_mode,
-                    ws.upstream_proxy.clone(),
+            match browser.container_of(workspace_id) {
+                Ok(c) => (
+                    c.privacy_mode,
+                    c.upstream_proxy.clone(),
                     browser.settings.global_privacy_control,
                 ),
                 Err(_) => return Ok(()),
@@ -769,8 +771,8 @@ impl AppState {
 
         {
             let browser = self.browser.lock().await;
-            if let Ok(ws) = browser.workspace(workspace_id) {
-                if ws.privacy_mode != privacy_mode || ws.upstream_proxy != upstream_setting {
+            if let Ok(c) = browser.container_of(workspace_id) {
+                if c.privacy_mode != privacy_mode || c.upstream_proxy != upstream_setting {
                     log::info!("workspace {workspace_id} route changed while resolving; skipping");
                     return Ok(());
                 }
@@ -1018,21 +1020,9 @@ mod tests {
         {
             let mut guard = state.browser.lock().await;
             let active_id = guard.active_workspace_id;
-            let workspaces: Vec<_> = guard
-                .workspaces
-                .iter()
-                .map(|w| {
-                    if w.id == active_id {
-                        w.with_privacy_mode(PrivacyMode::Strict)
-                    } else {
-                        w.clone()
-                    }
-                })
-                .collect();
-            *guard = BrowserState {
-                workspaces,
-                ..guard.clone()
-            };
+            *guard = guard
+                .with_workspace_privacy_mode(active_id, PrivacyMode::Strict)
+                .expect("active workspace");
         }
         let policy = state.request_policy_for_active_workspace().await;
         assert_eq!(policy.privacy_mode(), PrivacyMode::Strict);
@@ -1063,13 +1053,14 @@ mod tests {
     #[test]
     fn a_proxied_workspace_on_macos_also_gets_the_local_list() {
         let state = app_state_for_test();
-        let workspace = wis_core::Workspace::new("w".into(), wis_core::AccentColor::Primary);
+        let workspace =
+            wis_core::Container::own(WorkspaceId::new(), "w", false, PrivacyMode::Balanced);
         let local = crate::protection::content_filter::local_spec()
             .identifier
             .clone();
-        let ids = |w: &wis_core::Workspace| -> Vec<String> {
+        let ids = |c: &wis_core::Container| -> Vec<String> {
             state
-                .workspace_rule_specs(w)
+                .container_rule_specs(c)
                 .into_iter()
                 .map(|spec| spec.identifier)
                 .collect()

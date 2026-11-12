@@ -36,7 +36,8 @@ pub use appearance::theme::{CustomTheme, ModeTokens, ThemeFile, ThemeTokens, THE
 pub use appearance::widget::{Widget, WidgetGroup, WidgetKind};
 pub use error::{WisError, WisResult};
 pub use ids::{
-    CanvasId, DownloadId, TabFolderId, TabId, ThemeId, UserscriptId, WidgetId, WorkspaceId,
+    CanvasId, ContainerId, DownloadId, TabFolderId, TabId, ThemeId, UserscriptId, WidgetId,
+    WorkspaceId,
 };
 pub use library::chain_cookies::ChainCookies;
 pub use library::download::{
@@ -77,5 +78,6 @@ pub use vault::password_csv::{
     parse_password_csv, to_password_csv, ParsedCredential, ParsedCredentials,
 };
 pub use vault::password_offer::PasswordOffer;
+pub use workspaces::container::{Container, ContainerKind, GLOBAL_CONTAINER_ID};
 pub use workspaces::proxy::UpstreamProxy;
 pub use workspaces::workspace::{AccentColor, EssentialPin, Workspace};

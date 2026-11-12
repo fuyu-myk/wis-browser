@@ -265,12 +265,13 @@ fn a_workspace_s_lockdown_switch_is_its_own() {
     let s0 = BrowserState::new_with_defaults();
     let (s1, other) = s0.with_new_workspace("Work".into(), AccentColor::Mint);
     let first = s1.workspaces[0].id;
-    assert!(!s1.workspaces[0].lockdown);
+    let locked = |s: &BrowserState, id| s.container_of(id).unwrap().lockdown;
+    assert!(!locked(&s1, first));
 
     let s2 = s1.with_workspace_lockdown(first, true).unwrap();
-    assert!(s2.workspace(first).unwrap().lockdown);
-    assert!(!s2.workspace(other.id).unwrap().lockdown);
-    assert!(!s1.workspaces[0].lockdown);
+    assert!(locked(&s2, first));
+    assert!(!locked(&s2, other.id));
+    assert!(!locked(&s1, first));
     assert_clean(&s2);
 
     let ghost = Workspace::new("ghost".into(), AccentColor::Primary);
@@ -287,10 +288,11 @@ fn new_workspaces_take_the_default_privacy_mode() {
         ..Default::default()
     });
     let (state, regular) = state.with_new_workspace("Work".into(), AccentColor::Mint);
-    let (_, private) = state.with_new_private_workspace("Private".into(), AccentColor::Rose);
+    let (state, private) = state.with_new_private_workspace("Private".into(), AccentColor::Rose);
+    let mode = |id| state.container_of(id).unwrap().privacy_mode;
 
-    assert_eq!(regular.privacy_mode, PrivacyMode::Strict);
-    assert_eq!(private.privacy_mode, PrivacyMode::Strict);
+    assert_eq!(mode(regular.id), PrivacyMode::Strict);
+    assert_eq!(mode(private.id), PrivacyMode::Strict);
 }
 
 #[test]
@@ -482,28 +484,13 @@ fn switching_active_tab_touches_its_last_active_timestamp() {
 fn setting_a_workspaces_privacy_mode_is_isolated_to_that_workspace() {
     let s0 = BrowserState::new_with_defaults();
     let (s1, ws_b) = s0.with_new_workspace("B".into(), AccentColor::Sun);
-    let updated_workspace = ws_b.with_privacy_mode(PrivacyMode::Strict);
-    let workspaces = s1
-        .workspaces
-        .iter()
-        .map(|w| {
-            if w.id == ws_b.id {
-                updated_workspace.clone()
-            } else {
-                w.clone()
-            }
-        })
-        .collect();
-    let s2 = BrowserState {
-        workspaces,
-        ..s1.clone()
-    };
+    let s2 = s1
+        .with_workspace_privacy_mode(ws_b.id, PrivacyMode::Strict)
+        .unwrap();
+    let mode = |id| s2.container_of(id).unwrap().privacy_mode;
+    assert_eq!(mode(ws_b.id), PrivacyMode::Strict);
     assert_eq!(
-        s2.workspace(ws_b.id).unwrap().privacy_mode,
-        PrivacyMode::Strict
-    );
-    assert_eq!(
-        s2.workspaces[0].privacy_mode,
+        mode(s2.workspaces[0].id),
         PrivacyMode::Balanced,
         "default workspace must be unaffected"
     );

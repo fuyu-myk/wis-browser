@@ -365,13 +365,13 @@ pub async fn open_widget_panel(
         let ws_id = state
             .window_workspace(window.label())
             .unwrap_or(browser.active_workspace_id);
-        let (ephemeral, privacy_mode, local_off, proxied) =
+        let ephemeral = browser.workspace(ws_id).is_ok_and(|w| w.ephemeral);
+        let (privacy_mode, local_off, proxied) =
             browser
-                .workspace(ws_id)
-                .map_or((false, Default::default(), false, false), |w| {
-                    let local_off = crate::protection::local_block::applies(w);
-                    let proxied = w.upstream_proxy.is_some();
-                    (w.ephemeral, w.privacy_mode, local_off, proxied)
+                .container_of(ws_id)
+                .map_or((Default::default(), false, false), |c| {
+                    let local_off = crate::protection::local_block::applies(c);
+                    (c.privacy_mode, local_off, c.upstream_proxy.is_some())
                 });
         let user_agent = wis_core::ua_for_host(
             wis_core::sites::domain::site_url(&parsed)

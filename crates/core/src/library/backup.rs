@@ -15,6 +15,7 @@ use crate::settings::user_settings::UserSettings;
 use crate::state::BrowserState;
 use crate::tabs::pane::PaneNode;
 use crate::tabs::tab::Tab;
+use crate::workspaces::container::Container;
 use crate::workspaces::link_routing::{sanitized_link_routes, LinkRoute};
 use crate::workspaces::workspace::Workspace;
 use crate::{WisError, WisResult};
@@ -82,18 +83,16 @@ pub struct WorkspaceCanvases {
 
 /// The workspace graph (workspaces + their tabs) plus per-workspace bookmarks
 /// and history. `bookmarks`/`history` reference workspaces by id, remapped
-/// alongside the graph on re-mint.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+/// alongside the graph on re-mint. The file holds each workspace's container
+/// inline (see [`crate::library::backup_containers`]).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(from = "crate::library::backup_containers::ProfileBackupShape")]
 pub struct ProfileBackup {
-    #[serde(default)]
     pub workspaces: Vec<Workspace>,
-    #[serde(default)]
+    pub containers: Vec<Container>,
     pub tabs: Vec<Tab>,
-    #[serde(default)]
     pub bookmarks: Vec<WorkspaceBookmarks>,
-    #[serde(default)]
     pub history: Vec<WorkspaceHistory>,
-    #[serde(default)]
     pub canvases: Vec<WorkspaceCanvases>,
 }
 
@@ -315,6 +314,7 @@ fn remint_profile(profile: &mut ProfileBackup) -> HashMap<WorkspaceId, Workspace
         *ws = ws.with_selected_folder_of_active(&profile.tabs);
     }
 
+    crate::library::backup_containers::remint_containers(profile, &ws_map);
     for wb in profile.bookmarks.iter_mut() {
         wb.workspace = ws_map.get(&wb.workspace).copied().unwrap_or(wb.workspace);
     }
@@ -378,6 +378,10 @@ pub fn merge_profile(
 
         let ws_id = ws.id;
         state.workspaces.push(ws.clone());
+        if state.container(ws.container_id).is_err() {
+            let container = crate::library::backup_containers::container_for(profile, ws);
+            state.containers.push(container);
+        }
         for tab in profile.tabs.iter().filter(|t| t.workspace_id == ws_id) {
             state.tabs.push(tab.touched());
         }

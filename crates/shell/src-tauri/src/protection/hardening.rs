@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use tauri::{AppHandle, Emitter, State};
-use wis_core::{BrowserState, PrivacyMode, TabId, WisError, WisResult, Workspace, WorkspaceId};
+use wis_core::{BrowserState, Container, PrivacyMode, TabId, WisError, WisResult, WorkspaceId};
 
 use crate::state::AppState;
 
@@ -27,14 +27,14 @@ pub struct Hardening {
 }
 
 impl Hardening {
-    pub fn of(workspace: &Workspace) -> Self {
+    pub fn of(container: &Container) -> Self {
         if !cfg!(target_os = "macos") {
             return Self::default();
         }
         Self {
-            lockdown: workspace.lockdown,
-            fingerprinting: workspace.privacy_mode != PrivacyMode::Permissive,
-            no_webrtc: workspace.upstream_proxy.is_some(),
+            lockdown: container.lockdown,
+            fingerprinting: container.privacy_mode != PrivacyMode::Permissive,
+            no_webrtc: container.upstream_proxy.is_some(),
         }
     }
 }
@@ -51,7 +51,7 @@ pub async fn wanted(state: &AppState, workspace: WorkspaceId) -> Hardening {
         .browser
         .lock()
         .await
-        .workspace(workspace)
+        .container_of(workspace)
         .map_or_else(|_| Hardening::default(), Hardening::of)
 }
 
@@ -155,32 +155,32 @@ pub async fn set_workspace_lockdown(
     state: State<'_, AppState>,
     id: WorkspaceId,
     enabled: bool,
-) -> WisResult<Workspace> {
+) -> WisResult<Container> {
     if !cfg!(target_os = "macos") {
         return Err(WisError::InvalidInput {
             message: "Lockdown Mode needs macOS".into(),
         });
     }
 
-    let (workspace, changed, pages) = crate::commands::mutate(&app, &state, |s| {
-        let changed = s.workspace(id)?.lockdown != enabled;
+    let (container, changed, pages) = crate::commands::mutate(&app, &state, |s| {
+        let changed = s.container_of(id)?.lockdown != enabled;
         let next = s.with_workspace_lockdown(id, enabled)?;
-        let workspace = next.workspace(id)?.clone();
+        let container = next.container_of(id)?.clone();
         let pages = web_pages(&next, id);
-        Ok((next, (workspace, changed, pages)))
+        Ok((next, (container, changed, pages)))
     })
     .await?;
     if changed {
         rebuild_workspace(&app, &state, id, pages);
     }
 
-    Ok(workspace)
+    Ok(container)
 }
 
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
-    use wis_core::{AccentColor, UpstreamProxy};
+    use wis_core::UpstreamProxy;
 
     const LOCKDOWN: Hardening = Hardening {
         lockdown: true,
@@ -208,7 +208,7 @@ mod tests {
 
     #[test]
     fn every_privacy_mode_but_permissive_resists_fingerprinting() {
-        let workspace = Workspace::new("w".into(), AccentColor::Primary);
+        let workspace = Container::own(WorkspaceId::new(), "w", false, PrivacyMode::Balanced);
         let resists = |mode| Hardening::of(&workspace.with_privacy_mode(mode)).fingerprinting;
         assert!(resists(PrivacyMode::Strict));
         assert!(resists(PrivacyMode::Balanced));
@@ -237,7 +237,7 @@ mod tests {
 
     #[test]
     fn a_proxied_workspace_has_no_webrtc() {
-        let workspace = Workspace::new("w".into(), AccentColor::Primary);
+        let workspace = Container::own(WorkspaceId::new(), "w", false, PrivacyMode::Balanced);
         let socks = UpstreamProxy::Socks5 {
             host: "127.0.0.1".into(),
             port: 1080,
@@ -249,7 +249,7 @@ mod tests {
 
     #[test]
     fn lockdown_follows_the_workspace_switch() {
-        let workspace = Workspace::new("w".into(), AccentColor::Primary);
+        let workspace = Container::own(WorkspaceId::new(), "w", false, PrivacyMode::Balanced);
         assert!(!Hardening::of(&workspace).lockdown);
         assert!(Hardening::of(&workspace.with_lockdown(true)).lockdown);
     }

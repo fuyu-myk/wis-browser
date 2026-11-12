@@ -9,6 +9,7 @@ import { Channel, invoke } from '@tauri-apps/api/core'
 import type { CaptureInfo, CardSaved, PendingAddress, PendingCard } from '@/features/vault/lib/vaultMenu'
 import type {
   Address,
+  Container,
   SavedAddress,
   Card,
   CardDetails,
@@ -519,7 +520,7 @@ export const commands = {
    * Change a specific workspace's privacy mode. The server rebuilds the proxy
    * and re-applies the engine content filter to open tabs in the workspace.
    */
-  async setWorkspacePrivacyMode(id: WorkspaceId, mode: PrivacyMode): Promise<Workspace> {
+  async setWorkspacePrivacyMode(id: WorkspaceId, mode: PrivacyMode): Promise<Container> {
     return invoke('set_workspace_privacy_mode', { id, mode })
   },
 
@@ -529,12 +530,12 @@ export const commands = {
   async setWorkspaceUpstream(
     id: WorkspaceId,
     upstream: UpstreamProxy | null,
-  ): Promise<Workspace> {
+  ): Promise<Container> {
     return invoke('set_workspace_upstream', { id, upstream })
   },
 
   /** Switch the workspace's Lockdown Mode; its open web pages rebuild. */
-  async setWorkspaceLockdown(id: WorkspaceId, enabled: boolean): Promise<Workspace> {
+  async setWorkspaceLockdown(id: WorkspaceId, enabled: boolean): Promise<Container> {
     return invoke('set_workspace_lockdown', { id, enabled })
   },
 

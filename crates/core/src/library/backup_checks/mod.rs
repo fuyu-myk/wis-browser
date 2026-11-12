@@ -101,7 +101,12 @@ pub(super) fn check_profile(profile: &ProfileBackup) -> WisResult<()> {
             message: "the backup is damaged: it names something twice".to_string(),
         });
     }
-    workspaces.iter().try_for_each(check_workspace)
+    workspaces.iter().try_for_each(check_workspace)?;
+    profile
+        .containers
+        .iter()
+        .filter_map(|c| c.upstream_proxy.as_ref())
+        .try_for_each(|proxy| proxy.validate())
 }
 
 /// Merges a cleaned, re-minted profile, refusing one that would leave the
@@ -121,9 +126,6 @@ pub fn merged(
 }
 
 fn check_workspace(ws: &Workspace) -> WisResult<()> {
-    if let Some(proxy) = &ws.upstream_proxy {
-        proxy.validate()?;
-    }
     if let Some(background) = &ws.background {
         background.validate()?;
     }
@@ -180,10 +182,12 @@ mod tests {
         BackupPayload, BookmarkBackup, CanvasBackup, HistoryBackup, WorkspaceBookmarks,
         WorkspaceCanvases, WorkspaceHistory,
     };
+    use crate::privacy::policy::PrivacyMode;
     use crate::state::BrowserState;
     use crate::tabs::folder::TabFolder;
     use crate::tabs::pane::PaneNode;
     use crate::tabs::tab::Tab;
+    use crate::workspaces::container::Container;
     use crate::workspaces::proxy::UpstreamProxy;
     use crate::workspaces::workspace::AccentColor;
     use crate::{CanvasId, TabId, WorkspaceId};
@@ -402,19 +406,24 @@ mod tests {
                 ..Default::default()
             }
         };
+        let routed = |upstream: UpstreamProxy| ProfileBackup {
+            containers: vec![
+                Container::own(ws.id, &ws.name, false, PrivacyMode::Balanced)
+                    .with_upstream_proxy(Some(upstream)),
+            ],
+            ..changed(&|_| {})
+        };
+        check_profile(&routed(UpstreamProxy::Tor)).unwrap();
         check_profile(&changed(&|w| {
-            w.upstream_proxy = Some(UpstreamProxy::Tor);
             w.custom_accent = Some("#12ab34".into());
             w.icon = Some("emoji:🌊".into());
         }))
         .unwrap();
 
         let refusals = [
-            changed(&|w| {
-                w.upstream_proxy = Some(UpstreamProxy::Socks5 {
-                    host: String::new(),
-                    port: 1080,
-                })
+            routed(UpstreamProxy::Socks5 {
+                host: String::new(),
+                port: 1080,
             }),
             changed(&|w| w.background = Some(Background::Gradient(gradient.clone()))),
             changed(&|w| w.background_drafts.gradient = Some(gradient.clone())),

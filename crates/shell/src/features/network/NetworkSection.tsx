@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { commands } from '@/bindings/commands'
 import { cx } from '@/lib/cx'
 import { errorMessage } from '@/lib/errors'
-import type { UserSettings, Workspace } from '@/bindings/types'
+import type { Container, UserSettings, Workspace } from '@/bindings/types'
 import { Segmented, Switch } from '@/components/controls'
 import { dohProviderFor, DOH_PROVIDERS, type DohProviderId } from '@/features/network/doh'
 import { isFeatureUnavailableHere } from '@/lib/platformSupport'
@@ -35,12 +35,13 @@ type ProbeStatus =
 
 interface NetworkSectionProps {
   workspace: Workspace | undefined
+  container: Container | undefined
   settings: UserSettings
 }
 
-export function NetworkSection({ workspace, settings }: NetworkSectionProps) {
+export function NetworkSection({ workspace, container, settings }: NetworkSectionProps) {
   const qc = useQueryClient()
-  const current = workspace?.upstream_proxy ?? null
+  const current = container?.upstream_proxy ?? null
   const on = current != null
   const upstreamKey = JSON.stringify(current ?? null)
   const [status, setStatus] = useState<ProbeStatus>({ kind: 'idle' })
@@ -65,7 +66,7 @@ export function NetworkSection({ workspace, settings }: NetworkSectionProps) {
   }, [])
 
   useEffect(() => {
-    const carried = workspace?.upstream_proxy ?? null
+    const carried = container?.upstream_proxy ?? null
     setManualOpen(upstreamMode(carried) === 'socks5')
     setHostDraft(carried?.kind === 'socks5' ? carried.host : '127.0.0.1')
     setPortDraft(String(carried?.kind === 'socks5' ? carried.port : DEFAULT_SOCKS5_PORT))
@@ -119,7 +120,7 @@ export function NetworkSection({ workspace, settings }: NetworkSectionProps) {
       .finally(() => qc.invalidateQueries({ queryKey: BROWSER_STATE_KEY }))
   }
 
-  const apply = (next: Workspace['upstream_proxy']) => {
+  const apply = (next: Container['upstream_proxy']) => {
     if (!workspace) return
     if (JSON.stringify(next ?? null) === upstreamKey) return
     setApplyError(null)
@@ -182,7 +183,7 @@ export function NetworkSection({ workspace, settings }: NetworkSectionProps) {
     <section id="network" className="sec">
       <h2 className="sec-h">Network</h2>
       <SettingsGroup caption="Route">
-        {workspace && (
+        {workspace && container && (
           <div className="row">
             <div className="l">
               <span>Route this workspace</span>
@@ -210,7 +211,7 @@ export function NetworkSection({ workspace, settings }: NetworkSectionProps) {
             />
           </div>
         )}
-        {workspace && showManual && (
+        {workspace && container && showManual && (
           <div className="row">
             <div className="l">
               <span>SOCKS5 proxy</span>
@@ -262,7 +263,7 @@ export function NetworkSection({ workspace, settings }: NetworkSectionProps) {
             </div>
           </div>
         )}
-        {workspace && on && (
+        {workspace && container && on && (
           <div className="row">
             <div className="l">
               <span>Connection</span>
@@ -279,7 +280,7 @@ export function NetworkSection({ workspace, settings }: NetworkSectionProps) {
         )}
       </SettingsGroup>
       <SettingsGroup caption="Hardening">
-        {workspace && !isFeatureUnavailableHere('lockdown_mode') && (
+        {workspace && container && !isFeatureUnavailableHere('lockdown_mode') && (
           <div className="row">
             <div className="l">
               <span>Lockdown Mode</span>
@@ -288,7 +289,7 @@ export function NetworkSection({ workspace, settings }: NetworkSectionProps) {
                   'Turns off what attacks most often exploit: the JavaScript compiler, WebAssembly, WebGL, WebRTC, service workers, and camera and microphone access. Some sites break. Open tabs reload.'}
               </span>
             </div>
-            <Switch checked={workspace.lockdown} onChange={setLockdown} label="Lockdown Mode" />
+            <Switch checked={container.lockdown} onChange={setLockdown} label="Lockdown Mode" />
           </div>
         )}
       </SettingsGroup>

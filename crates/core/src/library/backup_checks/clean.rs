@@ -61,6 +61,16 @@ pub(in crate::library) fn cleaned(mut profile: ProfileBackup) -> ProfileBackup {
             })
             .collect();
     }
+    for container in &mut profile.containers {
+        let own = profile
+            .workspaces
+            .iter()
+            .find(|w| w.container_id == container.id);
+        container.name = own.map_or_else(
+            || named(&container.name, "New container"),
+            |w| w.name.clone(),
+        );
+    }
     for set in &mut profile.bookmarks {
         set.folders = set.folders.iter().map(|name| clamp(name)).collect();
         set.bookmarks = std::mem::take(&mut set.bookmarks)
@@ -473,5 +483,23 @@ mod tests {
             .map(|e| e.url.as_str())
             .collect();
         assert_eq!(visits, ["https://a.test/"]);
+    }
+
+    #[test]
+    fn a_container_takes_its_workspace_s_cleaned_name() {
+        use crate::privacy::policy::PrivacyMode;
+        use crate::workspaces::container::Container;
+
+        let raw = format!("  evil\u{7}{}", "x".repeat(5000));
+        let ws = workspace(&raw);
+        let container = Container::own(ws.id, &raw, false, PrivacyMode::Balanced);
+        let profile = cleaned(ProfileBackup {
+            workspaces: vec![ws],
+            containers: vec![container],
+            ..Default::default()
+        });
+        let name = &profile.containers[0].name;
+        assert_eq!(name, &profile.workspaces[0].name);
+        assert!(name.chars().count() <= NAME_CAP && !name.contains('\u{7}'));
     }
 }

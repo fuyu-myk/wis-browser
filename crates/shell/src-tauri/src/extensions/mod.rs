@@ -465,7 +465,7 @@ async fn ensure_host(
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
     let ensured = {
         let browser = state.browser.lock().await;
-        let Ok(current) = browser.workspace(workspace) else {
+        let Ok(current) = browser.container_of(workspace) else {
             return false;
         };
         let pages = host::Pages {

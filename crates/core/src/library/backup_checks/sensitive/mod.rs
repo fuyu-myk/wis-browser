@@ -333,15 +333,22 @@ pub fn hold_workspaces(
     mut profile: ProfileBackup,
     default_mode: PrivacyMode,
 ) -> (ProfileBackup, Vec<HeldWorkspace>) {
-    let held = profile
-        .workspaces
-        .iter_mut()
+    let ProfileBackup {
+        workspaces,
+        containers,
+        ..
+    } = &mut profile;
+    let held = workspaces
+        .iter()
         .filter_map(|workspace| {
-            let upstream = workspace
+            let container = containers
+                .iter_mut()
+                .find(|c| c.id == workspace.container_id)?;
+            let upstream = container
                 .upstream_proxy
                 .take_if(|proxy| matches!(proxy, UpstreamProxy::Socks5 { .. }));
-            let privacy_mode = weaker(workspace.privacy_mode, default_mode)
-                .then(|| replace(&mut workspace.privacy_mode, default_mode));
+            let privacy_mode = weaker(container.privacy_mode, default_mode)
+                .then(|| replace(&mut container.privacy_mode, default_mode));
             (upstream.is_some() || privacy_mode.is_some()).then(|| HeldWorkspace {
                 id: workspace.id,
                 name: workspace.name.clone(),

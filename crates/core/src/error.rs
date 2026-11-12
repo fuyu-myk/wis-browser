@@ -11,6 +11,9 @@ pub enum WisError {
     #[error("workspace not found: {id}")]
     WorkspaceNotFound { id: WorkspaceId },
 
+    #[error("container not found: {id}")]
+    ContainerNotFound { id: crate::ids::ContainerId },
+
     #[error("tab not found: {id}")]
     TabNotFound { id: TabId },
 

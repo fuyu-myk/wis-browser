@@ -70,9 +70,9 @@ pub async fn lists_for(state: &AppState, workspace: WorkspaceId) -> Vec<RuleSpec
         .browser
         .lock()
         .await
-        .workspace(workspace)
-        .map_or((PrivacyMode::default(), false), |w| {
-            (w.privacy_mode, crate::protection::local_block::applies(w))
+        .container_of(workspace)
+        .map_or((PrivacyMode::default(), false), |c| {
+            (c.privacy_mode, crate::protection::local_block::applies(c))
         });
     state.rule_specs(mode, local)
 }

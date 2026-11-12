@@ -13,11 +13,13 @@ pub(crate) use crate::settings::user_settings::{UserSettings, UserSettingsPatch}
 pub(crate) use crate::tabs::folder::TabFolder;
 pub(crate) use crate::tabs::pane::{PaneBranch, SplitDir};
 pub(crate) use crate::tabs::tab::Tab;
+pub(crate) use crate::workspaces::container::{Container, GLOBAL_CONTAINER_ID};
 pub(crate) use crate::workspaces::workspace::{AccentColor, Workspace};
 pub(crate) use serde::{Deserialize, Serialize};
 pub(crate) use std::collections::HashSet;
 pub(crate) use url::Url;
 
+mod container;
 mod folder;
 mod pane;
 mod tab;
@@ -26,6 +28,9 @@ mod workspace;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BrowserState {
     pub workspaces: Vec<Workspace>,
+    /// Global first. Private containers are never saved.
+    #[serde(default)]
+    pub containers: Vec<Container>,
     pub tabs: Vec<Tab>,
     pub active_workspace_id: WorkspaceId,
     pub settings: UserSettings,
@@ -36,12 +41,20 @@ impl BrowserState {
     pub fn new_with_defaults() -> Self {
         let workspace = Workspace::new("Personal".to_string(), AccentColor::Primary);
         let active_workspace_id = workspace.id;
+        let settings = UserSettings::default();
+        let own = Container::own(
+            workspace.id,
+            &workspace.name,
+            false,
+            settings.default_privacy_mode,
+        );
 
         Self {
             workspaces: vec![workspace],
+            containers: vec![Container::global(), own],
             tabs: Vec::new(),
             active_workspace_id,
-            settings: UserSettings::default(),
+            settings,
         }
     }
 
@@ -221,6 +234,8 @@ impl BrowserState {
                 }
             }
         }
+
+        errors.extend(self.container_violations());
 
         for tab in &self.tabs {
             if !workspace_ids.contains(&tab.workspace_id) {

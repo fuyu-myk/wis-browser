@@ -49,6 +49,7 @@ import { SettingsSearch } from '@/features/settings/components/SettingsSearch'
 import { scrollBehavior } from '@/lib/motion'
 import { firstStop } from '@/lib/tabFocus'
 import { usePinnedTitle } from '@/features/settings/hooks/usePinnedTitle'
+import { containerOf } from '@/features/workspaces/lib/containers'
 
 interface NavSection {
   id: string
@@ -92,6 +93,7 @@ export function SettingsPage({ tabId }: { tabId: TabId }) {
   const { data: state } = useBrowserState()
   const update = useUpdateSettings()
   const activeWorkspace = state?.workspaces.find((w) => w.id === state.active_workspace_id)
+  const activeContainer = containerOf(state, activeWorkspace?.id)
   const vaultOpen = useVaultStatus().data?.unlocked ?? false
 
   const mainRef = useRef<HTMLDivElement | null>(null)
@@ -270,9 +272,14 @@ export function SettingsPage({ tabId }: { tabId: TabId }) {
           <PrivacySection
             settings={settings}
             activeWorkspace={activeWorkspace}
+            activeContainer={activeContainer}
             onUpdate={(patch) => update.mutate(patch)}
           />
-          <NetworkSection workspace={activeWorkspace} settings={settings} />
+          <NetworkSection
+            workspace={activeWorkspace}
+            container={activeContainer}
+            settings={settings}
+          />
           <CompatibilitySection
             profile={settings.user_agent_profile}
             overrides={settings.ua_site_overrides}

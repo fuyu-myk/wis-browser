@@ -306,12 +306,12 @@ mod imp {
                 .or_else(|| state.window_workspace(window.label()))
                 .unwrap_or(browser.active_workspace_id);
             let rule_specs = browser
-                .workspace(active_ws)
-                .map(|workspace| state.workspace_rule_specs(workspace))
+                .container_of(active_ws)
+                .map(|container| state.container_rule_specs(container))
                 .unwrap_or_default();
             let proxied = browser
-                .workspace(active_ws)
-                .is_ok_and(|w| w.upstream_proxy.is_some());
+                .container_of(active_ws)
+                .is_ok_and(|c| c.upstream_proxy.is_some());
             let user_agent = wis_core::ua_for_host(
                 wis_core::sites::domain::site_url(&target)
                     .as_deref()

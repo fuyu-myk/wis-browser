@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { commands } from '@/bindings/commands'
 import type {
+  Container,
   PrivacyMode,
   UserSettings,
   UserSettingsPatch,
@@ -55,10 +56,16 @@ const PRIVACY_DESCRIPTIONS: Record<PrivacyMode, string> = {
 interface PrivacySectionProps {
   settings: UserSettings
   activeWorkspace: Workspace | undefined
+  activeContainer: Container | undefined
   onUpdate: (patch: UserSettingsPatch) => void
 }
 
-export function PrivacySection({ settings, activeWorkspace, onUpdate }: PrivacySectionProps) {
+export function PrivacySection({
+  settings,
+  activeWorkspace,
+  activeContainer,
+  onUpdate,
+}: PrivacySectionProps) {
   const qc = useQueryClient()
   const [refreshStatus, setRefreshStatus] = useState<string | null>(null)
   const refreshProgress = useFilterRefreshProgress()
@@ -81,14 +88,14 @@ export function PrivacySection({ settings, activeWorkspace, onUpdate }: PrivacyS
       <section id="privacy" className="sec">
         <h2 className="sec-h">Privacy</h2>
         <SettingsGroup caption="Protection">
-          {activeWorkspace ? (
+          {activeWorkspace && activeContainer ? (
             <div className="row">
               <div className="l">
                 <span>This workspace ({activeWorkspace.name})</span>
-                <span>{PRIVACY_DESCRIPTIONS[activeWorkspace.privacy_mode]}</span>
+                <span>{PRIVACY_DESCRIPTIONS[activeContainer.privacy_mode]}</span>
               </div>
               <Segmented
-                value={activeWorkspace.privacy_mode}
+                value={activeContainer.privacy_mode}
                 onChange={(mode) =>
                   setWorkspaceMode.mutate({ id: activeWorkspace.id, mode })
                 }

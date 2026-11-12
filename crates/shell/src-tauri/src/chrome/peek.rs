@@ -172,15 +172,15 @@ pub async fn open_peek(
             .map(|w| w.ephemeral)
             .unwrap_or(false);
         let local_off = browser
-            .workspace(active_ws)
+            .container_of(active_ws)
             .is_ok_and(crate::protection::local_block::applies);
         let rule_specs = browser
-            .workspace(active_ws)
-            .map(|workspace| state.workspace_rule_specs(workspace))
+            .container_of(active_ws)
+            .map(|container| state.container_rule_specs(container))
             .unwrap_or_default();
         let proxied = browser
-            .workspace(active_ws)
-            .is_ok_and(|w| w.upstream_proxy.is_some());
+            .container_of(active_ws)
+            .is_ok_and(|c| c.upstream_proxy.is_some());
         let user_agent = wis_core::ua_for_host(
             wis_core::sites::domain::site_url(&parsed)
                 .as_deref()

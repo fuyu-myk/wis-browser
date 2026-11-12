@@ -7,8 +7,9 @@ use rusqlite::{params, Connection, Transaction};
 use url::Url;
 use uuid::Uuid;
 use wis_core::{
-    AccentColor, BrowserState, EssentialPin, FaviconRef, PrivacyMode, Tab, TabFolder, TabFolderId,
-    TabId, UserSettings, Workspace, WorkspaceId,
+    AccentColor, BrowserState, Container, ContainerId, ContainerKind, EssentialPin, FaviconRef,
+    PrivacyMode, Tab, TabFolder, TabFolderId, TabId, UserSettings, Workspace, WorkspaceId,
+    GLOBAL_CONTAINER_ID,
 };
 
 use crate::error::{StorageError, StorageResult};
@@ -27,8 +28,19 @@ pub fn save(tx: &Transaction<'_>, state: &BrowserState) -> StorageResult<()> {
 
     let persisted: Vec<&Workspace> = state.workspaces.iter().filter(|w| !w.ephemeral).collect();
 
+    let saved = state.containers.iter().filter(|c| !c.is_private());
+    for (position, container) in saved.enumerate() {
+        insert_container(tx, container, position as i64)?;
+    }
+
     for (position, workspace) in persisted.iter().enumerate() {
-        insert_workspace(tx, workspace, position as i64)?;
+        let container = state.container(workspace.container_id).map_err(|_| {
+            StorageError::DataCorruption(format!(
+                "workspace {} links to missing container {}",
+                workspace.id, workspace.container_id
+            ))
+        })?;
+        insert_workspace(tx, workspace, container, position as i64)?;
 
         for pin in &workspace.essentials {
             insert_essential(tx, workspace.id, pin)?;
@@ -60,7 +72,7 @@ pub fn save(tx: &Transaction<'_>, state: &BrowserState) -> StorageResult<()> {
 }
 
 fn clear_all(tx: &Transaction<'_>) -> StorageResult<()> {
-    for table in ["essentials", "tabs", "workspaces", "settings"] {
+    for table in ["essentials", "tabs", "workspaces", "containers", "settings"] {
         tx.execute(&format!("DELETE FROM {table}"), [])?;
     }
 
@@ -127,9 +139,38 @@ pub fn get_meta(conn: &Connection, key: &str) -> StorageResult<Option<String>> {
         })?)
 }
 
+fn insert_container(
+    tx: &Transaction<'_>,
+    container: &Container,
+    position: i64,
+) -> StorageResult<()> {
+    let upstream_proxy_json = container
+        .upstream_proxy
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()?;
+    tx.execute(
+        "INSERT INTO containers (id, position, name, kind, privacy_mode, upstream_proxy, lockdown)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            uuid_string(container.id.into()),
+            position,
+            container.name,
+            enum_to_text(&container.kind)?,
+            enum_to_text(&container.privacy_mode)?,
+            upstream_proxy_json,
+            container.lockdown,
+        ],
+    )?;
+    Ok(())
+}
+
+/// The workspace's protection are written from its container, and
+/// read back only to rebuild a lost one.
 fn insert_workspace(
     tx: &Transaction<'_>,
     workspace: &Workspace,
+    container: &Container,
     position: i64,
 ) -> StorageResult<()> {
     let pane_tree_json = workspace
@@ -137,7 +178,7 @@ fn insert_workspace(
         .as_ref()
         .map(serde_json::to_string)
         .transpose()?;
-    let upstream_proxy_json = workspace
+    let upstream_proxy_json = container
         .upstream_proxy
         .as_ref()
         .map(serde_json::to_string)
@@ -158,15 +199,15 @@ fn insert_workspace(
         Some(serde_json::to_string(&workspace.background_drafts)?)
     };
     tx.execute(
-        "INSERT INTO workspaces (id, position, name, accent, icon, privacy_mode, active_tab_id, pane_tree, upstream_proxy, tab_folders, background, custom_accent, background_drafts, lockdown)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+        "INSERT INTO workspaces (id, position, name, accent, icon, privacy_mode, active_tab_id, pane_tree, upstream_proxy, tab_folders, background, custom_accent, background_drafts, lockdown, container_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
         params![
             uuid_string(workspace.id.into()),
             position,
             workspace.name,
             enum_to_text(&workspace.accent)?,
             workspace.icon,
-            enum_to_text(&workspace.privacy_mode)?,
+            enum_to_text(&container.privacy_mode)?,
             workspace.active_tab_id.map(|id| uuid_string(id.into())),
             pane_tree_json,
             upstream_proxy_json,
@@ -174,7 +215,8 @@ fn insert_workspace(
             background_json,
             workspace.custom_accent,
             background_drafts_json,
-            workspace.lockdown,
+            container.lockdown,
+            uuid_string(workspace.container_id.into()),
         ],
     )?;
 
@@ -250,10 +292,11 @@ fn upsert_meta(tx: &Transaction<'_>, key: &str, value: &str) -> StorageResult<()
 // ===========================================================================
 
 pub fn load(conn: &Connection) -> StorageResult<Option<BrowserState>> {
-    let workspaces = load_workspaces(conn)?;
-    if workspaces.is_empty() {
+    let rows = load_workspaces(conn)?;
+    if rows.is_empty() {
         return Ok(None);
     }
+    let (workspaces, containers) = linked(rows, load_containers(conn)?);
 
     // Loaded in (workspace_id, position) order
     let mut tabs = load_tabs(conn)?;
@@ -276,6 +319,7 @@ pub fn load(conn: &Connection) -> StorageResult<Option<BrowserState>> {
 
     let state = BrowserState {
         workspaces,
+        containers,
         tabs,
         active_workspace_id,
         settings,
@@ -285,12 +329,95 @@ pub fn load(conn: &Connection) -> StorageResult<Option<BrowserState>> {
     Ok(Some(state))
 }
 
-/// Workspaces without their tab_order / pinned_tab_ids / essentials filled in.
-/// Those derive from the `tabs` and `essentials` tables and get attached in
-/// [`assemble_workspaces`].
-fn load_workspaces(conn: &Connection) -> StorageResult<Vec<Workspace>> {
+/// Each workspace with a container: the one it links to, or its own rebuilt
+/// from its columns when that is gone. Global is restored if missing, and a
+/// kind a saved profile never holds is set right (the Global id is Global,
+/// and private containers are never saved).
+fn linked(
+    rows: Vec<(Workspace, Container)>,
+    mut containers: Vec<Container>,
+) -> (Vec<Workspace>, Vec<Container>) {
+    for container in &mut containers {
+        let kind = if container.id == GLOBAL_CONTAINER_ID {
+            ContainerKind::Global
+        } else {
+            ContainerKind::Regular
+        };
+        if kind != container.kind {
+            tracing::warn!(
+                "storage: container {} was saved as {:?}; loaded as {kind:?}",
+                container.id,
+                container.kind
+            );
+            container.kind = kind;
+        }
+    }
+    if !containers.iter().any(|c| c.id == GLOBAL_CONTAINER_ID) {
+        containers.insert(0, Container::global());
+    }
+
+    let workspaces = rows
+        .into_iter()
+        .map(|(workspace, own)| {
+            if containers.iter().any(|c| c.id == workspace.container_id) {
+                return workspace;
+            }
+            tracing::warn!(
+                "storage: workspace {} lost its container; rebuilt from its columns",
+                workspace.id
+            );
+            let workspace = Workspace {
+                container_id: own.id,
+                ..workspace
+            };
+            if !containers.iter().any(|c| c.id == own.id) {
+                containers.push(own);
+            }
+            workspace
+        })
+        .collect();
+    (workspaces, containers)
+}
+
+/// A row that does not read is skipped: [`linked`] rebuilds its workspaces'
+/// containers from their own columns.
+fn load_containers(conn: &Connection) -> StorageResult<Vec<Container>> {
     let mut stmt = conn.prepare(
-        "SELECT id, name, accent, icon, privacy_mode, active_tab_id, pane_tree, upstream_proxy, tab_folders, background, custom_accent, background_drafts, lockdown
+        "SELECT id, name, kind, privacy_mode, upstream_proxy, lockdown
+         FROM containers ORDER BY position ASC",
+    )?;
+    let mut rows = stmt.query([])?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next()? {
+        match read_container(row) {
+            Ok(container) => out.push(container),
+            Err(err) => tracing::warn!("storage: a container row did not read ({err}); skipped"),
+        }
+    }
+    Ok(out)
+}
+
+fn read_container(row: &rusqlite::Row<'_>) -> StorageResult<Container> {
+    let upstream_proxy_json: Option<String> = row.get(4)?;
+    Ok(Container {
+        id: ContainerId::from(parse_uuid(&row.get::<_, String>(0)?)?),
+        name: row.get(1)?,
+        kind: enum_from_text::<ContainerKind>(&row.get::<_, String>(2)?)?,
+        privacy_mode: enum_from_text::<PrivacyMode>(&row.get::<_, String>(3)?)?,
+        upstream_proxy: upstream_proxy_json
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()?,
+        lockdown: row.get(5)?,
+    })
+}
+
+/// Workspaces without their tab_order / pinned_tab_ids / essentials filled in,
+/// each with the container its columns describe. Those derive from the `tabs`
+/// and `essentials` tables and get attached in [`assemble_workspaces`].
+fn load_workspaces(conn: &Connection) -> StorageResult<Vec<(Workspace, Container)>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, name, accent, icon, privacy_mode, active_tab_id, pane_tree, upstream_proxy, tab_folders, background, custom_accent, background_drafts, lockdown, container_id
          FROM workspaces ORDER BY position ASC",
     )?;
     let mut rows = stmt.query([])?;
@@ -327,19 +454,30 @@ fn load_workspaces(conn: &Connection) -> StorageResult<Vec<Workspace>> {
             .transpose()?
             .unwrap_or_default();
 
-        out.push(Workspace {
-            id: WorkspaceId::from(parse_uuid(&id_str)?),
-            name: row.get(1)?,
+        let id = WorkspaceId::from(parse_uuid(&id_str)?);
+        let name: String = row.get(1)?;
+        let mode = enum_from_text::<PrivacyMode>(&row.get::<_, String>(4)?)?;
+        let own = Container::own(id, &name, false, mode)
+            .with_upstream_proxy(upstream_proxy)
+            .with_lockdown(row.get(12)?);
+        let container_id = row
+            .get::<_, Option<String>>(13)?
+            .as_deref()
+            .and_then(|text| parse_uuid(text).ok())
+            .map_or(own.id, ContainerId::from);
+
+        let workspace = Workspace {
+            id,
+            name,
             accent: enum_from_text::<AccentColor>(&row.get::<_, String>(2)?)?,
             icon: row.get(3)?,
-            privacy_mode: enum_from_text::<PrivacyMode>(&row.get::<_, String>(4)?)?,
             active_tab_id: active_tab_id_str
                 .as_deref()
                 .map(parse_uuid)
                 .transpose()?
                 .map(TabId::from),
+            container_id,
             pane_tree,
-            upstream_proxy,
             tab_order: Vec::new(),
             pinned_tab_ids: Vec::new(),
             tab_folders,
@@ -349,8 +487,8 @@ fn load_workspaces(conn: &Connection) -> StorageResult<Vec<Workspace>> {
             background,
             custom_accent: row.get(10)?,
             background_drafts,
-            lockdown: row.get(12)?,
-        });
+        };
+        out.push((workspace, own));
     }
 
     Ok(out)

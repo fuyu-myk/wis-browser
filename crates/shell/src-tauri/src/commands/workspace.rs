@@ -1,4 +1,5 @@
 use super::*;
+use wis_core::Container;
 
 #[tauri::command]
 pub async fn create_workspace(
@@ -199,11 +200,11 @@ pub async fn set_workspace_privacy_mode(
     state: State<'_, AppState>,
     id: WorkspaceId,
     mode: PrivacyMode,
-) -> WisResult<Workspace> {
-    let (workspace, rehardened, pages) = mutate(&app, &state, |s| {
-        let before = crate::protection::hardening::Hardening::of(s.workspace(id)?);
+) -> WisResult<Container> {
+    let (container, rehardened, pages) = mutate(&app, &state, |s| {
+        let before = crate::protection::hardening::Hardening::of(s.container_of(id)?);
         let next = s.with_workspace_privacy_mode(id, mode)?;
-        let updated = next.workspace(id)?.clone();
+        let updated = next.container_of(id)?.clone();
         let rehardened = crate::protection::hardening::Hardening::of(&updated) != before;
         let pages = crate::protection::hardening::web_pages(&next, id);
 
@@ -213,7 +214,7 @@ pub async fn set_workspace_privacy_mode(
 
     let _ = state.update_proxy_policy(id, false).await;
 
-    let specs = state.workspace_rule_specs(&workspace);
+    let specs = state.container_rule_specs(&container);
     let tab_labels: Vec<String> = {
         let browser = state.browser.lock().await;
         browser
@@ -241,7 +242,7 @@ pub async fn set_workspace_privacy_mode(
         crate::protection::hardening::rebuild_workspace(&app, &state, id, pages);
     }
 
-    Ok(workspace)
+    Ok(container)
 }
 
 /// Set (or clear) a workspace's upstream proxy. The running proxy's policy is
@@ -255,7 +256,7 @@ pub async fn set_workspace_upstream(
     state: State<'_, AppState>,
     id: WorkspaceId,
     upstream: Option<UpstreamProxy>,
-) -> WisResult<Workspace> {
+) -> WisResult<Container> {
     let upstream = match upstream {
         Some(proxy) => {
             let proxy = proxy.normalized();
@@ -270,12 +271,12 @@ pub async fn set_workspace_upstream(
         .await
         .map_err(WisError::from)?;
 
-    let (workspace, rehardened, pages) = mutate(&app, &state, |s| {
-        let previous = s.workspace(id)?;
+    let (container, rehardened, pages) = mutate(&app, &state, |s| {
+        let previous = s.container_of(id)?;
         let before = crate::protection::hardening::Hardening::of(previous);
         let was_proxied = previous.upstream_proxy.is_some();
         let next = s.with_workspace_upstream_proxy(id, upstream.clone())?;
-        let updated = next.workspace(id)?.clone();
+        let updated = next.container_of(id)?.clone();
         let moves_folder = cfg!(windows) && updated.upstream_proxy.is_some() != was_proxied;
         let rehardened =
             crate::protection::hardening::Hardening::of(&updated) != before || moves_folder;
@@ -303,7 +304,7 @@ pub async fn set_workspace_upstream(
     policy.map_err(WisError::from)?;
     if rehardened {
         log::info!("workspace {id} upstream proxy updated");
-        return Ok(workspace);
+        return Ok(container);
     }
 
     let tab_labels: Vec<String> = {
@@ -326,7 +327,7 @@ pub async fn set_workspace_upstream(
 
     log::info!("workspace {id} upstream proxy updated");
 
-    Ok(workspace)
+    Ok(container)
 }
 
 /// Whether a URL is a chrome page (no native webview / not reloadable as a site).

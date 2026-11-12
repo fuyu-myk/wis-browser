@@ -266,9 +266,9 @@ pub(crate) async fn rebuild_filter_lists(app: &AppHandle, state: &AppState) -> W
             .tabs
             .iter()
             .filter_map(|tab| {
-                browser.workspace(tab.workspace_id).ok().map(|w| {
-                    let local = crate::protection::local_block::applies(w);
-                    (tab.id, w.privacy_mode, local)
+                browser.container_of(tab.workspace_id).ok().map(|c| {
+                    let local = crate::protection::local_block::applies(c);
+                    (tab.id, c.privacy_mode, local)
                 })
             })
             .collect()

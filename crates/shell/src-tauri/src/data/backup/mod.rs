@@ -410,7 +410,7 @@ async fn build_profile(
     include_history: bool,
     include_canvases: bool,
 ) -> WisResult<ProfileBackup> {
-    let (workspaces, tabs, ws_ids): (Vec<Workspace>, Vec<Tab>, Vec<WorkspaceId>) = {
+    let (workspaces, containers, tabs, ws_ids) = {
         let browser = state.browser.lock().await;
         let workspaces: Vec<Workspace> = browser
             .workspaces
@@ -419,6 +419,13 @@ async fn build_profile(
             .cloned()
             .collect();
         let ws_ids: Vec<WorkspaceId> = workspaces.iter().map(|w| w.id).collect();
+        let mut containers: Vec<wis_core::Container> = Vec::new();
+        for workspace in &workspaces {
+            let container = browser.container_of(workspace.id)?;
+            if !containers.iter().any(|c| c.id == container.id) {
+                containers.push(container.clone());
+            }
+        }
         let tabs: Vec<Tab> = browser
             .tabs
             .iter()
@@ -426,7 +433,7 @@ async fn build_profile(
             .cloned()
             .collect();
 
-        (workspaces, tabs, ws_ids)
+        (workspaces, containers, tabs, ws_ids)
     };
 
     let ws_ids_for_canvases = ws_ids.clone();
@@ -490,6 +497,7 @@ async fn build_profile(
 
     Ok(ProfileBackup {
         workspaces,
+        containers,
         tabs,
         bookmarks,
         history,

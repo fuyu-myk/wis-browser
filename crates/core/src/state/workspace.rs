@@ -17,13 +17,24 @@ impl BrowserState {
     }
 
     fn with_appended_workspace(&self, workspace: Workspace) -> (Self, Workspace) {
-        let workspace = workspace.with_privacy_mode(self.settings.default_privacy_mode);
+        let own = Container {
+            id: workspace.container_id,
+            ..Container::own(
+                workspace.id,
+                &workspace.name,
+                workspace.ephemeral,
+                self.settings.default_privacy_mode,
+            )
+        };
         let mut workspaces = self.workspaces.clone();
         workspaces.push(workspace.clone());
+        let mut containers = self.containers.clone();
+        containers.push(own);
 
         (
             Self {
                 workspaces,
+                containers,
                 ..self.clone()
             },
             workspace,
@@ -46,9 +57,22 @@ impl BrowserState {
                 }
             })
             .collect();
+        let own = crate::ids::ContainerId::of_workspace(id);
+        let containers = self
+            .containers
+            .iter()
+            .map(|c| {
+                if c.id == own {
+                    c.with_name(&name)
+                } else {
+                    c.clone()
+                }
+            })
+            .collect();
 
         Ok(Self {
             workspaces,
+            containers,
             ..self.clone()
         })
     }
@@ -68,60 +92,6 @@ impl BrowserState {
             .map(|w| {
                 if w.id == id {
                     w.with_accent(accent)
-                } else {
-                    w.clone()
-                }
-            })
-            .collect();
-
-        Ok(Self {
-            workspaces,
-            ..self.clone()
-        })
-    }
-
-    pub fn with_workspace_privacy_mode(
-        &self,
-        id: WorkspaceId,
-        mode: crate::privacy::policy::PrivacyMode,
-    ) -> WisResult<Self> {
-        if !self.workspaces.iter().any(|w| w.id == id) {
-            return Err(WisError::WorkspaceNotFound { id });
-        }
-
-        let workspaces = self
-            .workspaces
-            .iter()
-            .map(|w| {
-                if w.id == id {
-                    w.with_privacy_mode(mode)
-                } else {
-                    w.clone()
-                }
-            })
-            .collect();
-
-        Ok(Self {
-            workspaces,
-            ..self.clone()
-        })
-    }
-
-    pub fn with_workspace_upstream_proxy(
-        &self,
-        id: WorkspaceId,
-        upstream: Option<crate::workspaces::proxy::UpstreamProxy>,
-    ) -> WisResult<Self> {
-        if !self.workspaces.iter().any(|w| w.id == id) {
-            return Err(WisError::WorkspaceNotFound { id });
-        }
-
-        let workspaces = self
-            .workspaces
-            .iter()
-            .map(|w| {
-                if w.id == id {
-                    w.with_upstream_proxy(upstream.clone())
                 } else {
                     w.clone()
                 }
@@ -166,9 +136,21 @@ impl BrowserState {
         settings
             .link_routes
             .retain(|route| route.workspace_id != id);
+        let unused = workspace.container_id;
+        let containers = self
+            .containers
+            .iter()
+            .filter(|c| {
+                c.id != unused
+                    || c.id == GLOBAL_CONTAINER_ID
+                    || workspaces.iter().any(|w| w.container_id == unused)
+            })
+            .cloned()
+            .collect();
 
         Ok(Self {
             workspaces,
+            containers,
             tabs,
             active_workspace_id,
             settings,
@@ -198,16 +180,6 @@ impl BrowserState {
             bg.validate()?;
         }
         let workspaces = self.map_workspace(id, |w| w.with_background(background.clone()));
-
-        Ok(Self {
-            workspaces,
-            ..self.clone()
-        })
-    }
-
-    pub fn with_workspace_lockdown(&self, id: WorkspaceId, lockdown: bool) -> WisResult<Self> {
-        self.workspace(id)?;
-        let workspaces = self.map_workspace(id, |w| w.with_lockdown(lockdown));
 
         Ok(Self {
             workspaces,

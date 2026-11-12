@@ -58,19 +58,21 @@ fn tab_sessions_round_trip_survive_state_save_and_purge() {
 fn upstream_proxy_survives_round_trip() {
     let store = fresh_store();
     let s0 = BrowserState::new_with_defaults();
-    let workspace = s0.workspaces[0].with_upstream_proxy(Some(UpstreamProxy::Socks5 {
-        host: "127.0.0.1".into(),
-        port: 9050,
-    }));
-    let state = BrowserState {
-        workspaces: vec![workspace],
-        ..s0
-    };
+    let id = s0.workspaces[0].id;
+    let state = s0
+        .with_workspace_upstream_proxy(
+            id,
+            Some(UpstreamProxy::Socks5 {
+                host: "127.0.0.1".into(),
+                port: 9050,
+            }),
+        )
+        .unwrap();
 
     store.save_state(&state).expect("save");
     let loaded = store.load_state().expect("load").unwrap();
     assert_eq!(
-        loaded.workspaces[0].upstream_proxy,
+        loaded.container_of(id).unwrap().upstream_proxy,
         Some(UpstreamProxy::Socks5 {
             host: "127.0.0.1".into(),
             port: 9050,
@@ -179,7 +181,33 @@ fn a_workspace_s_lockdown_switch_survives_round_trip() {
 
     store.save_state(&state).expect("save");
     let loaded = store.load_state().expect("load").unwrap();
-    assert!(loaded.workspaces[0].lockdown);
+    assert!(loaded.container_of(id).unwrap().lockdown);
+}
+
+#[test]
+fn containers_survive_round_trip_and_private_ones_never_reach_disk() {
+    let store = fresh_store();
+    let s0 = BrowserState::new_with_defaults();
+    let id = s0.workspaces[0].id;
+    let (s1, private_ws) = s0.with_new_private_workspace("Private".into(), AccentColor::Ink);
+    let state = s1
+        .with_workspace_privacy_mode(id, PrivacyMode::Strict)
+        .unwrap();
+
+    store.save_state(&state).expect("save");
+    let loaded = store.load_state().expect("load").unwrap();
+    let saved: Vec<_> = state
+        .containers
+        .iter()
+        .filter(|c| !c.is_private())
+        .cloned()
+        .collect();
+    assert_eq!(loaded.containers, saved);
+    assert_eq!(
+        loaded.container_of(id).unwrap().privacy_mode,
+        PrivacyMode::Strict
+    );
+    assert!(loaded.container(private_ws.container_id).is_err());
 }
 
 #[test]

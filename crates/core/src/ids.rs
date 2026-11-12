@@ -64,6 +64,11 @@ define_id!(
     "Identifier for a workspace (group of tabs)."
 );
 define_id!(
+    ContainerId,
+    "ctr",
+    "Identifier for a container (isolated site data, route and protection)."
+);
+define_id!(
     TabFolderId,
     "fld",
     "Identifier for a tab folder (live-tab grouping within a workspace)."

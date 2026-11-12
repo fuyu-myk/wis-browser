@@ -70,8 +70,8 @@ pub async fn create_tab_webview(
             wis_core::UaPlatform::host(),
         );
         let nav_privacy_mode = browser
-            .workspace(workspace_id)
-            .map(|w| w.privacy_mode)
+            .container_of(workspace_id)
+            .map(|c| c.privacy_mode)
             .unwrap_or_default();
 
         (
@@ -82,11 +82,11 @@ pub async fn create_tab_webview(
             nav_privacy_mode,
             browser.settings.global_privacy_control,
             browser
-                .workspace(workspace_id)
+                .container_of(workspace_id)
                 .is_ok_and(crate::protection::local_block::applies),
             browser
-                .workspace(workspace_id)
-                .is_ok_and(|w| w.upstream_proxy.is_some()),
+                .container_of(workspace_id)
+                .is_ok_and(|c| c.upstream_proxy.is_some()),
         )
     };
     #[cfg(target_os = "macos")]
@@ -849,8 +849,8 @@ pub async fn create_tab_webview(
         .browser
         .lock()
         .await
-        .workspace(workspace_id)
-        .map_or(wis_core::PrivacyMode::default(), |w| w.privacy_mode);
+        .container_of(workspace_id)
+        .map_or(wis_core::PrivacyMode::default(), |c| c.privacy_mode);
     if privacy_mode != wis_core::PrivacyMode::Permissive && !canvas_tab {
         crate::protection::cosmetic::install(&child);
         // Seed the document-start scriptlet for the first URL now, before the

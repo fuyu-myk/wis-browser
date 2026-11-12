@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 
 import { commands } from '@/bindings/commands'
-import type { Workspace } from '@/bindings/types'
+import type { Container, Workspace } from '@/bindings/types'
 import { cx } from '@/lib/cx'
 import { BROWSER_STATE_KEY } from '@/hooks/useBrowserState'
 
 interface VpnToggleProps {
   workspace: Workspace | null
+  container: Container | null
 }
 
 type Phase = 'idle' | 'connecting' | 'connected' | 'error'
@@ -21,10 +22,10 @@ type Phase = 'idle' | 'connecting' | 'connected' | 'error'
  * probe; while it's being set up it shows a spinner, and a failed connection is
  * shown distinctly rather than lit.
  */
-export function VpnToggle({ workspace }: VpnToggleProps) {
+export function VpnToggle({ workspace, container }: VpnToggleProps) {
   const qc = useQueryClient()
 
-  const current = workspace?.upstream_proxy ?? null
+  const current = container?.upstream_proxy ?? null
   const enabled = current != null
   const upstreamKey = JSON.stringify(current)
   const manual = current?.kind === 'socks5'
@@ -59,7 +60,7 @@ export function VpnToggle({ workspace }: VpnToggleProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [upstreamKey])
 
-  if (!workspace) return null
+  if (!workspace || !container) return null
 
   const onClick = () => {
     if (manual || !torAvailable) return
