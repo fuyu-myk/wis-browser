@@ -3653,8 +3653,8 @@ body.glass-chrome .kb-content {
   background: rgba(44, 44, 54, 0.62);
   border-color: rgba(255, 255, 255, 0.12);
 }
-.kb-modal-title { font-size: 16px; font-weight: 650; color: var(--text-primary); }
-.kb-modal-msg { margin-top: 8px; font-size: 13px; color: var(--text-secondary); line-height: 1.45; }
+.kb-modal-title { font-size: 16px; font-weight: 650; color: var(--text-primary); overflow-wrap: anywhere; }
+.kb-modal-msg { margin-top: 8px; font-size: 13px; color: var(--text-secondary); line-height: 1.45; overflow-wrap: anywhere; }
 .kb-modal-field { display: block; width: 100%; box-sizing: border-box; margin-top: 12px; }
 .kb-ext-line { display: block; }
 .kb-ext-line + .kb-ext-line { margin-top: 6px; }
