@@ -46,6 +46,7 @@ pub async fn create_tab_webview(
     let label_ident = label.clone();
 
     let (
+        container_id,
         ephemeral,
         user_agent,
         fraud_warning,
@@ -60,6 +61,7 @@ pub async fn create_tab_webview(
             .workspace(workspace_id)
             .map(|w| w.ephemeral)
             .unwrap_or(false);
+        let container = browser.container_of(workspace_id)?;
         let user_agent = wis_core::ua_for_host(
             wis_core::sites::domain::site_url(&parsed)
                 .as_deref()
@@ -69,24 +71,17 @@ pub async fn create_tab_webview(
             &browser.settings.user_agent_profile,
             wis_core::UaPlatform::host(),
         );
-        let nav_privacy_mode = browser
-            .container_of(workspace_id)
-            .map(|c| c.privacy_mode)
-            .unwrap_or_default();
 
         (
+            container.id,
             ephemeral,
             user_agent,
             browser.settings.fraud_warning_enabled,
             browser.settings.media_extensions_enabled,
-            nav_privacy_mode,
+            container.privacy_mode,
             browser.settings.global_privacy_control,
-            browser
-                .container_of(workspace_id)
-                .is_ok_and(crate::protection::local_block::applies),
-            browser
-                .container_of(workspace_id)
-                .is_ok_and(|c| c.upstream_proxy.is_some()),
+            crate::protection::local_block::applies(container),
+            container.upstream_proxy.is_some(),
         )
     };
     #[cfg(target_os = "macos")]
@@ -296,16 +291,16 @@ pub async fn create_tab_webview(
         #[cfg(windows)]
         {
             builder = builder.incognito(true).data_directory(if ephemeral {
-                ephemeral_webview_data_dir(&app, workspace_id, proxied)
+                ephemeral_webview_data_dir(&app, container_id, proxied)
             } else {
-                workspace_webview_data_dir(&app, workspace_id, proxied)
+                container_webview_data_dir(&app, container_id, proxied)
             });
         }
     } else if ephemeral {
         #[cfg(target_os = "macos")]
         {
             builder =
-                crate::protection::private_store::with_workspace_store(&app, workspace_id, builder)
+                crate::protection::private_store::with_container_store(&app, container_id, builder)
                     .await?;
         }
 
@@ -313,18 +308,19 @@ pub async fn create_tab_webview(
         {
             builder = builder
                 .incognito(true)
-                .data_directory(ephemeral_webview_data_dir(&app, workspace_id, proxied));
+                .data_directory(ephemeral_webview_data_dir(&app, container_id, proxied));
         }
     } else {
-        builder = builder.data_store_identifier(workspace_id_to_data_store_bytes(workspace_id));
+        builder =
+            builder.data_store_identifier(crate::data::site_store::store_identity(container_id));
         // WKWebView honours `data_store_identifier`; WebView2 and WebKitGTK
         // ignore it and key cookie/storage isolation off the user-data folder
-        // instead, so each persistent workspace needs its own directory or they
+        // instead, so each persistent container needs its own directory or they
         // all collapse into one profile (and one shared cookie jar).
         #[cfg(any(windows, target_os = "linux"))]
         {
             builder =
-                builder.data_directory(workspace_webview_data_dir(&app, workspace_id, proxied));
+                builder.data_directory(container_webview_data_dir(&app, container_id, proxied));
         }
     }
 
@@ -579,7 +575,7 @@ pub async fn create_tab_webview(
                     tauri::async_runtime::spawn(async move {
                         crate::data::cookies::persist_session_cookies(
                             &app_for_cookies,
-                            workspace_id,
+                            container_id,
                         )
                         .await;
                     });
@@ -647,13 +643,13 @@ pub async fn create_tab_webview(
     // downloads are flagged so they never reach persistent history.
     builder = crate::data::downloads::attach_download_handler(builder, ephemeral);
 
-    // Restore this workspace's saved session cookies into its data store before
-    // the first page loads, so logins survive a restart. Once per workspace per run;
-    // never for ephemeral (private) workspaces or canvas tabs.
+    // Restore the container's saved session cookies into its data store before
+    // the first page loads, so logins survive a restart. Once per container per
+    // run; never for private containers or canvas tabs.
     if !ephemeral && !canvas_tab {
-        let first = state.restored_cookies.lock().await.insert(workspace_id);
+        let first = state.restored_cookies.lock().await.insert(container_id);
         if first {
-            crate::data::cookies::restore_session_cookies(&app, workspace_id).await;
+            crate::data::cookies::restore_session_cookies(&app, container_id).await;
         }
     }
 
@@ -701,7 +697,7 @@ pub async fn create_tab_webview(
     };
     crate::protection::hardening::mark(&label_ident, hardening);
     crate::protection::content_filter::creation::mark(&label_ident, &specs);
-    crate::protection::uncloak::register(&state, &label_ident, workspace_id);
+    crate::protection::uncloak::register(&state, &label_ident, container_id);
     crate::protection::uncloak::opening_page(&state, &label_ident, &url);
     let child = window
         .add_child(
@@ -725,7 +721,7 @@ pub async fn create_tab_webview(
 
     #[cfg(target_os = "linux")]
     if ephemeral && !canvas_tab {
-        crate::protection::private_store::remember(&child, workspace_id);
+        crate::protection::private_store::remember(&child, container_id);
     }
 
     #[cfg(target_os = "macos")]
@@ -921,10 +917,6 @@ pub async fn create_tab_webview(
     Ok(())
 }
 
-pub(crate) fn workspace_id_to_data_store_bytes(workspace_id: WorkspaceId) -> [u8; 16] {
-    *workspace_id.as_uuid().as_bytes()
-}
-
 /// The store every canvas tab shares on Linux.
 #[cfg(target_os = "linux")]
 fn canvas_webview_data_dir(app: &AppHandle) -> std::path::PathBuf {
@@ -935,16 +927,17 @@ fn canvas_webview_data_dir(app: &AppHandle) -> std::path::PathBuf {
         .join("canvas")
 }
 
-/// The engine user-data folder for a persistent workspace (Windows WebView2 /
-/// Linux WebKitGTK, both of which isolate by folder). Derived from the
-/// workspace uuid so it is stable across restarts (cookies/storage persist);
-/// the engine creates the folder if it is missing. The macOS analogue is
-/// [`workspace_id_to_data_store_bytes`] via `data_store_identifier`. Behind
-/// Tor or SOCKS, Windows uses a folder of its own (`proxied_folder`).
+/// The engine user-data folder for a saved container (Windows WebView2 /
+/// Linux WebKitGTK, both of which isolate by folder). Named by the container
+/// id so it is stable across restarts (cookies/storage persist); the engine
+/// creates the folder if it is missing. The macOS analogue is
+/// [`store_identity`](crate::data::site_store::store_identity) via
+/// `data_store_identifier`. Behind Tor or SOCKS, Windows uses a folder of its
+/// own (`proxied_folder`).
 #[cfg(any(windows, target_os = "linux"))]
-pub(crate) fn workspace_webview_data_dir(
+pub(crate) fn container_webview_data_dir(
     app: &AppHandle,
-    workspace_id: WorkspaceId,
+    container: wis_core::ContainerId,
     proxied: bool,
 ) -> std::path::PathBuf {
     let base = app
@@ -953,23 +946,23 @@ pub(crate) fn workspace_webview_data_dir(
         .unwrap_or_else(|_| std::env::temp_dir().join("app.myk.wis"));
     base.join("webviews")
         .join(crate::platform::proxied_folder::name(
-            &workspace_id.as_uuid().to_string(),
+            &container.as_uuid().to_string(),
             proxied,
         ))
 }
 
-/// The WebView2 user-data folder for an ephemeral (private) workspace's
-/// webviews (Windows). InPrivate controllers keep browsing data out of it, but
+/// The WebView2 user-data folder for a private container's webviews
+/// (Windows). InPrivate controllers keep browsing data out of it, but
 /// WebView2 still needs a dedicated folder so the environment's browser
 /// arguments (`--proxy-server`) never collide with the default folder's
-/// already-running browser process. Ephemeral workspace uuids are minted per
+/// already-running browser process. Private container ids are minted per
 /// session, so [`sweep_ephemeral_webview_data`] clears stale trees at startup.
-/// On Linux the path only names the workspace's shared in-memory context.
+/// On Linux the path only names the container's shared in-memory context.
 /// Behind Tor or SOCKS, Windows uses a folder of its own (`proxied_folder`).
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn ephemeral_webview_data_dir(
     app: &AppHandle,
-    workspace_id: WorkspaceId,
+    container: wis_core::ContainerId,
     proxied: bool,
 ) -> std::path::PathBuf {
     let base = app
@@ -978,7 +971,7 @@ pub(crate) fn ephemeral_webview_data_dir(
         .unwrap_or_else(|_| std::env::temp_dir().join("app.myk.wis"));
     base.join("webviews-ephemeral")
         .join(crate::platform::proxied_folder::name(
-            &workspace_id.as_uuid().to_string(),
+            &container.as_uuid().to_string(),
             proxied,
         ))
 }

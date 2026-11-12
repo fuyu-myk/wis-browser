@@ -1,10 +1,10 @@
-//! Each workspace's CNAME uncloaking state ([`wis_network::cloaking`]), and
-//! which workspace each webview opens pages for.
+//! Each container's CNAME uncloaking state ([`wis_network::cloaking`]), kept
+//! with its proxy, and which container each webview opens pages in.
 
 use std::collections::HashSet;
 use std::sync::{Arc, PoisonError};
 
-use wis_core::WorkspaceId;
+use wis_core::ContainerId;
 use wis_network::cloaking::Cloaking;
 
 use crate::state::AppState;
@@ -13,52 +13,52 @@ use crate::state::AppState;
 /// its own cloaked hosts by framing them.
 pub const SUPPORTED: bool = !cfg!(target_os = "linux");
 
-pub fn cloaking_for(state: &AppState, workspace: WorkspaceId) -> Arc<Cloaking> {
+pub fn cloaking_for(state: &AppState, container: ContainerId) -> Arc<Cloaking> {
     state
         .cloaking
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .entry(workspace)
+        .entry(container)
         .or_default()
         .clone()
 }
 
-/// When a workspace's window closes, so a private workspace's next session
-/// starts with none of this one's pages.
-pub fn clear(state: &AppState, workspace: WorkspaceId) {
+/// When a window showing the container closes, so a private container's next
+/// session starts with none of this one's pages.
+pub fn clear(state: &AppState, container: ContainerId) {
     let cloaking = state
         .cloaking
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .get(&workspace)
+        .get(&container)
         .cloned();
     if let Some(cloaking) = cloaking {
         cloaking.clear();
     }
 }
 
-pub fn forget_workspace(state: &AppState, workspace: WorkspaceId) {
+pub fn forget_container(state: &AppState, container: ContainerId) {
     state
         .cloaking
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .remove(&workspace);
+        .remove(&container);
     state
-        .webview_workspaces
+        .webview_containers
         .write()
         .unwrap_or_else(PoisonError::into_inner)
-        .retain(|_, owner| *owner != workspace);
+        .retain(|_, owner| *owner != container);
 }
 
 /// Before creating the webview labelled `label`. A tab moved from another
-/// workspace stops showing its page there.
-pub fn register(state: &AppState, label: &str, workspace: WorkspaceId) {
+/// container stops showing its page there.
+pub fn register(state: &AppState, label: &str, container: ContainerId) {
     let before = state
-        .webview_workspaces
+        .webview_containers
         .write()
         .unwrap_or_else(PoisonError::into_inner)
-        .insert(label.to_owned(), workspace);
-    if let Some(before) = before.filter(|before| *before != workspace) {
+        .insert(label.to_owned(), container);
+    if let Some(before) = before.filter(|before| *before != container) {
         cloaking_for(state, before).closed(label);
     }
 }
@@ -66,7 +66,7 @@ pub fn register(state: &AppState, label: &str, workspace: WorkspaceId) {
 pub fn forget(state: &AppState, label: &str) {
     hidden(state, label);
     state
-        .webview_workspaces
+        .webview_containers
         .write()
         .unwrap_or_else(PoisonError::into_inner)
         .remove(label);
@@ -83,15 +83,15 @@ fn cloaking_of(state: &AppState, label: &str) -> Option<Arc<Cloaking>> {
     if !SUPPORTED {
         return None;
     }
-    let workspace = *state
-        .webview_workspaces
+    let container = *state
+        .webview_containers
         .read()
         .unwrap_or_else(PoisonError::into_inner)
         .get(label)?;
-    Some(cloaking_for(state, workspace))
+    Some(cloaking_for(state, container))
 }
 
-/// Before the webview's main frame navigates to `url`, so its workspace's
+/// Before the webview's main frame navigates to `url`, so its container's
 /// proxy spares the host. A tab's page is also spared by the lists until the
 /// tab moves on.
 pub fn opening_page(state: &AppState, label: &str, url: &str) {

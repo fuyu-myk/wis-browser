@@ -1,33 +1,33 @@
-//! One in-memory WebKit data store per private workspace (macOS and Linux).
+//! One in-memory WebKit data store per private container (macOS and Linux).
 //!
 //! Private tabs and widget panels build from a configuration carrying their
-//! workspace's store: created on first use, released when the workspace's
-//! window closes or the workspace is deleted. WebKit then drops the data
-//! with the last webview still using it.
+//! container's store: created on first use, released when a window showing it
+//! closes or the container is deleted. WebKit then drops the data with the
+//! last webview still using it.
 //!
-//! On Linux they share one ephemeral context named by the workspace's
+//! On Linux they share one ephemeral context named by the container's
 //! ephemeral data directory (wry's nineteenth patch). Tauri keeps that
 //! context for the app's lifetime, so releasing clears its data instead.
 
 #[cfg(any(target_os = "macos", test))]
 use std::collections::HashMap;
 
-use wis_core::WorkspaceId;
+use wis_core::ContainerId;
 
 #[cfg(target_os = "macos")]
-pub use imp::{release, store_for, with_workspace_store};
+pub use imp::{release, store_for, with_container_store};
 
 #[cfg(target_os = "linux")]
 pub use gtk_store::{release, remember};
 
 /// On Windows private webviews keep WebView2's InPrivate handling.
 #[cfg(windows)]
-pub fn release(_app: &tauri::AppHandle, _workspace_id: WorkspaceId) {}
+pub fn release(_app: &tauri::AppHandle, _container: ContainerId) {}
 
-/// The per-workspace store table.
+/// The per-container store table.
 #[cfg(any(target_os = "macos", test))]
 struct Registry<T> {
-    stores: HashMap<WorkspaceId, T>,
+    stores: HashMap<ContainerId, T>,
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -38,11 +38,11 @@ impl<T: Clone> Registry<T> {
         }
     }
 
-    fn get_or_create(&mut self, id: WorkspaceId, create: impl FnOnce() -> T) -> T {
+    fn get_or_create(&mut self, id: ContainerId, create: impl FnOnce() -> T) -> T {
         self.stores.entry(id).or_insert_with(create).clone()
     }
 
-    fn release(&mut self, id: WorkspaceId) -> bool {
+    fn release(&mut self, id: ContainerId) -> bool {
         self.stores.remove(&id).is_some()
     }
 }
@@ -56,7 +56,7 @@ mod imp {
     use objc2_web_kit::{WKWebViewConfiguration, WKWebsiteDataStore};
     use tauri::webview::WebviewBuilder;
     use tauri::{AppHandle, Wry};
-    use wis_core::{WisError, WisResult, WorkspaceId};
+    use wis_core::{ContainerId, WisError, WisResult};
 
     use super::Registry;
 
@@ -66,20 +66,20 @@ mod imp {
             RefCell::new(Registry::new());
     }
 
-    /// Attach a fresh configuration on the workspace's shared store. The
+    /// Attach a fresh configuration on the container's shared store. The
     /// builder visits the main thread so the WebKit objects are made there and
     /// never dropped elsewhere by this module; wry then installs its own
     /// content controller and handlers on the configuration.
-    pub async fn with_workspace_store(
+    pub async fn with_container_store(
         app: &AppHandle,
-        workspace_id: WorkspaceId,
+        container: ContainerId,
         builder: WebviewBuilder<Wry>,
     ) -> WisResult<WebviewBuilder<Wry>> {
         let (tx, rx) = tokio::sync::oneshot::channel();
 
         app.run_on_main_thread(move || {
             let mtm = MainThreadMarker::new().expect("run_on_main_thread runs on the main thread");
-            let store = store_for(workspace_id, mtm);
+            let store = store_for(container, mtm);
             // SAFETY: main thread; a fresh configuration takes a live store.
             let config = unsafe {
                 let config = WKWebViewConfiguration::new(mtm);
@@ -97,29 +97,29 @@ mod imp {
         })
     }
 
-    /// The workspace's in-memory store, made on first use.
+    /// The container's in-memory store, made on first use.
     pub fn store_for(
-        workspace_id: WorkspaceId,
+        container: ContainerId,
         mtm: MainThreadMarker,
     ) -> Retained<WKWebsiteDataStore> {
         STORES.with_borrow_mut(|stores| {
             // SAFETY: a class factory with no preconditions, on the main thread.
-            stores.get_or_create(workspace_id, || unsafe {
+            stores.get_or_create(container, || unsafe {
                 WKWebsiteDataStore::nonPersistentDataStore(mtm)
             })
         })
     }
 
-    /// Forget the workspace's store. Webviews still on it keep it alive; it
+    /// Forget the container's store. Webviews still on it keep it alive; it
     /// and its data go with the last of them.
-    pub fn release(app: &AppHandle, workspace_id: WorkspaceId) {
+    pub fn release(app: &AppHandle, container: ContainerId) {
         let forget = move || {
-            STORES.with_borrow_mut(|stores| stores.release(workspace_id));
+            STORES.with_borrow_mut(|stores| stores.release(container));
         };
         if MainThreadMarker::new().is_some() {
             forget();
         } else if let Err(err) = app.run_on_main_thread(forget) {
-            log::warn!("private store release for {workspace_id}: {err}");
+            log::warn!("private store release for {container}: {err}");
         }
     }
 }
@@ -139,25 +139,25 @@ mod tests {
     }
 
     #[test]
-    fn a_workspace_reuses_one_store() {
+    fn a_container_reuses_one_store() {
         let made = Cell::new(0);
         let mut registry = Registry::new();
-        let ws = WorkspaceId::new();
+        let id = ContainerId::new();
 
-        let first = registry.get_or_create(ws, counted(&made));
-        let second = registry.get_or_create(ws, counted(&made));
+        let first = registry.get_or_create(id, counted(&made));
+        let second = registry.get_or_create(id, counted(&made));
 
         assert!(Rc::ptr_eq(&first, &second));
         assert_eq!(made.get(), 1);
     }
 
     #[test]
-    fn workspaces_never_share_a_store() {
+    fn containers_never_share_a_store() {
         let made = Cell::new(0);
         let mut registry = Registry::new();
 
-        let a = registry.get_or_create(WorkspaceId::new(), counted(&made));
-        let b = registry.get_or_create(WorkspaceId::new(), counted(&made));
+        let a = registry.get_or_create(ContainerId::new(), counted(&made));
+        let b = registry.get_or_create(ContainerId::new(), counted(&made));
 
         assert!(!Rc::ptr_eq(&a, &b));
     }
@@ -166,24 +166,24 @@ mod tests {
     fn release_lets_the_store_go_and_the_next_use_starts_fresh() {
         let made = Cell::new(0);
         let mut registry = Registry::new();
-        let ws = WorkspaceId::new();
+        let id = ContainerId::new();
 
-        let old = registry.get_or_create(ws, counted(&made));
-        assert!(registry.release(ws));
+        let old = registry.get_or_create(id, counted(&made));
+        assert!(registry.release(id));
         assert_eq!(
             Rc::strong_count(&old),
             1,
             "the registry still holds the store"
         );
 
-        let fresh = registry.get_or_create(ws, counted(&made));
+        let fresh = registry.get_or_create(id, counted(&made));
         assert!(!Rc::ptr_eq(&old, &fresh));
     }
 
     #[test]
-    fn releasing_an_unknown_workspace_is_a_no_op() {
+    fn releasing_an_unknown_container_is_a_no_op() {
         let mut registry: Registry<Rc<u32>> = Registry::new();
-        assert!(!registry.release(WorkspaceId::new()));
+        assert!(!registry.release(ContainerId::new()));
     }
 }
 
@@ -196,23 +196,23 @@ mod gtk_store {
         WebViewExt, WebsiteDataManager, WebsiteDataManagerExtManual, WebsiteDataTypes,
     };
 
-    use super::WorkspaceId;
+    use super::ContainerId;
 
     thread_local! {
         // Main thread only, like the GObjects it holds.
-        static MANAGERS: RefCell<HashMap<WorkspaceId, WebsiteDataManager>> =
+        static MANAGERS: RefCell<HashMap<ContainerId, WebsiteDataManager>> =
             RefCell::default();
     }
 
-    /// Note the data manager a private webview of `workspace_id` shares, so
-    /// releasing the workspace can clear it.
-    pub fn remember(webview: &tauri::Webview, workspace_id: WorkspaceId) {
+    /// Note the data manager a private webview of `container` shares, so
+    /// releasing the container can clear it.
+    pub fn remember(webview: &tauri::Webview, container: ContainerId) {
         let noted = webview.with_webview(move |platform| {
             let Some(manager) = platform.inner().website_data_manager() else {
                 return;
             };
             MANAGERS.with(|managers| {
-                managers.borrow_mut().entry(workspace_id).or_insert(manager);
+                managers.borrow_mut().entry(container).or_insert(manager);
             });
         });
         if let Err(err) = noted {
@@ -220,24 +220,23 @@ mod gtk_store {
         }
     }
 
-    pub fn release(app: &tauri::AppHandle, workspace_id: WorkspaceId) {
+    pub fn release(app: &tauri::AppHandle, container: ContainerId) {
         let posted = app.run_on_main_thread(move || {
-            let Some(manager) =
-                MANAGERS.with(|managers| managers.borrow_mut().remove(&workspace_id))
+            let Some(manager) = MANAGERS.with(|managers| managers.borrow_mut().remove(&container))
             else {
                 return;
             };
             clear_all(&manager);
             let _ = webkit2gtk::glib::timeout_add_local_once(SECOND_CLEAR, move || {
                 let shown_again =
-                    MANAGERS.with(|managers| managers.borrow().contains_key(&workspace_id));
+                    MANAGERS.with(|managers| managers.borrow().contains_key(&container));
                 if !shown_again {
                     clear_all(&manager);
                 }
             });
         });
         if let Err(err) = posted {
-            log::warn!("private store: clearing a private workspace failed: {err}");
+            log::warn!("private store: clearing a private container failed: {err}");
         }
     }
 
@@ -250,7 +249,7 @@ mod gtk_store {
             None::<&webkit2gtk::gio::Cancellable>,
             |cleared| {
                 if let Err(err) = cleared {
-                    log::warn!("private store: clearing a private workspace failed: {err}");
+                    log::warn!("private store: clearing a private container failed: {err}");
                 }
             },
         );

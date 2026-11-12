@@ -443,13 +443,14 @@ async fn ensure_host(
             .map(|w| {
                 (
                     wis_core::extensions::installed::wanted_in(&browser.settings.extensions, w),
+                    w.container_id,
                     w.ephemeral,
                     w.active_tab_id.map(tab_label),
                     access::access_by_extension(&browser.settings.extensions),
                 )
             })
     };
-    let Some((wanted, private, active, grants)) = found else {
+    let Some((wanted, container, private, active, grants)) = found else {
         return false;
     };
     if wanted.is_empty() {
@@ -458,8 +459,8 @@ async fn ensure_host(
     let Some(dir) = install::extensions_path(app) else {
         return false;
     };
-    if !private && state.restored_cookies.lock().await.insert(workspace) {
-        crate::data::cookies::restore_session_cookies(app, workspace).await;
+    if !private && state.restored_cookies.lock().await.insert(container) {
+        crate::data::cookies::restore_session_cookies(app, container).await;
     }
 
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
@@ -469,6 +470,7 @@ async fn ensure_host(
             return false;
         };
         let pages = host::Pages {
+            container: current.id,
             private,
             no_webrtc: crate::protection::hardening::Hardening::of(current).no_webrtc,
         };
@@ -602,16 +604,16 @@ pub(crate) fn start(app: &AppHandle) {
     });
 }
 
-/// Clears a deleted regular workspace's extension data, when any extension
-/// was ever installed.
+/// Clears a deleted saved container's extension data, when any extension was
+/// ever installed.
 #[cfg(target_os = "macos")]
-pub(crate) fn forget_workspace(app: &AppHandle, workspace: wis_core::WorkspaceId) {
+pub(crate) fn forget_container(app: &AppHandle, container: wis_core::ContainerId) {
     if !host::supported() || !install::extensions_path(app).is_some_and(|d| d.is_dir()) {
         return;
     }
     let keep = std::collections::HashSet::new();
-    if let Err(err) = app.run_on_main_thread(move || host::clear_data(vec![workspace], keep)) {
-        log::warn!("extension data of {workspace} was not cleared: {err}");
+    if let Err(err) = app.run_on_main_thread(move || host::clear_data(vec![container], keep)) {
+        log::warn!("extension data of {container} was not cleared: {err}");
     }
 }
 

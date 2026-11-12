@@ -300,18 +300,12 @@ mod imp {
         let app = tauri::Manager::app_handle(&window).clone();
         let label = format!("wis-fetch-{}", uuid::Uuid::new_v4());
 
-        let (active_ws, user_agent, rule_specs, proxied) = {
+        let (active_ws, container_id, user_agent, rule_specs, proxied) = {
             let browser = state.browser.lock().await;
             let active_ws = workspace
                 .or_else(|| state.window_workspace(window.label()))
                 .unwrap_or(browser.active_workspace_id);
-            let rule_specs = browser
-                .container_of(active_ws)
-                .map(|container| state.container_rule_specs(container))
-                .unwrap_or_default();
-            let proxied = browser
-                .container_of(active_ws)
-                .is_ok_and(|c| c.upstream_proxy.is_some());
+            let container = browser.container_of(active_ws)?;
             let user_agent = wis_core::ua_for_host(
                 wis_core::sites::domain::site_url(&target)
                     .as_deref()
@@ -322,10 +316,16 @@ mod imp {
                 wis_core::UaPlatform::host(),
             );
 
-            (active_ws, user_agent, rule_specs, proxied)
+            (
+                active_ws,
+                container.id,
+                user_agent,
+                state.container_rule_specs(container),
+                container.upstream_proxy.is_some(),
+            )
         };
         #[cfg(not(windows))]
-        let _ = proxied;
+        let _ = (container_id, proxied);
         let proxy_port = state
             .ensure_proxy_for(active_ws)
             .await
@@ -356,7 +356,9 @@ mod imp {
                 .scroll_bar_style(tauri::webview::ScrollBarStyle::FluentOverlay)
                 .initialization_script(crate::platform::win_dispatch::AI_FETCH_SHIM)
                 .data_directory(crate::commands::ephemeral_webview_data_dir(
-                    &app, active_ws, proxied,
+                    &app,
+                    container_id,
+                    proxied,
                 ));
         }
 

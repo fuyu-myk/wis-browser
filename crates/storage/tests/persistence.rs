@@ -266,9 +266,9 @@ fn folder_selection_is_derived_from_the_active_tab_on_load() {
 
 #[test]
 fn session_cookies_round_trip_overwrite_and_ttl() {
-    use wis_core::WorkspaceId;
+    use wis_core::ContainerId;
     let store = fresh_store();
-    let ws = WorkspaceId::new();
+    let ws = ContainerId::new();
     let ttl = 14;
 
     assert_eq!(store.load_session_cookies(ws, ttl).expect("load"), None);
@@ -282,7 +282,7 @@ fn session_cookies_round_trip_overwrite_and_ttl() {
         Some("blob-1"),
     );
 
-    // Saving again replaces the data (one row per workspace).
+    // Saving again replaces the data (one row per container).
     store.save_session_cookies(ws, "blob-2").expect("save 2");
     assert_eq!(
         store
@@ -300,11 +300,11 @@ fn session_cookies_round_trip_overwrite_and_ttl() {
         None
     );
 
-    // Scoped per workspace.
+    // Scoped per container.
     store.save_session_cookies(ws, "blob-3").expect("save 3");
     assert_eq!(
         store
-            .load_session_cookies(WorkspaceId::new(), ttl)
+            .load_session_cookies(ContainerId::new(), ttl)
             .expect("other"),
         None
     );

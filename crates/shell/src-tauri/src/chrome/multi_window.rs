@@ -139,10 +139,7 @@ pub async fn spawn_window(
                             .state::<AppState>()
                             .clear_window_workspace(&label_for_event);
                         if let Some(id) = shown {
-                            crate::protection::private_store::release(&app_for_event, id);
-                            crate::protection::uncloak::clear(&app_for_event.state(), id);
-                            #[cfg(target_os = "macos")]
-                            crate::extensions::release(&app_for_event, id);
+                            release_shown(&app_for_event, &label_for_event, id);
                         }
                     }
                     tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
@@ -191,6 +188,48 @@ pub fn focus_window(app: &AppHandle, label: &str) {
     } else {
         log::warn!("focus_window: no window labelled {label}");
     }
+}
+
+/// What the window labelled `label`, closed while showing `workspace`, lets
+/// go: the workspace's extensions, and its container's private store and pages
+/// once no other window shows the container.
+pub(crate) fn release_shown(app: &AppHandle, label: &str, workspace: WorkspaceId) {
+    let (app_for_release, closed) = (app.clone(), label.to_owned());
+    tauri::async_runtime::spawn(async move {
+        let state = app_for_release.state::<AppState>();
+        let browser = state.browser.lock().await;
+        let others: Vec<WorkspaceId> = state
+            .window_workspaces
+            .lock()
+            .expect("window_workspaces poisoned")
+            .iter()
+            .filter(|(label, _)| **label != closed)
+            .map(|(_, shown)| *shown)
+            .collect();
+        if let Some(container) = unshown_container(&browser, workspace, &others) {
+            crate::protection::private_store::release(&app_for_release, container);
+            crate::protection::uncloak::clear(&state, container);
+        }
+    });
+
+    #[cfg(target_os = "macos")]
+    crate::extensions::release(app, workspace);
+}
+
+/// The container of the workspace a closed window showed, unless a window
+/// still shows a workspace in it.
+fn unshown_container(
+    browser: &wis_core::BrowserState,
+    closed: WorkspaceId,
+    shown: &[WorkspaceId],
+) -> Option<wis_core::ContainerId> {
+    let container = browser.workspace(closed).ok()?.container_id;
+    let still_shown = shown.iter().any(|ws| {
+        browser
+            .workspace(*ws)
+            .is_ok_and(|w| w.container_id == container)
+    });
+    (!still_shown).then_some(container)
 }
 
 /// Snapshot a window's geometry (logical px) into the per-workspace cache and
@@ -433,7 +472,32 @@ mod tests {
 
     use wis_core::{AccentColor, BrowserState};
 
-    use super::{rehome, rehome_target, removal};
+    use super::{rehome, rehome_target, removal, unshown_container};
+
+    #[test]
+    fn a_closed_window_lets_its_container_go_only_once_no_window_shows_it() {
+        let (mut state, [first, second, third]) = three_workspaces();
+        let shared = state.workspace(first).expect("first").container_id;
+        state
+            .workspaces
+            .iter_mut()
+            .filter(|w| w.id == second)
+            .for_each(|w| w.container_id = shared);
+
+        assert_eq!(unshown_container(&state, first, &[third]), Some(shared));
+        assert_eq!(
+            unshown_container(&state, first, &[second]),
+            None,
+            "another window shows a workspace in it"
+        );
+        assert_eq!(
+            unshown_container(&state, first, &[first]),
+            None,
+            "the workspace is shown again"
+        );
+        let deleted = wis_core::WorkspaceId::new();
+        assert_eq!(unshown_container(&state, deleted, &[]), None);
+    }
 
     fn three_workspaces() -> (BrowserState, [wis_core::WorkspaceId; 3]) {
         let state = BrowserState::new_with_defaults();

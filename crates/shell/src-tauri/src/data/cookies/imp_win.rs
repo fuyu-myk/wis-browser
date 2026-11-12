@@ -264,17 +264,19 @@ async fn other_route_webview(
     workspace_id: WorkspaceId,
 ) -> Result<Option<tauri::webview::Webview<tauri::Wry>>, String> {
     let state = app.state::<AppState>();
-    let proxied = {
+    let (container_id, proxied) = {
         let browser = state.browser.lock().await;
         match (
             browser.workspace(workspace_id),
             browser.container_of(workspace_id),
         ) {
-            (Ok(ws), Ok(container)) if !ws.ephemeral => container.upstream_proxy.is_some(),
+            (Ok(ws), Ok(container)) if !ws.ephemeral => {
+                (container.id, container.upstream_proxy.is_some())
+            }
             _ => return Ok(None),
         }
     };
-    let dir = crate::commands::workspace_webview_data_dir(app, workspace_id, !proxied);
+    let dir = crate::commands::container_webview_data_dir(app, container_id, !proxied);
     if !tokio::fs::try_exists(&dir).await.unwrap_or(false) {
         return Ok(None);
     }

@@ -38,7 +38,7 @@ Also wired: `wisPageText` (all three platforms), the AI page-text channel (`page
 
 **WebView2 runs one browser process per user-data folder with browser arguments baked in at launch, so folder sharing must be exact.**
 
-- Any builder that sets `proxy_url` (wry appends `--proxy-server`) must also set `data_directory`, or it lands in the shared default folder whose already-running proxy-less process makes creation fail with `ERROR_INVALID_STATE`. Wired: tab webviews, widget panels, ephemeral tabs and Peek (per-workspace `workspace_webview_data_dir` / `ephemeral_webview_data_dir`).
+- Any builder that sets `proxy_url` (wry appends `--proxy-server`) must also set `data_directory`, or it lands in the shared default folder whose already-running proxy-less process makes creation fail with `ERROR_INVALID_STATE`. Wired: tab webviews, widget panels, ephemeral tabs and Peek (per container, `container_webview_data_dir` / `ephemeral_webview_data_dir`).
 - `scroll_bar_style` is likewise an environment option and must match across every webview in a folder: content webviews (tab/peek/widget) set `ScrollBarStyle::FluentOverlay`; chrome and overlays keep the default in their own folder.
 - Vendored wry destroys the container HWND on any creation failure (see `vendor/wry/WIS-PATCH.md`): the leak was a `WS_VISIBLE`, nothing-painting, hit-testable child window that swallowed mouse input (a failed Peek left the page center click-dead).
 

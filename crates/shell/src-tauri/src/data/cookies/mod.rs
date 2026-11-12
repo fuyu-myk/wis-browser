@@ -1,8 +1,8 @@
 //! Cookies & site-data management via WebKit's `WKWebsiteDataStore`.
 //!
-//! Each non-private workspace gets its own persistent data store, keyed by the
-//! workspace UUID (see `create_tab_webview`'s `data_store_identifier`). That
-//! store again is reached again with `+[WKWebsiteDataStore dataStoreForIdentifier:]`
+//! Each saved container has its own persistent data store, keyed by the
+//! container's id (see [`crate::data::site_store`]). A workspace's site data is
+//! its container's, reached with `+[WKWebsiteDataStore dataStoreForIdentifier:]`
 //! so cookies/cache/local-storage can be wiped without needing a live webview.
 //!
 //! The WebKit data-store APIs are asynchronous (completion handlers) and must
@@ -45,7 +45,7 @@ pub async fn list_site_data(
 ) -> WisResult<Vec<SiteDataEntry>> {
     #[cfg(target_os = "macos")]
     {
-        let bytes = *workspace_id.as_uuid().as_bytes();
+        let bytes = store_of(&app, workspace_id).await?;
         let domains = list_site_data_mac(&app, bytes)
             .await
             .map_err(|message| WisError::InvalidInput { message })?;
@@ -86,7 +86,7 @@ pub async fn delete_site_data(
 ) -> WisResult<()> {
     #[cfg(target_os = "macos")]
     {
-        let bytes = *workspace_id.as_uuid().as_bytes();
+        let bytes = store_of(&app, workspace_id).await?;
         delete_site_data_mac(&app, bytes, domain)
             .await
             .map_err(|message| WisError::InvalidInput { message })?;
@@ -181,7 +181,7 @@ pub async fn clear_site_data(
 
     #[cfg(target_os = "macos")]
     {
-        let bytes = *workspace_id.as_uuid().as_bytes();
+        let bytes = store_of(&app, workspace_id).await?;
         clear_site_data_mac(&app, bytes, website_data_types(&kinds), since_unix)
             .await
             .map_err(|message| WisError::InvalidInput { message })?;
@@ -216,7 +216,7 @@ async fn clear_site_data_mac(
     let tx = Mutex::new(Some(tx));
 
     app.run_on_main_thread(move || unsafe {
-        // NSUUID from the workspace's 16 identifier bytes.
+        // NSUUID from the container store's 16 identifier bytes.
         let uuid: *mut AnyObject = msg_send![class!(NSUUID), alloc];
         let uuid: *mut AnyObject = msg_send![uuid, initWithUUIDBytes: uuid_bytes.as_ptr()];
 
@@ -435,77 +435,14 @@ pub async fn purge_persisted_sessions(app: &AppHandle, all: bool) {
     let _ = tokio::task::spawn_blocking(move || storage.purge_stale_session_cookies(max_age)).await;
 }
 
-/// Snapshot a workspace's in-memory session cookies and save them to storage.
-/// No-op for ephemeral workspaces (they have no persistent store) and off macOS.
-pub async fn persist_session_cookies(app: &AppHandle, workspace_id: WorkspaceId) {
-    #[cfg(target_os = "macos")]
-    {
-        use tauri::Manager;
-        if !persistence_enabled(app).await {
-            return;
-        }
-        let bytes = *workspace_id.as_uuid().as_bytes();
-        let records = match snapshot_session_cookies_mac(app, bytes).await {
-            Ok(r) => r,
-            Err(err) => {
-                log::warn!("session-cookie snapshot for {workspace_id} failed: {err}");
-                return;
-            }
-        };
-        if records.is_empty() {
-            return;
-        }
-
-        // Encrypt before persisting.
-        let Some(sealed) = seal_cookies(&records) else {
-            return;
-        };
-        let storage = app.state::<AppState>().storage.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            storage.save_session_cookies(workspace_id, &sealed)
-        })
-        .await;
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    let _ = (app, workspace_id);
-}
-
-/// Restore a workspace's saved session cookies into its WebKit data store.
-/// Call before the workspace's first page loads. No-op off macOS / when none.
-pub async fn restore_session_cookies(app: &AppHandle, workspace_id: WorkspaceId) {
-    #[cfg(target_os = "macos")]
-    {
-        use tauri::Manager;
-        if !persistence_enabled(app).await {
-            return;
-        }
-        let storage = app.state::<AppState>().storage.clone();
-        let json = tokio::task::spawn_blocking(move || {
-            storage.load_session_cookies(workspace_id, SESSION_COOKIE_TTL_DAYS)
-        })
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .flatten();
-        let Some(sealed) = json else { return };
-        // Decrypt the snapshot. A parse/decrypt failure (e.g. a pre-encryption
-        // plaintext row, or a missing key) is treated as "nothing to restore".
-        let Some(records) = open_cookies(&sealed) else {
-            return;
-        };
-        if records.is_empty() {
-            return;
-        }
-
-        let bytes = *workspace_id.as_uuid().as_bytes();
-        if let Err(err) = restore_session_cookies_mac(app, bytes, records).await {
-            log::warn!("session-cookie restore for {workspace_id} failed: {err}");
-        }
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    let _ = (app, workspace_id);
+/// The persistent store of the workspace's container.
+#[cfg(target_os = "macos")]
+async fn store_of(app: &AppHandle, workspace_id: WorkspaceId) -> WisResult<[u8; 16]> {
+    use tauri::Manager;
+    let state = app.state::<AppState>();
+    let browser = state.browser.lock().await;
+    let container = browser.container_of(workspace_id)?.id;
+    Ok(crate::data::site_store::store_identity(container))
 }
 
 /// On-disk sealed form: the AEAD nonce + ciphertext (each a byte array in JSON).
@@ -732,6 +669,9 @@ async fn restore_session_cookies_mac(
 /// completion handler back to the awaiting command over a channel.
 #[cfg(windows)]
 mod imp_win;
+pub(crate) mod snapshots;
+
+pub use snapshots::{persist_session_cookies, restore_session_cookies};
 
 #[cfg(test)]
 mod tests {

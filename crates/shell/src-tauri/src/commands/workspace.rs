@@ -48,12 +48,12 @@ pub async fn delete_workspace(
     state: State<'_, AppState>,
     id: WorkspaceId,
 ) -> WisResult<()> {
-    let tabs: Vec<TabId> = state
+    let (tabs, container): (Vec<TabId>, _) = state
         .browser
         .lock()
         .await
         .workspace(id)
-        .map(|w| w.tab_order.clone())
+        .map(|w| (w.tab_order.clone(), Some(w.container_id)))
         .unwrap_or_default();
 
     #[cfg(target_os = "macos")]
@@ -75,19 +75,27 @@ pub async fn delete_workspace(
             state.set_window_workspace(&label, home);
         }
     }
-    crate::protection::private_store::release(&app, id);
-    crate::protection::uncloak::forget_workspace(&state, id);
+    let dropped = {
+        let browser = state.browser.lock().await;
+        container.filter(|c| browser.container(*c).is_err())
+    };
+    if let Some(container) = dropped {
+        crate::protection::private_store::release(&app, container);
+        crate::protection::uncloak::forget_container(&state, container);
+        state.restored_cookies.lock().await.remove(&container);
+    }
 
     #[cfg(target_os = "macos")]
     {
         crate::extensions::release(&app, id);
-        if !ephemeral {
-            crate::extensions::forget_workspace(&app, id);
+        if let Some(container) = dropped.filter(|_| !ephemeral) {
+            crate::extensions::forget_container(&app, container);
         }
     }
 
     // What `close_tab` drops for each tab it closes.
     for tab in tabs {
+        crate::protection::uncloak::forget(&state, &format!("tab-{}", tab.as_uuid()));
         crate::pages::source::forget(tab);
         crate::vault::signup::forget_field(&tab.as_uuid().to_string());
         crate::vault::capture::forget(&state, tab).await;
@@ -212,7 +220,7 @@ pub async fn set_workspace_privacy_mode(
     })
     .await?;
 
-    let _ = state.update_proxy_policy(id, false).await;
+    let _ = state.update_proxy_policy(container.id, false).await;
 
     let specs = state.container_rule_specs(&container);
     let tab_labels: Vec<String> = {
@@ -295,7 +303,7 @@ pub async fn set_workspace_upstream(
     })
     .await?;
 
-    let policy = state.update_proxy_policy(id, true).await;
+    let policy = state.update_proxy_policy(container.id, true).await;
     if rehardened {
         #[cfg(target_os = "macos")]
         crate::extensions::release(&app, id);

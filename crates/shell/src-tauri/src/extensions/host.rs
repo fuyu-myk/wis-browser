@@ -25,7 +25,7 @@ use objc2_web_kit::{
     WKWebViewConfiguration, WKWebsiteDataStore,
 };
 use tokio::sync::oneshot;
-use wis_core::WorkspaceId;
+use wis_core::{ContainerId, WorkspaceId};
 
 use super::adapters::{new_delegate, new_tab, new_window, HostDelegate, HostTab, HostWindow};
 use super::TabChange;
@@ -49,6 +49,8 @@ struct Host {
     /// A private workspace's host: in-memory store and controller, and its
     /// extensions may see private browsing.
     private: bool,
+    /// The container whose store and extension storage the host uses.
+    container: ContainerId,
     controller: Retained<WKWebExtensionController>,
     window: Retained<HostWindow>,
     _delegate: Retained<HostDelegate>,
@@ -174,21 +176,20 @@ unsafe fn route_through_proxy(store: &WKWebsiteDataStore, port: u16) -> bool {
     true
 }
 
-/// The workspace's store, as wry opens it for `data_store_identifier`.
-fn workspace_store(workspace: WorkspaceId, mtm: MainThreadMarker) -> Retained<WKWebsiteDataStore> {
-    let id = NSUUID::from_bytes(crate::commands::workspace_id_to_data_store_bytes(workspace));
+/// The container's store, as wry opens it for `data_store_identifier`.
+fn container_store(container: ContainerId, mtm: MainThreadMarker) -> Retained<WKWebsiteDataStore> {
+    let id = NSUUID::from_bytes(crate::data::site_store::store_identity(container));
     // SAFETY: a class factory with no preconditions (macOS 14+), on the main thread.
     unsafe { WKWebsiteDataStore::dataStoreForIdentifier(&id, mtm) }
 }
 
-/// A regular workspace's controller configuration, keeping its extensions'
-/// storage under an identifier derived from the workspace.
+/// A saved container's controller configuration, keeping its extensions'
+/// storage apart from its site data.
 fn persistent_configuration(
-    workspace: WorkspaceId,
+    container: ContainerId,
     mtm: MainThreadMarker,
 ) -> Retained<WKWebExtensionControllerConfiguration> {
-    let identifier =
-        crate::commands::workspace_id_to_data_store_bytes(workspace).map(|byte| byte ^ 0xa5);
+    let identifier = crate::data::site_store::extension_store_identity(container);
     // SAFETY: a class factory with no preconditions, on the main thread.
     unsafe {
         WKWebExtensionControllerConfiguration::configurationWithIdentifier(
@@ -201,6 +202,7 @@ fn persistent_configuration(
 /// How a workspace's extension pages are configured.
 #[derive(Clone, Copy)]
 pub(super) struct Pages {
+    pub container: ContainerId,
     pub private: bool,
     /// `true` when behind Tor or SOCKS.
     pub no_webrtc: bool,
@@ -208,15 +210,19 @@ pub(super) struct Pages {
 
 fn new_host(
     workspace: WorkspaceId,
-    Pages { private, no_webrtc }: Pages,
+    Pages {
+        container,
+        private,
+        no_webrtc,
+    }: Pages,
     port: u16,
     wanted_active: Option<String>,
     mtm: MainThreadMarker,
 ) -> Option<Host> {
     let store = if private {
-        crate::protection::private_store::store_for(workspace, mtm)
+        crate::protection::private_store::store_for(container, mtm)
     } else {
-        workspace_store(workspace, mtm)
+        container_store(container, mtm)
     };
     // SAFETY: main thread; the store is live.
     if !unsafe { route_through_proxy(&store, port) } {
@@ -229,7 +235,7 @@ fn new_host(
         let config = if private {
             WKWebExtensionControllerConfiguration::nonPersistentConfiguration(mtm)
         } else {
-            persistent_configuration(workspace, mtm)
+            persistent_configuration(container, mtm)
         };
         config.setDefaultWebsiteDataStore(Some(&store));
         let pages = config.webViewConfiguration();
@@ -256,6 +262,7 @@ fn new_host(
     Some(Host {
         generation,
         private,
+        container,
         controller,
         window: new_window(workspace, mtm),
         _delegate: delegate,
@@ -634,26 +641,26 @@ fn is_stale(id: &str, size: usize, keep: &HashSet<String>) -> bool {
 }
 
 /// Clears the stored data of every extension not in `keep` from each listed
-/// regular workspace's extension storage, whether its window is open or not.
-pub(super) fn clear_data(workspaces: Vec<WorkspaceId>, keep: HashSet<String>) {
+/// saved container's extension storage, whether a window shows it or not.
+pub(super) fn clear_data(containers: Vec<ContainerId>, keep: HashSet<String>) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
     // SAFETY: a class property, on the main thread.
     let types = unsafe { WKWebExtensionController::allExtensionDataTypes(mtm) };
-    for workspace in workspaces {
+    for container in containers {
         let live = HOSTS.with_borrow(|hosts| {
             hosts
-                .get(&workspace)
-                .filter(|host| !host.private)
+                .values()
+                .find(|host| host.container == container && !host.private)
                 .map(|host| host.controller.clone())
         });
         let controller = live.unwrap_or_else(|| {
-            // SAFETY: main thread; a controller on the workspace's storage, alive until the clearing ends.
+            // SAFETY: main thread; a controller on the container's storage, alive until the clearing ends.
             unsafe {
                 WKWebExtensionController::initWithConfiguration(
                     WKWebExtensionController::alloc(mtm),
-                    &persistent_configuration(workspace, mtm),
+                    &persistent_configuration(container, mtm),
                 )
             }
         });

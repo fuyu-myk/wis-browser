@@ -350,6 +350,7 @@ pub async fn open_widget_panel(
 
     let (
         workspace_id,
+        container_id,
         ephemeral,
         privacy_mode,
         local_off,
@@ -366,13 +367,7 @@ pub async fn open_widget_panel(
             .window_workspace(window.label())
             .unwrap_or(browser.active_workspace_id);
         let ephemeral = browser.workspace(ws_id).is_ok_and(|w| w.ephemeral);
-        let (privacy_mode, local_off, proxied) =
-            browser
-                .container_of(ws_id)
-                .map_or((Default::default(), false, false), |c| {
-                    let local_off = crate::protection::local_block::applies(c);
-                    (c.privacy_mode, local_off, c.upstream_proxy.is_some())
-                });
+        let container = browser.container_of(ws_id)?;
         let user_agent = wis_core::ua_for_host(
             wis_core::sites::domain::site_url(&parsed)
                 .as_deref()
@@ -385,10 +380,11 @@ pub async fn open_widget_panel(
 
         (
             ws_id,
+            container.id,
             ephemeral,
-            privacy_mode,
-            local_off,
-            proxied,
+            container.privacy_mode,
+            crate::protection::local_block::applies(container),
+            container.upstream_proxy.is_some(),
             user_agent,
             browser.settings.fraud_warning_enabled,
             browser.settings.media_extensions_enabled,
@@ -476,27 +472,26 @@ pub async fn open_widget_panel(
         #[cfg(target_os = "macos")]
         {
             builder =
-                crate::protection::private_store::with_workspace_store(&app, workspace_id, builder)
+                crate::protection::private_store::with_container_store(&app, container_id, builder)
                     .await?;
         }
 
         #[cfg(not(target_os = "macos"))]
         {
             builder = builder.incognito(true).data_directory(
-                crate::commands::ephemeral_webview_data_dir(&app, workspace_id, proxied),
+                crate::commands::ephemeral_webview_data_dir(&app, container_id, proxied),
             );
         }
     } else {
-        builder = builder.data_store_identifier(crate::commands::workspace_id_to_data_store_bytes(
-            workspace_id,
-        ));
+        builder =
+            builder.data_store_identifier(crate::data::site_store::store_identity(container_id));
         // WebView2 and WebKitGTK isolate by user-data folder, not
         // `data_store_identifier`.
         #[cfg(any(windows, target_os = "linux"))]
         {
-            builder = builder.data_directory(crate::commands::workspace_webview_data_dir(
+            builder = builder.data_directory(crate::commands::container_webview_data_dir(
                 &app,
-                workspace_id,
+                container_id,
                 proxied,
             ));
         }
@@ -541,7 +536,7 @@ pub async fn open_widget_panel(
         &label,
         crate::protection::hardening::wanted(&state, workspace_id).await,
     );
-    crate::protection::uncloak::register(&state, &label, workspace_id);
+    crate::protection::uncloak::register(&state, &label, container_id);
     crate::protection::uncloak::opening_page(&state, &label, parsed.as_str());
     let child = window
         .add_child(
@@ -561,7 +556,7 @@ pub async fn open_widget_panel(
 
     #[cfg(target_os = "linux")]
     if ephemeral {
-        crate::protection::private_store::remember(&child, workspace_id);
+        crate::protection::private_store::remember(&child, container_id);
     }
 
     // Apply the grey backing while the panel stays hidden.

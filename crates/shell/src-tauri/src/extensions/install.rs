@@ -462,16 +462,18 @@ async fn reload(
     Ok(())
 }
 
-/// Clears what extensions no longer installed stored, in every regular
-/// workspace, including what earlier removals left.
+/// Clears what extensions no longer installed stored, in every saved
+/// container, including what earlier removals left.
 async fn clear_removed_data(app: &AppHandle, state: &State<'_, AppState>) {
-    let (workspaces, keep) = {
+    let (containers, keep) = {
         let browser = state.browser.lock().await;
-        let workspaces: Vec<_> = browser
+        let containers: Vec<_> = browser
             .workspaces
             .iter()
             .filter(|w| !w.ephemeral)
-            .map(|w| w.id)
+            .map(|w| w.container_id)
+            .collect::<HashSet<_>>()
+            .into_iter()
             .collect();
         let keep: HashSet<String> = browser
             .settings
@@ -479,9 +481,9 @@ async fn clear_removed_data(app: &AppHandle, state: &State<'_, AppState>) {
             .iter()
             .map(|e| e.id.clone())
             .collect();
-        (workspaces, keep)
+        (containers, keep)
     };
-    if let Err(err) = app.run_on_main_thread(move || host::clear_data(workspaces, keep)) {
+    if let Err(err) = app.run_on_main_thread(move || host::clear_data(containers, keep)) {
         log::warn!("removed extensions' data was not cleared: {err}");
     }
 }

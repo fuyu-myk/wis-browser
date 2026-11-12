@@ -152,6 +152,7 @@ pub async fn open_peek(
 
     let (
         active_ws,
+        container_id,
         ephemeral,
         local_off,
         rule_specs,
@@ -171,16 +172,7 @@ pub async fn open_peek(
             .workspace(active_ws)
             .map(|w| w.ephemeral)
             .unwrap_or(false);
-        let local_off = browser
-            .container_of(active_ws)
-            .is_ok_and(crate::protection::local_block::applies);
-        let rule_specs = browser
-            .container_of(active_ws)
-            .map(|container| state.container_rule_specs(container))
-            .unwrap_or_default();
-        let proxied = browser
-            .container_of(active_ws)
-            .is_ok_and(|c| c.upstream_proxy.is_some());
+        let container = browser.container_of(active_ws)?;
         let user_agent = wis_core::ua_for_host(
             wis_core::sites::domain::site_url(&parsed)
                 .as_deref()
@@ -192,10 +184,11 @@ pub async fn open_peek(
         );
         (
             active_ws,
+            container.id,
             ephemeral,
-            local_off,
-            rule_specs,
-            proxied,
+            crate::protection::local_block::applies(container),
+            state.container_rule_specs(container),
+            container.upstream_proxy.is_some(),
             user_agent,
             browser.settings.fraud_warning_enabled,
             browser.settings.media_extensions_enabled,
@@ -295,9 +288,9 @@ pub async fn open_peek(
     #[cfg(windows)]
     {
         let dir = if ephemeral {
-            crate::commands::ephemeral_webview_data_dir(app, active_ws, proxied)
+            crate::commands::ephemeral_webview_data_dir(app, container_id, proxied)
         } else {
-            crate::commands::workspace_webview_data_dir(app, active_ws, proxied)
+            crate::commands::container_webview_data_dir(app, container_id, proxied)
         };
         builder = builder.data_directory(dir);
     }
@@ -306,7 +299,7 @@ pub async fn open_peek(
         &label,
         crate::protection::hardening::wanted(&state, active_ws).await,
     );
-    crate::protection::uncloak::register(&state, &label, active_ws);
+    crate::protection::uncloak::register(&state, &label, container_id);
     crate::protection::uncloak::opening_page(&state, &label, &url);
     let child = window
         .add_child(

@@ -47,7 +47,6 @@ pub use history::*;
 pub use settings::*;
 pub use system::*;
 pub use tab::*;
-pub(crate) use webview::workspace_id_to_data_store_bytes;
 pub use webview::*;
 pub(crate) use workspace::is_chrome_url;
 pub use workspace::*;

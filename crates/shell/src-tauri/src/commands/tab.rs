@@ -972,14 +972,21 @@ const RELOAD_STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(3
 /// change killed rather than one that is idle.
 const RELOAD_DISRUPTION_WINDOW: std::time::Duration = std::time::Duration::from_secs(120);
 
-/// Before a reload, restart the dials in the tab's workspace that have run past
+/// Before a reload, restart the dials in the tab's container that have run past
 /// [`RELOAD_STALE_AFTER`], and soon after a wake or network change also end the
 /// connections quiet that long, so the reload does not wait on a dead one.
 async fn revive_before_reload(state: &AppState, id: TabId) {
-    let Ok(workspace) = state.browser.lock().await.tab(id).map(|t| t.workspace_id) else {
+    let container = {
+        let browser = state.browser.lock().await;
+        browser
+            .tab(id)
+            .and_then(|t| browser.container_of(t.workspace_id))
+            .map(|c| c.id)
+    };
+    let Ok(container) = container else {
         return;
     };
-    if let Some(server) = state.proxies.lock().await.get(&workspace) {
+    if let Some(server) = state.proxies.lock().await.get(&container) {
         let idle_tunnels = crate::system::wake::disrupted_within(RELOAD_DISRUPTION_WINDOW);
         server.revive(RELOAD_STALE_AFTER, idle_tunnels);
     }

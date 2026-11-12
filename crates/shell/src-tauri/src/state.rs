@@ -21,7 +21,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
 use tokio::sync::Mutex;
-use wis_core::{BrowserState, PrivacyMode, WorkspaceId};
+use wis_core::{BrowserState, ContainerId, PrivacyMode, WorkspaceId};
 use wis_network::{
     DohResolver, ProxyServer, RequestPolicy, Resolver, SwappableResolver, TrackerBlocker,
 };
@@ -87,8 +87,8 @@ pub struct AppState {
     filter_rebuild: Mutex<()>,
     pub filter_refresh: Mutex<()>,
     /// See [`crate::protection::uncloak`].
-    pub cloaking: std::sync::Mutex<HashMap<WorkspaceId, Arc<wis_network::cloaking::Cloaking>>>,
-    pub webview_workspaces: std::sync::RwLock<HashMap<String, WorkspaceId>>,
+    pub cloaking: std::sync::Mutex<HashMap<ContainerId, Arc<wis_network::cloaking::Cloaking>>>,
+    pub webview_containers: std::sync::RwLock<HashMap<String, ContainerId>>,
     /// Sync read-cache of [`UserSettings.user_cosmetic_rules`](wis_core::UserSettings::user_cosmetic_rules)
     /// (host -> hidden selectors), so the synchronous cosmetic message handler can read them
     /// without locking the async browser mutex. Refreshed on every settings
@@ -98,7 +98,8 @@ pub struct AppState {
     /// navigation hook can pick matching scripts without the async mutex.
     pub userscripts: RwLock<Vec<wis_core::extensions::userscript::Userscript>>,
     pub filter_cache_dir: PathBuf,
-    pub proxies: Mutex<HashMap<WorkspaceId, ProxyServer>>,
+    /// One loopback proxy per container.
+    pub proxies: Mutex<HashMap<ContainerId, ProxyServer>>,
     /// Password-vault master key, present only while the vault is unlocked.
     /// Cleared on lock/idle; zeroized on drop (see [`wis_secrets::MasterKey`]).
     pub vault_key: Mutex<Option<wis_secrets::MasterKey>>,
@@ -122,9 +123,9 @@ pub struct AppState {
     /// Hosts the user chose to "proceed anyway" past the navigation safety
     /// interstitial this session, so they aren't re-prompted for that host.
     pub nav_guard_bypass: Mutex<HashSet<String>>,
-    /// Workspaces whose saved session cookies have already been restored into
-    /// their WebKit data store this run, these are only restored once per workspace.
-    pub restored_cookies: Mutex<HashSet<WorkspaceId>>,
+    /// Containers whose saved session cookies have been restored into their
+    /// store this run, which happens once per container.
+    pub restored_cookies: Mutex<HashSet<ContainerId>>,
     /// Hover-preview snapshots (downscaled PNGs), newest last; capped (see
     /// [`crate::tabs::preview`]). Captured on switch-away/sleep, served on hover.
     pub tab_previews: std::sync::Mutex<Vec<(wis_core::TabId, Vec<u8>)>>,
@@ -256,7 +257,7 @@ impl AppState {
             filter_rebuild: Mutex::new(()),
             filter_refresh: Mutex::new(()),
             cloaking: std::sync::Mutex::new(HashMap::new()),
-            webview_workspaces: std::sync::RwLock::new(HashMap::new()),
+            webview_containers: std::sync::RwLock::new(HashMap::new()),
             user_cosmetic_rules: RwLock::new(initial_user_cosmetic_rules),
             userscripts: RwLock::new(initial_userscripts),
             filter_cache_dir,
@@ -626,20 +627,21 @@ impl AppState {
             .with_global_privacy_control(browser.settings.global_privacy_control)
     }
 
-    /// Lazily start (or look up) the workspace's loopback proxy and return
-    /// its bound port. Idempotent: subsequent calls for the same workspace
-    /// return the same port without re-binding.
+    /// Lazily start (or look up) the loopback proxy of the workspace's
+    /// container and return its bound port. Idempotent: later calls for any
+    /// workspace in the container return the same port without re-binding.
     ///
     /// The proxy handles DoH resolution, host-level tracker blocking, and
     /// HTTPS-First upgrades. HTTPS is tunnelled raw; path-level filtering is
     /// enforced in the WebView engine (see `content_filter`).
     pub async fn ensure_proxy_for(&self, workspace_id: WorkspaceId) -> Result<u16, WisShellError> {
-        let (privacy_mode, upstream_setting, global_privacy_control) = {
+        let (container_id, privacy_mode, upstream_setting, global_privacy_control) = {
             let browser = self.browser.lock().await;
             let container = browser
                 .container_of(workspace_id)
                 .map_err(WisShellError::from)?;
             (
+                container.id,
                 container.privacy_mode,
                 container.upstream_proxy.clone(),
                 browser.settings.global_privacy_control,
@@ -649,20 +651,20 @@ impl AppState {
         let upstream = self.resolve_upstream(upstream_setting.clone()).await?;
 
         let mut proxies = self.proxies.lock().await;
-        if let Some(server) = proxies.get(&workspace_id) {
+        if let Some(server) = proxies.get(&container_id) {
             let port = server.port();
             let refusing = server.refusing();
             drop(proxies);
 
             if refusing {
-                let _ = self.update_proxy_policy(workspace_id, true).await;
+                let _ = self.update_proxy_policy(container_id, true).await;
             }
 
             return Ok(port);
         }
 
         let policy = Arc::new(self.build_request_policy(
-            workspace_id,
+            container_id,
             privacy_mode,
             upstream,
             global_privacy_control,
@@ -673,31 +675,31 @@ impl AppState {
             .map_err(|err| WisShellError::Other(format!("proxy start: {err}")))?;
         let port = server.port();
 
-        log::info!("workspace {workspace_id} proxy listening on 127.0.0.1:{port}");
-        proxies.insert(workspace_id, server);
+        log::info!("container {container_id} proxy listening on 127.0.0.1:{port}");
+        proxies.insert(container_id, server);
         drop(proxies);
 
         let current = {
             let browser = self.browser.lock().await;
             browser
-                .container_of(workspace_id)
+                .container(container_id)
                 .map(|c| (c.privacy_mode, c.upstream_proxy.clone()))
                 .ok()
         };
         if let Some((mode_now, upstream_now)) = current {
             if mode_now != privacy_mode || upstream_now != upstream_setting {
-                let _ = self.update_proxy_policy(workspace_id, true).await;
+                let _ = self.update_proxy_policy(container_id, true).await;
             }
         }
 
         Ok(port)
     }
 
-    /// Build the request policy for a workspace from its privacy mode + the
+    /// Build the request policy for a container from its privacy mode + the
     /// current tracker blocker, routed through `upstream` when set.
     fn build_request_policy(
         &self,
-        workspace_id: WorkspaceId,
+        container_id: ContainerId,
         privacy_mode: PrivacyMode,
         upstream: Option<wis_core::UpstreamProxy>,
         global_privacy_control: bool,
@@ -710,7 +712,7 @@ impl AppState {
         }
         if crate::protection::uncloak::SUPPORTED {
             policy =
-                policy.with_cloaking(crate::protection::uncloak::cloaking_for(self, workspace_id));
+                policy.with_cloaking(crate::protection::uncloak::cloaking_for(self, container_id));
         }
         match upstream {
             Some(up) => policy.with_upstream(up),
@@ -718,27 +720,27 @@ impl AppState {
         }
     }
 
-    /// Re-point every running proxy at its workspace's current policy, for a
+    /// Re-point every running proxy at its container's current policy, for a
     /// global setting change. Open connections are kept.
     pub async fn refresh_all_proxy_policies(&self) {
-        let ids: Vec<WorkspaceId> = self.proxies.lock().await.keys().cloned().collect();
+        let ids: Vec<ContainerId> = self.proxies.lock().await.keys().copied().collect();
         for id in ids {
             if let Err(err) = self.update_proxy_policy(id, false).await {
-                log::warn!("workspace {id} proxy policy refresh failed: {err}");
+                log::warn!("container {id} proxy policy refresh failed: {err}");
             }
         }
     }
 
-    /// Re-point a running proxy at the workspace's current policy. `sever`
+    /// Re-point a container's running proxy at its current policy. `sever`
     /// also cuts connections already open, which a route change requires.
     pub async fn update_proxy_policy(
         &self,
-        workspace_id: WorkspaceId,
+        container_id: ContainerId,
         sever: bool,
     ) -> Result<(), WisShellError> {
         let (privacy_mode, upstream_setting, global_privacy_control) = {
             let browser = self.browser.lock().await;
-            match browser.container_of(workspace_id) {
+            match browser.container(container_id) {
                 Ok(c) => (
                     c.privacy_mode,
                     c.upstream_proxy.clone(),
@@ -750,10 +752,10 @@ impl AppState {
         let upstream = match self.resolve_upstream(upstream_setting.clone()).await {
             Ok(up) => up,
             Err(err) => {
-                if let Some(server) = self.proxies.lock().await.get(&workspace_id) {
+                if let Some(server) = self.proxies.lock().await.get(&container_id) {
                     server.update_policy(Arc::new(
                         self.build_request_policy(
-                            workspace_id,
+                            container_id,
                             privacy_mode,
                             None,
                             global_privacy_control,
@@ -763,7 +765,7 @@ impl AppState {
                     server.sever_open_connections();
                 }
                 log::warn!(
-                    "workspace {workspace_id} upstream resolve failed: {err}; proxy refusing"
+                    "container {container_id} upstream resolve failed: {err}; proxy refusing"
                 );
                 return Err(err);
             }
@@ -771,18 +773,18 @@ impl AppState {
 
         {
             let browser = self.browser.lock().await;
-            if let Ok(c) = browser.container_of(workspace_id) {
+            if let Ok(c) = browser.container(container_id) {
                 if c.privacy_mode != privacy_mode || c.upstream_proxy != upstream_setting {
-                    log::info!("workspace {workspace_id} route changed while resolving; skipping");
+                    log::info!("container {container_id} route changed while resolving; skipping");
                     return Ok(());
                 }
             }
         }
 
         let proxies = self.proxies.lock().await;
-        if let Some(server) = proxies.get(&workspace_id) {
+        if let Some(server) = proxies.get(&container_id) {
             let policy = Arc::new(self.build_request_policy(
-                workspace_id,
+                container_id,
                 privacy_mode,
                 upstream,
                 global_privacy_control,
@@ -791,7 +793,7 @@ impl AppState {
             if sever {
                 server.sever_open_connections();
             }
-            log::info!("workspace {workspace_id} proxy policy updated in place");
+            log::info!("container {container_id} proxy policy updated in place");
         }
 
         Ok(())
@@ -1156,7 +1158,7 @@ mod tests {
     fn a_tab_shows_its_page_until_it_sleeps_closes_or_moves() {
         use crate::protection::uncloak;
         let state = app_state_for_test();
-        let (home, other) = (WorkspaceId::new(), WorkspaceId::new());
+        let (home, other) = (ContainerId::new(), ContainerId::new());
         let unblocked = std::collections::HashSet::from(["shop.test".to_owned()]);
         let shows = |workspace| uncloak::cloaking_for(&state, workspace).shows_any(&unblocked);
 
@@ -1182,9 +1184,9 @@ mod tests {
     }
 
     #[test]
-    fn each_workspace_keeps_its_own_pages_until_it_is_deleted() {
+    fn each_container_keeps_its_own_pages_until_it_is_deleted() {
         let state = app_state_for_test();
-        let (opening, other) = (WorkspaceId::new(), WorkspaceId::new());
+        let (opening, other) = (ContainerId::new(), ContainerId::new());
         crate::protection::uncloak::register(&state, "tab-opening", opening);
         crate::protection::uncloak::opening_page(
             &state,
@@ -1198,7 +1200,7 @@ mod tests {
             crate::protection::uncloak::SUPPORTED
         );
         assert!(!crate::protection::uncloak::cloaking_for(&state, other).is_page("go.shop.test"));
-        crate::protection::uncloak::forget_workspace(&state, opening);
+        crate::protection::uncloak::forget_container(&state, opening);
         assert!(!crate::protection::uncloak::cloaking_for(&state, opening).is_page("go.shop.test"));
     }
 
@@ -1209,13 +1211,35 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ensure_proxy_for_is_idempotent_per_workspace() {
+    async fn ensure_proxy_for_is_idempotent_per_container() {
         let state = app_state_for_test();
         let ws_id = state.browser.lock().await.active_workspace_id;
         let port_a = state.ensure_proxy_for(ws_id).await.expect("start a");
         let port_b = state.ensure_proxy_for(ws_id).await.expect("start b");
         assert_eq!(port_a, port_b, "second call must reuse the same proxy");
         assert!(port_a > 0);
+    }
+
+    #[tokio::test]
+    async fn workspaces_in_one_container_share_its_proxy() {
+        let state = app_state_for_test();
+        let (first, second) = {
+            let mut browser = state.browser.lock().await;
+            let first = browser.active_workspace_id;
+            let (mut next, second) =
+                browser.with_new_workspace("Second".into(), wis_core::AccentColor::Mint);
+            let shared = next.workspace(first).expect("first").container_id;
+            next.workspaces
+                .iter_mut()
+                .filter(|w| w.id == second.id)
+                .for_each(|w| w.container_id = shared);
+            *browser = next;
+            (first, second.id)
+        };
+
+        let port = state.ensure_proxy_for(first).await.expect("first");
+        assert_eq!(state.ensure_proxy_for(second).await.expect("second"), port);
+        assert_eq!(state.proxies.lock().await.len(), 1);
     }
 
     /// Open tabs keep the port they were built with, so a rebuild that

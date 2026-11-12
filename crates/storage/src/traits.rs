@@ -14,7 +14,7 @@ use crate::error::StorageResult;
 use crate::history::{HistoryEntry, HistoryImport, HistoryImportStats, HistoryQuery};
 use crate::searches::SearchEntry;
 use wis_core::canvas::board::{CanvasDocUpdate, CanvasRecord, CanvasSummary};
-use wis_core::{BrowserState, CanvasId, DownloadId, TabId, WorkspaceId};
+use wis_core::{BrowserState, CanvasId, ContainerId, DownloadId, TabId, WorkspaceId};
 
 /// A pluggable persistent store for the browser's state.
 ///
@@ -361,18 +361,19 @@ pub trait Storage: Send + Sync {
     /// Remove the entire download history (never touches the files).
     fn clear_downloads(&self) -> StorageResult<()>;
 
-    // -- session cookies (per-workspace; see migration M0011) --------------
+    // -- session cookies (per container; see migration M0011) --------------
 
-    /// Persist a workspace's session-cookie snapshot (opaque blob). Replaces any
+    /// Persist a container's session-cookie snapshot (opaque blob). Replaces any
     /// prior snapshot's data but keeps its original `created_at` (so the absolute
-    /// lifetime cap isn't reset by ongoing snapshots).
-    fn save_session_cookies(&self, workspace_id: WorkspaceId, data: &str) -> StorageResult<()>;
+    /// lifetime cap isn't reset by ongoing snapshots). The row's `workspace_id`
+    /// column holds the container id, which a workspace's own container shares.
+    fn save_session_cookies(&self, container: ContainerId, data: &str) -> StorageResult<()>;
 
-    /// Load a workspace's session-cookie snapshot, or `None` if none saved or it
+    /// Load a container's session-cookie snapshot, or `None` if none saved or it
     /// was first persisted more than `max_age_days` ago (absolute TTL).
     fn load_session_cookies(
         &self,
-        workspace_id: WorkspaceId,
+        container: ContainerId,
         max_age_days: i64,
     ) -> StorageResult<Option<String>>;
 

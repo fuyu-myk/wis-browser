@@ -221,7 +221,10 @@ pub fn run() {
             // The main window is created hidden (`visible: false`): revealed after
             // sized/positioned according to its workspace's saved geometry.
             if let Some(main) = app.get_webview_window("main") {
-                if let Some(g) = app.state::<AppState>().window_geometry_for(primary_workspace) {
+                if let Some(g) = app
+                    .state::<AppState>()
+                    .window_geometry_for(primary_workspace)
+                {
                     let _ = main.set_size(tauri::LogicalSize::new(g.width, g.height));
                     let _ = main.set_position(tauri::LogicalPosition::new(g.x, g.y));
                 }
@@ -387,7 +390,9 @@ pub fn run() {
             #[cfg(any(windows, target_os = "linux"))]
             system::default_browser::handle_external_urls(
                 app.handle(),
-                std::env::args_os().skip(1).filter_map(|a| a.into_string().ok()),
+                std::env::args_os()
+                    .skip(1)
+                    .filter_map(|a| a.into_string().ok()),
             );
 
             // App handle for the cosmetic-filtering handler.
@@ -434,100 +439,8 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             extensions::start(app.handle());
 
-            // Periodically snapshot session cookies for activated workspaces so
-            // logins survive a restart even when no page reload occurs (e.g. a
-            // cookie set via fetch). Restore happens per-workspace on first tab.
-            {
-                let handle = app.handle().clone();
-                tauri::async_runtime::spawn(async move {
-                    // Drop any persisted sessions past their TTL at launch.
-                    data::cookies::purge_persisted_sessions(&handle, false).await;
-                    let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
-                    tick.tick().await; // consume the immediate first tick
-                    loop {
-                        tick.tick().await;
-                        let workspaces: Vec<wis_core::WorkspaceId> = handle
-                            .state::<AppState>()
-                            .restored_cookies
-                            .lock()
-                            .await
-                            .iter()
-                            .copied()
-                            .collect();
-                        for ws in workspaces {
-                            data::cookies::persist_session_cookies(&handle, ws).await;
-                        }
-                    }
-                });
-            }
-
-            // Idle proxy teardown: a workspace's loopback proxy (and its
-            // sockets/tasks) is dropped once the workspace has had no live
-            // webviews for a while; `ensure_proxy_for` lazily respawns it on
-            // the next webview creation. The active workspace is exempt so
-            // peek/widget panels never race a teardown.
-            {
-                const PROXY_IDLE_SECS: u64 = 10 * 60;
-
-                let handle = app.handle().clone();
-                tauri::async_runtime::spawn(async move {
-                    let mut idle_since: std::collections::HashMap<
-                        wis_core::WorkspaceId,
-                        std::time::Instant,
-                    > = std::collections::HashMap::new();
-                    let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
-                    tick.tick().await; // consume the immediate first tick
-
-                    loop {
-                        tick.tick().await;
-                        let state = handle.state::<AppState>();
-
-                        // Workspaces that still have a live webview pointed at
-                        // their proxy. Widget panels and Peek always belong to
-                        // the active workspace.
-                        let (tab_workspaces, active_ws) = {
-                            let browser = state.browser.lock().await;
-                            let map: std::collections::HashMap<String, wis_core::WorkspaceId> =
-                                browser
-                                    .tabs
-                                    .iter()
-                                    .map(|t| (t.id.as_uuid().to_string(), t.workspace_id))
-                                    .collect();
-                            (map, browser.active_workspace_id)
-                        };
-                        let mut live: std::collections::HashSet<wis_core::WorkspaceId> =
-                            std::collections::HashSet::new();
-                        live.insert(active_ws);
-                        for label in handle.webviews().keys() {
-                            if let Some(uuid) = label.strip_prefix("tab-") {
-                                if let Some(ws) = tab_workspaces.get(uuid) {
-                                    live.insert(*ws);
-                                }
-                            }
-                        }
-
-                        let mut proxies = state.proxies.lock().await;
-                        let now = std::time::Instant::now();
-                        idle_since.retain(|ws, _| proxies.contains_key(ws));
-                        for ws in proxies.keys().copied().collect::<Vec<_>>() {
-                            if live.contains(&ws) {
-                                idle_since.remove(&ws);
-                                continue;
-                            }
-                            let since = *idle_since.entry(ws).or_insert(now);
-                            if now.duration_since(since).as_secs() >= PROXY_IDLE_SECS {
-                                // ProxyServer::drop signals shutdown; the
-                                // accept loop and its sockets wind down.
-                                proxies.remove(&ws);
-                                idle_since.remove(&ws);
-                                log::info!(
-                                    "workspace {ws} proxy torn down (no live webviews for {PROXY_IDLE_SECS}s)"
-                                );
-                            }
-                        }
-                    }
-                });
-            }
+            data::cookies::snapshots::start(app.handle());
+            system::proxy_idle::start(app.handle());
 
             Ok(())
         })
@@ -859,10 +772,7 @@ pub fn run() {
                 if label == "main" {
                     video_popout::close_popout_window(app_handle);
                     if let Some(id) = app_handle.state::<AppState>().window_workspace("main") {
-                        protection::private_store::release(app_handle, id);
-                        protection::uncloak::clear(&app_handle.state(), id);
-                        #[cfg(target_os = "macos")]
-                        extensions::release(app_handle, id);
+                        chrome::multi_window::release_shown(app_handle, "main", id);
                     }
                 }
             }
