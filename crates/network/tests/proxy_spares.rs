@@ -1,6 +1,7 @@
 //! When a workspace's proxy leaves list blocking to the page or the user.
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use url::Url;
@@ -19,11 +20,17 @@ const LISTS: &str = "\
 ";
 
 fn blocker() -> Arc<TrackerBlocker> {
-    Arc::new(TrackerBlocker::from_filter_texts(&[LISTS]).expect("lists"))
+    let mut blocker = TrackerBlocker::from_filter_texts(&[LISTS]).expect("lists");
+    blocker.index_exceptions(&[LISTS], &[]);
+    Arc::new(blocker)
 }
 
 fn policy(mode: PrivacyMode) -> RequestPolicy {
     RequestPolicy::new(mode, blocker())
+}
+
+fn ready() -> Arc<AtomicBool> {
+    Arc::new(AtomicBool::new(true))
 }
 
 fn shop_unblocked() -> Arc<HashSet<String>> {
@@ -98,7 +105,7 @@ fn a_tab_showing_a_site_with_blocking_off_stands_the_lists_down_where_pages_are_
     let p = policy(PrivacyMode::Balanced)
         .with_cloaking(cloaking.clone())
         .with_unblocked_sites(shop_unblocked())
-        .with_page_aware_lists();
+        .with_page_aware_lists(ready());
     assert!(!tunnel_blocked(&p, "tracker.test"));
 
     cloaking.closed("tab-1");
@@ -134,7 +141,13 @@ fn a_host_an_exception_names_is_left_to_a_layer_that_sees_the_page() {
         "nothing else would judge it"
     );
 
-    let p = policy(PrivacyMode::Balanced).with_page_aware_lists();
+    let waiting = Arc::new(AtomicBool::new(false));
+    let p = policy(PrivacyMode::Balanced).with_page_aware_lists(waiting.clone());
+    assert!(
+        tunnel_blocked(&p, "tags.test"),
+        "not until WebKit's list is attached"
+    );
+    waiting.store(true, Ordering::Release);
     assert!(!tunnel_blocked(&p, "tags.test"));
     assert!(!tunnel_blocked(&p, "www.tags.test"));
     assert!(tunnel_blocked(&p, "ads.test"));

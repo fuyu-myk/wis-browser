@@ -11,12 +11,53 @@ use wis_core::PrivacyMode;
 use crate::error::{NetworkError, NetworkResult};
 use crate::site_entities::{entities, own_script_exceptions};
 
+/// WebKit refuses to compile a rule list past this many rules.
+pub const MAX_WEBKIT_RULES: usize = 150_000;
+
 /// Build the content-blocker rule JSON for a privacy mode, or `None` when the
 /// mode applies no engine-level filtering.
 pub fn content_blocking_json(
     filter_texts: &[&str],
     mode: PrivacyMode,
 ) -> NetworkResult<Option<String>> {
+    mode_rules(filter_texts, mode)?.map(serialize).transpose()
+}
+
+/// [`list_blocking_json`] within `cap` rules, with its rule count. Lists are
+/// left out from the end until the rest fit; `None` when the first does not.
+pub fn capped_list_blocking_json(
+    filter_texts: &[&str],
+    cap: usize,
+) -> NetworkResult<Option<(String, usize)>> {
+    for kept in (1..=filter_texts.len()).rev() {
+        let rules = tracker_rules(&filter_texts[..kept])?;
+        if rules.len() > cap {
+            continue;
+        }
+
+        if kept < filter_texts.len() {
+            tracing::warn!(
+                "content filter: {kept} of {} lists fit WebKit's {cap} rule cap",
+                filter_texts.len()
+            );
+        }
+        let count = rules.len();
+        return serialize(rules).map(|json| Some((json, count)));
+    }
+
+    tracing::warn!("content filter: the first list alone passes WebKit's {cap} rule cap");
+    Ok(None)
+}
+
+/// Strict privacy's own list: every third-party script blocked, then a page's
+/// owner's other domains are let back in.
+pub fn strict_rules_json() -> NetworkResult<String> {
+    let mut rules = vec![third_party_script_block()];
+    rules.extend(own_script_exceptions(&entities()));
+    serialize(rules)
+}
+
+fn mode_rules(filter_texts: &[&str], mode: PrivacyMode) -> NetworkResult<Option<Vec<Value>>> {
     if mode == PrivacyMode::Permissive {
         return Ok(None);
     }
@@ -27,9 +68,11 @@ pub fn content_blocking_json(
         rules.extend(own_script_exceptions(&entities()));
     }
     rules.extend(tracker_rules(filter_texts)?);
+    Ok(Some(rules))
+}
 
+fn serialize(rules: Vec<Value>) -> NetworkResult<String> {
     serde_json::to_string(&rules)
-        .map(Some)
         .map_err(|err| NetworkError::FilterList(format!("serialize content rules: {err}")))
 }
 
@@ -284,5 +327,35 @@ mod tests {
         ] {
             assert!(!filters.iter().any(|f| f.is_match(url)), "{url}");
         }
+    }
+
+    #[test]
+    fn lists_past_webkit_s_cap_are_left_out_from_the_end() {
+        let first = "||one.test^\n||two.test^\n";
+        let second = "||three.test^\n||four.test^\n||five.test^\n";
+        let (json, rules) = capped_list_blocking_json(&[first, second], 10)
+            .unwrap()
+            .unwrap();
+        assert_eq!(rules, 6, "five hosts and the first-party document pass");
+        assert!(json.contains("five"));
+        assert!(!json.contains("third-party"), "no privacy mode's rules");
+
+        let (json, rules) = capped_list_blocking_json(&[first, second], 4)
+            .unwrap()
+            .unwrap();
+        assert_eq!(rules, 3, "only the first list fits");
+        assert!(json.contains("two") && !json.contains("three"));
+
+        assert!(
+            capped_list_blocking_json(&[second], 3).unwrap().is_none(),
+            "a first list past the cap compiles nothing"
+        );
+    }
+
+    #[test]
+    fn strict_s_script_rules_make_a_list_of_their_own() {
+        let rules: Vec<Value> = serde_json::from_str(&strict_rules_json().unwrap()).unwrap();
+        assert_eq!(rules[0], third_party_script_block());
+        assert!(rules.len() > 1, "owners' own domains follow the block");
     }
 }

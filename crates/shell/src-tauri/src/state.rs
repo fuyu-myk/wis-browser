@@ -82,6 +82,8 @@ pub struct AppState {
     /// running proxies hold this handle, not the resolver behind it.
     pub resolver: Arc<SwappableResolver>,
     pub content_rules: RwLock<RuleSpecs>,
+    /// Set once a tab has the whole tracker list, cleared on every rebuild.
+    pub page_aware_ready: Arc<std::sync::atomic::AtomicBool>,
     filter_rebuild: Mutex<()>,
     pub filter_refresh: Mutex<()>,
     /// See [`crate::protection::uncloak`].
@@ -250,6 +252,7 @@ impl AppState {
             tracker_blocker: RwLock::new(tracker_blocker),
             resolver,
             content_rules: RwLock::new(content_rules),
+            page_aware_ready: Arc::default(),
             filter_rebuild: Mutex::new(()),
             filter_refresh: Mutex::new(()),
             cloaking: std::sync::Mutex::new(HashMap::new()),
@@ -692,6 +695,9 @@ impl AppState {
         let mut policy = RequestPolicy::new(privacy_mode, self.current_tracker_blocker())
             .with_global_privacy_control(global_privacy_control)
             .with_unblocked_sites(crate::protection::uncloak::unblocked_sites(self));
+        if cfg!(target_os = "macos") {
+            policy = policy.with_page_aware_lists(self.page_aware_ready.clone());
+        }
         if crate::protection::uncloak::SUPPORTED {
             policy =
                 policy.with_cloaking(crate::protection::uncloak::cloaking_for(self, workspace_id));
@@ -856,15 +862,14 @@ impl AppState {
         .map_err(|err| WisShellError::Other(format!("rebuild blocker: {err}")))?;
 
         {
-            let mut guard = self
+            let mut rules_guard = self.content_rules.write().expect("content_rules poisoned");
+            self.page_aware_ready
+                .store(false, std::sync::atomic::Ordering::Release);
+            *self
                 .tracker_blocker
                 .write()
-                .expect("tracker_blocker poisoned");
-            *guard = Arc::new(blocker);
-        }
-        {
-            let mut guard = self.content_rules.write().expect("content_rules poisoned");
-            *guard = rules;
+                .expect("tracker_blocker poisoned") = Arc::new(blocker);
+            *rules_guard = rules;
         }
         self.refresh_all_proxy_policies().await;
 
@@ -906,7 +911,10 @@ mod tests {
             blocker,
             resolver,
             std::env::temp_dir().join("wis-filter-test"),
-            crate::protection::content_filter::build_rule_specs_from(DEFAULT_TRACKER_LIST, None),
+            crate::protection::content_filter::build_rule_specs_from(
+                &[std::sync::Arc::from(DEFAULT_TRACKER_LIST)],
+                None,
+            ),
         )
     }
 

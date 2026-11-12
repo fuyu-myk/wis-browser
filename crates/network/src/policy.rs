@@ -3,6 +3,7 @@
 //! any per-site overrides into one decision.
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -47,7 +48,8 @@ pub struct RequestPolicy {
     cloaking: Option<Arc<Cloaking>>,
     /// Registrable domains whose blocking is off in the site panel.
     unblocked_sites: Arc<HashSet<String>>,
-    page_aware_lists: bool,
+    /// Set once a layer that sees the page holds the same lists.
+    page_aware_lists: Option<Arc<AtomicBool>>,
 }
 
 impl RequestPolicy {
@@ -62,7 +64,7 @@ impl RequestPolicy {
             refuse_all: false,
             cloaking: None,
             unblocked_sites: Arc::default(),
-            page_aware_lists: false,
+            page_aware_lists: None,
         }
     }
 
@@ -182,11 +184,11 @@ impl RequestPolicy {
         }
     }
 
-    /// The proxy leaves the layer with the hosts an exception names, and stand
-    /// down while a tab shows a site with blocking off.
-    pub fn with_page_aware_lists(self) -> Self {
+    /// Once `ready`, the proxy leaves the layer with the hosts an exception
+    /// names, and stand down while a tab shows a site with blocking off.
+    pub fn with_page_aware_lists(self, ready: Arc<AtomicBool>) -> Self {
         Self {
-            page_aware_lists: true,
+            page_aware_lists: Some(ready),
             ..self
         }
     }
@@ -210,8 +212,12 @@ impl RequestPolicy {
             && source
                 .host_str()
                 .is_some_and(|page| site_unblocked(&registrable_domain(page)));
-        let page_aware = self.page_aware_lists && self.blocker.names_in_exception(host);
-        if from_unblocked_page || page_aware {
+        let page_aware = self
+            .page_aware_lists
+            .as_ref()
+            .is_some_and(|ready| ready.load(Ordering::Acquire));
+        let deferred = page_aware && self.blocker.names_in_exception(host);
+        if from_unblocked_page || deferred {
             return true;
         }
 
@@ -225,7 +231,7 @@ impl RequestPolicy {
         any_unblocked && {
             let site = registrable_domain(host);
             (site_unblocked(&site) && cloaking.shows_site(&site))
-                || (self.page_aware_lists && cloaking.shows_any(&self.unblocked_sites))
+                || (page_aware && cloaking.shows_any(&self.unblocked_sites))
         }
     }
 

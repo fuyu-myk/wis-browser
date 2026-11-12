@@ -149,7 +149,10 @@ pub fn run() {
                     );
                     (
                         Arc::new(TrackerBlocker::empty()),
-                        protection::content_filter::build_rule_specs_from(&filter_text, None),
+                        protection::content_filter::build_rule_specs_from(
+                            &[std::sync::Arc::from(filter_text.as_str())],
+                            None,
+                        ),
                     )
                 }
             };

@@ -132,24 +132,43 @@ impl TrackerBlocker {
         }
 
         let engine = Engine::from_filter_set(set, true);
-        Ok(Self::with_exceptions(engine, texts.iter().chain(trusted)))
-    }
-
-    fn with_exceptions<'a>(engine: Engine, texts: impl Iterator<Item = &'a &'a str>) -> Self {
-        let mut blocker = Self {
+        Ok(Self {
             engine,
             excepted: HashSet::new(),
-        };
-        let named: HashSet<String> = texts
+        })
+    }
+
+    /// Index the hosts an `@@||` rule in `judged` names that the lists block
+    /// at a tunnel, for the lists a page-aware layer also holds, as the proxy
+    /// leaves those hosts to it.
+    pub fn index_exceptions(&mut self, judged: &[&str], engine_only: &[&str]) {
+        let named: HashSet<String> = judged
+            .iter()
             .flat_map(|text| text.lines())
             .filter_map(|line| line.trim().strip_prefix("@@||"))
             .filter_map(exception_host)
             .collect();
-        blocker.excepted = named
+        let only_here = match engine_only {
+            [] => None,
+            texts => match Self::from_filter_texts(texts) {
+                Ok(only) => Some(only),
+                Err(err) => {
+                    tracing::warn!("blocker: engine-only lists unreadable ({err}); deferring none");
+                    self.excepted = HashSet::new();
+                    return;
+                }
+            },
+        };
+        let excepted = named
             .into_iter()
-            .filter(|host| blocker.blocks_tunnel(host))
+            .filter(|host| {
+                self.blocks_tunnel(host)
+                    && only_here
+                        .as_ref()
+                        .is_none_or(|only| !only.blocks_tunnel(host))
+            })
             .collect();
-        blocker
+        self.excepted = excepted;
     }
 
     /// Like [`Self::from_lists`], but memoizing the compiled engine in
@@ -165,7 +184,10 @@ impl TrackerBlocker {
         let path = cache_dir.join(&file_name);
 
         if let Some(engine) = Self::from_engine_cache(&path) {
-            return Ok(Self::with_exceptions(engine, texts.iter().chain(trusted)));
+            return Ok(Self {
+                engine,
+                excepted: HashSet::new(),
+            });
         }
 
         let blocker = Self::from_lists(texts, trusted)?;
@@ -564,14 +586,33 @@ mod tests {
     }
 
     #[test]
-    fn a_cached_engine_keeps_its_exception_index() {
+    fn a_host_only_an_engine_list_blocks_is_never_deferred() {
+        let judged = "||tags.test^\n@@||tags.test/a.js$domain=shop.test\n@@||cdn.test/a.js$domain=shop.test\n";
+        let engine_only = "||cdn.test^\n";
+        let mut blocker = TrackerBlocker::from_filter_texts(&[judged, engine_only]).expect("lists");
+        blocker.index_exceptions(&[judged], &[engine_only]);
+        assert!(blocker.names_in_exception("tags.test"));
+        assert!(
+            !blocker.names_in_exception("cdn.test"),
+            "WebKit would not block it"
+        );
+    }
+
+    #[test]
+    fn exceptions_index_on_a_parsed_or_cached_engine() {
         let dir = temp_cache_dir("excepted");
         let list = "||tags.test^\n@@||tags.test/gtm.js$domain=shop.test\n";
-        let built =
+        let mut built =
             TrackerBlocker::from_filter_texts_with_cache(&[list], &[], &dir).expect("parse");
-        let cached =
+        let mut cached =
             TrackerBlocker::from_filter_texts_with_cache(&[list], &[], &dir).expect("cache");
         assert!(dir.join(engine_cache_file(&[list], &[])).exists());
+        assert!(
+            !cached.names_in_exception("tags.test"),
+            "nothing indexed yet"
+        );
+        built.index_exceptions(&[list], &[]);
+        cached.index_exceptions(&[list], &[]);
         assert!(built.names_in_exception("tags.test"));
         assert!(cached.names_in_exception("www.tags.test"));
         let _ = std::fs::remove_dir_all(&dir);

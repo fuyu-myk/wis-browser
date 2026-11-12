@@ -300,14 +300,15 @@ mod imp {
         let app = tauri::Manager::app_handle(&window).clone();
         let label = format!("wis-fetch-{}", uuid::Uuid::new_v4());
 
-        let (active_ws, user_agent, local_off, proxied) = {
+        let (active_ws, user_agent, rule_specs, proxied) = {
             let browser = state.browser.lock().await;
             let active_ws = workspace
                 .or_else(|| state.window_workspace(window.label()))
                 .unwrap_or(browser.active_workspace_id);
-            let local_off = browser
+            let rule_specs = browser
                 .workspace(active_ws)
-                .is_ok_and(crate::protection::local_block::applies);
+                .map(|workspace| state.workspace_rule_specs(workspace))
+                .unwrap_or_default();
             let proxied = browser
                 .workspace(active_ws)
                 .is_ok_and(|w| w.upstream_proxy.is_some());
@@ -321,7 +322,7 @@ mod imp {
                 wis_core::UaPlatform::host(),
             );
 
-            (active_ws, user_agent, local_off, proxied)
+            (active_ws, user_agent, rule_specs, proxied)
         };
         #[cfg(not(windows))]
         let _ = proxied;
@@ -414,11 +415,9 @@ mod imp {
                 }
             })?;
         let _ = child.hide();
-        if local_off {
-            let spec = crate::protection::content_filter::local_spec();
-            if let Err(err) = crate::protection::content_filter::attach_rule_list(&child, spec) {
-                log::warn!("ai fetch: local list attach skipped: {err}");
-            }
+        if let Err(err) = crate::protection::content_filter::attach_rule_lists(&child, &rule_specs)
+        {
+            log::warn!("ai fetch: content filter attach skipped: {err}");
         }
 
         #[cfg(target_os = "macos")]

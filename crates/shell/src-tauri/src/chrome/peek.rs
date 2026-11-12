@@ -154,6 +154,7 @@ pub async fn open_peek(
         active_ws,
         ephemeral,
         local_off,
+        rule_specs,
         proxied,
         user_agent,
         fraud_warning,
@@ -173,6 +174,10 @@ pub async fn open_peek(
         let local_off = browser
             .workspace(active_ws)
             .is_ok_and(crate::protection::local_block::applies);
+        let rule_specs = browser
+            .workspace(active_ws)
+            .map(|workspace| state.workspace_rule_specs(workspace))
+            .unwrap_or_default();
         let proxied = browser
             .workspace(active_ws)
             .is_ok_and(|w| w.upstream_proxy.is_some());
@@ -189,6 +194,7 @@ pub async fn open_peek(
             active_ws,
             ephemeral,
             local_off,
+            rule_specs,
             proxied,
             user_agent,
             browser.settings.fraud_warning_enabled,
@@ -322,11 +328,8 @@ pub async fn open_peek(
     // Apple-proxied Safe Browsing warning.
     crate::platform::webview_prefs::apply_fraud_warning(&child, fraud_warning);
     crate::platform::webview_prefs::apply_media_extensions(&child, media_extensions);
-    if local_off {
-        let spec = crate::protection::content_filter::local_spec();
-        if let Err(err) = crate::protection::content_filter::attach_rule_list(&child, spec) {
-            log::warn!("peek: local list attach skipped: {err}");
-        }
+    if let Err(err) = crate::protection::content_filter::attach_rule_lists(&child, &rule_specs) {
+        log::warn!("peek: content filter attach skipped: {err}");
     }
 
     // Per-site camera/microphone consent gate.

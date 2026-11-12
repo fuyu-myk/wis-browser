@@ -2,9 +2,11 @@
 //! lists the settings subscribe to.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use wis_core::privacy::trusted_lists::is_trusted_list;
 use wis_core::UserSettings;
+use wis_network::content_filter::network_rules;
 use wis_network::filter_lists::{
     load_cached_easylist, load_cached_resources, load_cached_subscriptions,
 };
@@ -36,8 +38,10 @@ impl Subscriptions {
     }
 }
 
-/// EasyList and the subscriptions feed the engine only; WebKit's rule cap
-/// keeps them out of its lists, except the notice list's network rules.
+/// Every list feeds the engine. WebKit gets EasyPrivacy, EasyList and the
+/// trusted (uBO) lists as one rule list. Their element hiding and scriptlets
+/// are left to the engine, and the notice list's network rules as its own;
+/// added subscriptions stay with the engine.
 pub fn build(
     cache_dir: &Path,
     filter_text: &str,
@@ -64,12 +68,21 @@ pub fn build(
         }
     }
 
-    let notice_rules = notices
-        .as_deref()
-        .map(wis_network::content_filter::network_rules);
+    let webkit_texts: Vec<Arc<str>> = std::iter::once(filter_text)
+        .chain(easylist.as_deref())
+        .chain(trusted.iter().map(String::as_str))
+        .map(|list| Arc::from(network_rules(list)))
+        .collect();
+    if cfg!(target_os = "macos") {
+        let texts: Vec<&str> = webkit_texts.iter().map(|text| &**text).collect();
+        let engine_only: Vec<&str> = custom.iter().map(String::as_str).collect();
+        blocker.index_exceptions(&texts, &engine_only);
+    }
+
+    let notice_rules = notices.as_deref().map(network_rules);
     Ok((
         blocker,
-        build_rule_specs_from(filter_text, notice_rules.as_deref()),
+        build_rule_specs_from(&webkit_texts, notice_rules.as_deref()),
     ))
 }
 
@@ -95,5 +108,45 @@ mod tests {
         assert_eq!(subscriptions.trusted, vec![UBO_FILTERS, UBO_QUICK_FIXES]);
         assert_eq!(subscriptions.custom, vec![custom]);
         assert_eq!(subscriptions.notices, settings.notice_list());
+    }
+
+    #[test]
+    fn webkit_gets_the_trusted_lists_as_one_list_and_added_ones_stay_with_the_engine() {
+        use wis_network::filter_lists::fetch::{easylist_path, subscription_path};
+
+        let dir = std::env::temp_dir().join(format!("wis-engine-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("cache dir");
+        let custom = "https://lists.example/extra.txt".to_owned();
+        std::fs::write(easylist_path(&dir), "||ads.test^\nnews.test##.banner\n").expect("list");
+        std::fs::write(
+            subscription_path(&dir, UBO_FILTERS),
+            "||tags.test^\n@@||tags.test/gtm.js$domain=shop.test\n",
+        )
+        .expect("list");
+        std::fs::write(subscription_path(&dir, &custom), "||extra.test^\n").expect("list");
+        let subscriptions = Subscriptions {
+            custom: vec![custom],
+            trusted: vec![UBO_FILTERS.to_owned()],
+            notices: None,
+        };
+
+        let (blocker, specs) = build(&dir, "||privacy.test^\n", &subscriptions).expect("build");
+        let balanced = &specs[&wis_core::PrivacyMode::Balanced];
+        assert_eq!(balanced.len(), 1);
+        let (rules, _) = balanced[0].json().expect("rules");
+        for host in ["privacy", "ads", "tags"] {
+            assert!(rules.contains(&format!("{host}\\\\.test")), "{host}");
+        }
+        assert!(!rules.contains("extra") && !rules.contains("banner"));
+        assert!(
+            blocker.blocks_tunnel("extra.test"),
+            "the engine keeps added lists"
+        );
+        assert_eq!(
+            blocker.names_in_exception("tags.test"),
+            cfg!(target_os = "macos")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

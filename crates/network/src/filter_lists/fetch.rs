@@ -100,9 +100,9 @@ pub async fn refresh_easyprivacy(cache_dir: &Path) -> NetworkResult<String> {
     refresh_list(EASYPRIVACY_URL, &easyprivacy_path(cache_dir), cache_dir).await
 }
 
-/// GET the EasyList list (cosmetic + ad network rules; consumed by the
-/// engine only, never by the WKContentRuleList compiler, whose rule cap it
-/// would exceed) and cache it as `<cache_dir>/easylist.txt`.
+/// GET the EasyList list (cosmetic + ad network rules; the engine takes it
+/// whole, WebKit only its network rules) and cache it as
+/// `<cache_dir>/easylist.txt`.
 pub async fn refresh_easylist(cache_dir: &Path) -> NetworkResult<String> {
     refresh_list(EASYLIST_URL, &easylist_path(cache_dir), cache_dir).await
 }
