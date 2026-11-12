@@ -1,12 +1,13 @@
 //! A container's loopback proxy, with its sockets and tasks, is dropped once
 //! no webview has used it for a while; `ensure_proxy_for` starts it again for
-//! the next. The active workspace's container is exempt.
+//! the next. The containers windows show are exempt.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::PoisonError;
 use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Manager};
-use wis_core::{BrowserState, ContainerId};
+use wis_core::{BrowserState, ContainerId, WorkspaceId};
 
 use crate::state::AppState;
 
@@ -23,10 +24,20 @@ pub(crate) fn start(app: &AppHandle) {
             tick.tick().await;
             let state = app.state::<AppState>();
             let labels: Vec<String> = app.webviews().into_keys().collect();
-            let live = live_containers(
-                &*state.browser.lock().await,
-                labels.iter().map(String::as_str),
-            );
+            let shown = crate::chrome::multi_window::shown_workspaces(&app, None);
+            let live = {
+                let browser = state.browser.lock().await;
+                let registered = state
+                    .webview_containers
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner);
+                live_containers(
+                    &browser,
+                    &registered,
+                    labels.iter().map(String::as_str),
+                    shown.into_iter(),
+                )
+            };
 
             let mut proxies = state.proxies.lock().await;
             let now = Instant::now();
@@ -51,20 +62,20 @@ pub(crate) fn start(app: &AppHandle) {
     });
 }
 
-/// The containers a webview still uses: the active workspace's and each open
-/// tab's.
+/// The containers a live webview uses, and those of the workspaces windows
+/// show, whose Peek and widget panels may be opening.
 fn live_containers<'a>(
     browser: &BrowserState,
+    registered: &HashMap<String, ContainerId>,
     labels: impl Iterator<Item = &'a str>,
+    shown: impl Iterator<Item = WorkspaceId>,
 ) -> HashSet<ContainerId> {
-    let open: HashSet<&str> = labels.filter_map(|l| l.strip_prefix("tab-")).collect();
-    browser
-        .tabs
-        .iter()
-        .filter(|tab| open.contains(tab.id.as_uuid().to_string().as_str()))
-        .map(|tab| tab.workspace_id)
+    let windows = shown
         .chain([browser.active_workspace_id])
-        .filter_map(|ws| browser.workspace(ws).ok().map(|w| w.container_id))
+        .filter_map(|ws| browser.workspace(ws).ok().map(|w| w.container_id));
+    labels
+        .filter_map(|label| registered.get(label).copied())
+        .chain(windows)
         .collect()
 }
 
@@ -74,44 +85,42 @@ mod tests {
     use wis_core::AccentColor;
 
     #[test]
-    fn a_container_is_live_while_a_tab_or_the_active_workspace_uses_it() {
+    fn a_container_is_live_while_a_webview_or_a_window_uses_it() {
         let (state, work) =
             BrowserState::new_with_defaults().with_new_workspace("Work".into(), AccentColor::Mint);
-        let (state, tab) = state
-            .with_new_tab(work.id, "https://example.test/")
-            .expect("tab");
-        let home = state.workspace(state.active_workspace_id).expect("home");
-        let label = format!("tab-{}", tab.id.as_uuid());
+        let (state, other) = state.with_new_workspace("Other".into(), AccentColor::Rose);
+        let home = state
+            .workspace(state.active_workspace_id)
+            .expect("home")
+            .container_id;
+        let registered = HashMap::from([
+            ("tab-a".to_owned(), work.container_id),
+            ("peek-x".to_owned(), other.container_id),
+        ]);
 
         assert_eq!(
-            live_containers(&state, [label.as_str(), "peek-page"].into_iter()),
-            HashSet::from([home.container_id, work.container_id])
+            live_containers(
+                &state,
+                &registered,
+                ["tab-a", "peek-x", "chrome"].into_iter(),
+                std::iter::empty()
+            ),
+            HashSet::from([home, work.container_id, other.container_id])
         );
         assert_eq!(
-            live_containers(&state, std::iter::empty()),
-            HashSet::from([home.container_id]),
-            "the tab's webview is gone"
+            live_containers(
+                &state,
+                &registered,
+                ["tab-a"].into_iter(),
+                [other.id].into_iter()
+            ),
+            HashSet::from([home, work.container_id, other.container_id]),
+            "a window shows Other, whose Peek may be opening"
         );
-    }
-
-    #[test]
-    fn a_shared_container_is_live_through_any_of_its_workspaces() {
-        let (state, work) =
-            BrowserState::new_with_defaults().with_new_workspace("Work".into(), AccentColor::Mint);
-        let (mut state, tab) = state
-            .with_new_tab(work.id, "https://example.test/")
-            .expect("tab");
-        let home = state.active_workspace_id;
-        state
-            .workspaces
-            .iter_mut()
-            .filter(|w| w.id == home)
-            .for_each(|w| w.container_id = work.container_id);
-        let label = format!("tab-{}", tab.id.as_uuid());
-
         assert_eq!(
-            live_containers(&state, [label.as_str()].into_iter()),
-            HashSet::from([work.container_id])
+            live_containers(&state, &registered, std::iter::empty(), std::iter::empty()),
+            HashSet::from([home]),
+            "every webview is gone"
         );
     }
 }

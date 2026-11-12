@@ -10,6 +10,7 @@ import type { CaptureInfo, CardSaved, PendingAddress, PendingCard } from '@/feat
 import type {
   Address,
   Container,
+  ContainerId,
   SavedAddress,
   Card,
   CardDetails,
@@ -537,6 +538,11 @@ export const commands = {
   /** Switch the workspace's Lockdown Mode; its open web pages rebuild. */
   async setWorkspaceLockdown(id: WorkspaceId, enabled: boolean): Promise<Container> {
     return invoke('set_workspace_lockdown', { id, enabled })
+  },
+
+  /** Link a workspace to another saved container; its pages reopen there. */
+  async setWorkspaceContainer(id: WorkspaceId, container: ContainerId): Promise<Workspace> {
+    return invoke('set_workspace_container', { id, container })
   },
 
   /** Probe an upstream proxy for reachability. Rejects with the failure reason. */

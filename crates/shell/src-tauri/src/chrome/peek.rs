@@ -151,7 +151,6 @@ pub async fn open_peek(
     }
 
     let (
-        active_ws,
         container_id,
         ephemeral,
         local_off,
@@ -183,7 +182,6 @@ pub async fn open_peek(
             wis_core::UaPlatform::host(),
         );
         (
-            active_ws,
             container.id,
             ephemeral,
             crate::protection::local_block::applies(container),
@@ -198,7 +196,7 @@ pub async fn open_peek(
     #[cfg(not(windows))]
     let _ = (ephemeral, proxied);
     let proxy_port = state
-        .ensure_proxy_for(active_ws)
+        .ensure_container_proxy(container_id)
         .await
         .map_err(wis_core::WisError::from)?;
     let proxy_url = format!("http://127.0.0.1:{proxy_port}")
@@ -297,7 +295,7 @@ pub async fn open_peek(
 
     crate::protection::hardening::mark(
         &label,
-        crate::protection::hardening::wanted(&state, active_ws).await,
+        crate::protection::hardening::wanted(&state, container_id).await,
     );
     crate::protection::uncloak::register(&state, &label, container_id);
     crate::protection::uncloak::opening_page(&state, &label, &url);

@@ -300,7 +300,7 @@ mod imp {
         let app = tauri::Manager::app_handle(&window).clone();
         let label = format!("wis-fetch-{}", uuid::Uuid::new_v4());
 
-        let (active_ws, container_id, user_agent, rule_specs, proxied) = {
+        let (container_id, user_agent, rule_specs, proxied) = {
             let browser = state.browser.lock().await;
             let active_ws = workspace
                 .or_else(|| state.window_workspace(window.label()))
@@ -317,7 +317,6 @@ mod imp {
             );
 
             (
-                active_ws,
                 container.id,
                 user_agent,
                 state.container_rule_specs(container),
@@ -325,9 +324,9 @@ mod imp {
             )
         };
         #[cfg(not(windows))]
-        let _ = (container_id, proxied);
+        let _ = proxied;
         let proxy_port = state
-            .ensure_proxy_for(active_ws)
+            .ensure_container_proxy(container_id)
             .await
             .map_err(wis_core::WisError::from)?;
         let proxy_url = format!("http://127.0.0.1:{proxy_port}")
@@ -398,7 +397,7 @@ mod imp {
 
         crate::protection::hardening::mark(
             &label,
-            crate::protection::hardening::wanted(&state, active_ws).await,
+            crate::protection::hardening::wanted(&state, container_id).await,
         );
         let child = window
             .add_child(

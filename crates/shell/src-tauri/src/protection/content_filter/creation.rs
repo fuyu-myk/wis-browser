@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
-use wis_core::{PrivacyMode, WorkspaceId};
+use wis_core::{ContainerId, PrivacyMode};
 
 use super::RuleSpec;
 use crate::state::AppState;
@@ -64,13 +64,13 @@ fn creations() -> MutexGuard<'static, Creations> {
     CREATIONS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The lists a workspace's tabs attach now.
-pub async fn lists_for(state: &AppState, workspace: WorkspaceId) -> Vec<RuleSpec> {
+/// The lists a container's tabs attach now.
+pub async fn lists_for(state: &AppState, container: ContainerId) -> Vec<RuleSpec> {
     let (mode, local) = state
         .browser
         .lock()
         .await
-        .container_of(workspace)
+        .container(container)
         .map_or((PrivacyMode::default(), false), |c| {
             (c.privacy_mode, crate::protection::local_block::applies(c))
         });

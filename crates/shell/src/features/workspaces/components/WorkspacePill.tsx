@@ -9,13 +9,21 @@ import { createPortal } from 'react-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { commands } from '@/bindings/commands'
-import type { AccentColor, BrowserState, Workspace, WorkspaceId } from '@/bindings/types'
+import type {
+  AccentColor,
+  BrowserState,
+  Container,
+  ContainerId,
+  Workspace,
+  WorkspaceId,
+} from '@/bindings/types'
 import { cx } from '@/lib/cx'
 import { motionStill } from '@/lib/motion'
 import { PlusIcon, XIcon } from '@/lib/icons'
 import { ColorPicker } from '@/components/controls'
 import { IconPicker } from '@/features/workspaces/components/IconPicker'
 import { renderIconRef } from '@/features/workspaces/lib/iconGlyphs'
+import { linkableContainers } from '@/features/workspaces/lib/containers'
 import { WisMark } from '@/components/WisMark'
 import { BROWSER_STATE_KEY } from '@/hooks/useBrowserState'
 import { usePendingRename } from '@/features/workspaces/hooks/usePendingRename'
@@ -205,6 +213,7 @@ export function WorkspacePill({ state, onOpenChange }: WorkspacePillProps) {
             style={{ ...style, visibility: placed ? 'visible' : 'hidden' }}
             placed={placed}
             workspaces={state.workspaces}
+            containers={linkableContainers(state)}
             palette={state.settings.custom_accent_palette}
             activeId={state.active_workspace_id}
             onPick={() => setOpen(false)}
@@ -219,6 +228,7 @@ export function WorkspacePill({ state, onOpenChange }: WorkspacePillProps) {
 
 interface WorkspacePopoverProps {
   workspaces: Workspace[]
+  containers: Container[]
   /** Position resolved; the enter animation waits for this. */
   placed: boolean
   /** Saved custom colours shared across workspaces. */
@@ -235,6 +245,7 @@ interface WorkspacePopoverProps {
 
 function WorkspacePopover({
   workspaces,
+  containers,
   placed,
   palette,
   activeId,
@@ -313,6 +324,12 @@ function WorkspacePopover({
     onSuccess: () => void qc.invalidateQueries({ queryKey: BROWSER_STATE_KEY }),
   })
 
+  const link = useMutation({
+    mutationFn: ({ id, container }: { id: WorkspaceId; container: ContainerId }) =>
+      commands.setWorkspaceContainer(id, container),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: BROWSER_STATE_KEY }),
+  })
+
   // Saving a new colour appends it to the shared palette and applies it.
   const addCustom = useMutation({
     mutationFn: async ({ id, hex }: { id: WorkspaceId; hex: string }) => {
@@ -379,6 +396,9 @@ function WorkspacePopover({
             onRecolor={(accent) => recolor.mutate({ id: w.id, accent })}
             onCustomAccent={(hex) => customAccent.mutate({ id: w.id, hex })}
             onIcon={(icon) => setIcon.mutate({ id: w.id, icon })}
+            containers={containers}
+            linking={link.isPending}
+            onContainer={(container) => link.mutate({ id: w.id, container })}
             onAddCustom={(hex) => addCustom.mutate({ id: w.id, hex })}
             palette={palette}
             onDeleteRequest={() => setConfirmingDeleteId(w.id)}
@@ -423,6 +443,9 @@ interface WorkspaceRowProps {
   onRecolor: (accent: AccentColor) => void
   onCustomAccent: (hex: string) => void
   onIcon: (icon: string | null) => void
+  containers: Container[]
+  linking: boolean
+  onContainer: (container: ContainerId) => void
   onAddCustom: (hex: string) => void
   palette: string[]
   onDeleteRequest: () => void
@@ -441,6 +464,9 @@ function WorkspaceRow({
   onRecolor,
   onCustomAccent,
   onIcon,
+  containers,
+  linking,
+  onContainer,
   onAddCustom,
   palette,
   onDeleteRequest,
@@ -609,6 +635,24 @@ function WorkspaceRow({
           )}
         </div>
         {!ws.ephemeral && <IconPicker value={ws.icon} onPick={onIcon} />}
+        {!ws.ephemeral && (
+          <label className="kb-ws-container" onClick={(e) => e.stopPropagation()}>
+            <span className="kb-ws-container-label">Container</span>
+            <span className="kb-select">
+              <select
+                value={ws.container_id}
+                disabled={linking}
+                onChange={(e) => onContainer(e.currentTarget.value as ContainerId)}
+              >
+                {containers.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </span>
+          </label>
+        )}
         </div>
       )}
     </li>

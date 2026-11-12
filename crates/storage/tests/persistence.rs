@@ -211,6 +211,26 @@ fn containers_survive_round_trip_and_private_ones_never_reach_disk() {
 }
 
 #[test]
+fn a_workspace_linked_to_another_container_stays_linked() {
+    let store = fresh_store();
+    let s0 = BrowserState::new_with_defaults();
+    let id = s0.workspaces[0].id;
+    let state = s0
+        .with_workspace_privacy_mode(id, PrivacyMode::Strict)
+        .and_then(|s| s.with_workspace_container(id, wis_core::GLOBAL_CONTAINER_ID))
+        .unwrap();
+
+    store.save_state(&state).expect("save");
+    let loaded = store.load_state().expect("load").unwrap();
+    assert_eq!(
+        loaded.workspaces[0].container_id,
+        wis_core::GLOBAL_CONTAINER_ID
+    );
+    assert_eq!(loaded.containers, state.containers);
+    assert!(loaded.invariant_violations().is_empty());
+}
+
+#[test]
 fn tab_folders_and_membership_survive_round_trip() {
     let store = fresh_store();
     let s0 = BrowserState::new_with_defaults();

@@ -82,7 +82,8 @@ pub async fn delete_workspace(
     if let Some(container) = dropped {
         crate::protection::private_store::release(&app, container);
         crate::protection::uncloak::forget_container(&state, container);
-        state.restored_cookies.lock().await.remove(&container);
+        state.restored_cookies.forget(container).await;
+        state.proxies.lock().await.remove(&container);
     }
 
     #[cfg(target_os = "macos")]
@@ -197,11 +198,10 @@ pub async fn set_active_workspace(
     Ok(())
 }
 
-/// Change the privacy mode for a specific workspace. The workspace proxy is
-/// dropped so the next navigation rebuilds it with the new policy, and the
-/// engine-level rule list on every open tab in the workspace is re-applied.
-/// Crossing Permissive rebuilds the workspace, as fingerprinting protection
-/// only takes effect in new webviews.
+/// Change the privacy mode of a workspace's container. The container's proxy
+/// takes the new policy in place, and the engine-level rule list on every
+/// open tab of its workspaces is re-applied. Crossing Permissive rebuilds
+/// them, as fingerprinting protection only takes effect in new webviews.
 #[tauri::command]
 pub async fn set_workspace_privacy_mode(
     app: AppHandle,
@@ -209,31 +209,22 @@ pub async fn set_workspace_privacy_mode(
     id: WorkspaceId,
     mode: PrivacyMode,
 ) -> WisResult<Container> {
-    let (container, rehardened, pages) = mutate(&app, &state, |s| {
+    let (container, rehardened, linked, pages) = mutate(&app, &state, |s| {
         let before = crate::protection::hardening::Hardening::of(s.container_of(id)?);
         let next = s.with_workspace_privacy_mode(id, mode)?;
         let updated = next.container_of(id)?.clone();
         let rehardened = crate::protection::hardening::Hardening::of(&updated) != before;
-        let pages = crate::protection::hardening::web_pages(&next, id);
+        let linked = crate::protection::hardening::linked(&next, updated.id);
+        let pages = crate::protection::hardening::web_pages(&next, &linked);
 
-        Ok((next, (updated, rehardened, pages)))
+        Ok((next, (updated, rehardened, linked, pages)))
     })
     .await?;
 
     let _ = state.update_proxy_policy(container.id, false).await;
 
     let specs = state.container_rule_specs(&container);
-    let tab_labels: Vec<String> = {
-        let browser = state.browser.lock().await;
-        browser
-            .tabs_for(id)
-            .map(|tabs| {
-                tabs.iter()
-                    .map(|tab| format!("tab-{}", tab.id.as_uuid()))
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
+    let tab_labels = tab_labels(&state, &linked, |_| true).await;
     let total = tab_labels.len();
     let mut reattached = 0usize;
     for label in tab_labels {
@@ -245,19 +236,23 @@ pub async fn set_workspace_privacy_mode(
             Err(err) => log::warn!("content filter: re-attach for {label} skipped: {err}"),
         }
     }
-    log::info!("workspace {id} privacy mode now {mode:?}: re-attached {reattached}/{total} tabs");
+    log::info!(
+        "container {} privacy mode now {mode:?}: re-attached {reattached}/{total} tabs",
+        container.id
+    );
     if rehardened {
-        crate::protection::hardening::rebuild_workspace(&app, &state, id, pages);
+        crate::protection::hardening::rebuild_workspaces(&app, &state, &linked, pages);
     }
 
     Ok(container)
 }
 
-/// Set (or clear) a workspace's upstream proxy. The running proxy's policy is
-/// updated in place so open tabs route through the new upstream on their next
-/// request without losing their connection. Gaining or losing an upstream
-/// rebuilds the workspace on macOS, as its pages lose or regain WebRTC, and on
-/// Windows, whose webviews move to the route's own folder.
+/// Set (or clear) the upstream proxy of a workspace's container. The running
+/// proxy's policy is updated in place so open tabs route through the new
+/// upstream on their next request without losing their connection. Gaining
+/// or losing an upstream rebuilds the container's workspaces on macOS, as
+/// their pages lose or regain WebRTC, and on Windows, whose webviews move to
+/// the route's own folder.
 #[tauri::command]
 pub async fn set_workspace_upstream(
     app: AppHandle,
@@ -279,7 +274,7 @@ pub async fn set_workspace_upstream(
         .await
         .map_err(WisError::from)?;
 
-    let (container, rehardened, pages) = mutate(&app, &state, |s| {
+    let (container, rehardened, linked, pages) = mutate(&app, &state, |s| {
         let previous = s.container_of(id)?;
         let before = crate::protection::hardening::Hardening::of(previous);
         let was_proxied = previous.upstream_proxy.is_some();
@@ -288,54 +283,112 @@ pub async fn set_workspace_upstream(
         let moves_folder = cfg!(windows) && updated.upstream_proxy.is_some() != was_proxied;
         let rehardened =
             crate::protection::hardening::Hardening::of(&updated) != before || moves_folder;
-        let mut pages = crate::protection::hardening::web_pages(&next, id);
+        let linked = crate::protection::hardening::linked(&next, updated.id);
+        let mut pages = crate::protection::hardening::web_pages(&next, &linked);
         if moves_folder {
-            pages.extend(
-                next.tabs
-                    .iter()
-                    .filter(|tab| tab.workspace_id == id)
-                    .filter(|tab| crate::canvas::page::is_canvas_url(&tab.url))
-                    .map(|tab| tab.id),
-            );
+            pages.extend(canvas_tabs(&next, &linked));
         }
 
-        Ok((next, (updated, rehardened, pages)))
+        Ok((next, (updated, rehardened, linked, pages)))
     })
     .await?;
 
     let policy = state.update_proxy_policy(container.id, true).await;
     if rehardened {
         #[cfg(target_os = "macos")]
-        crate::extensions::release(&app, id);
-        crate::protection::hardening::rebuild_workspace(&app, &state, id, pages);
+        for workspace in &linked {
+            crate::extensions::release(&app, *workspace);
+        }
+        crate::protection::hardening::rebuild_workspaces(&app, &state, &linked, pages);
     }
     policy.map_err(WisError::from)?;
     if rehardened {
-        log::info!("workspace {id} upstream proxy updated");
+        log::info!("container {} upstream proxy updated", container.id);
         return Ok(container);
     }
 
-    let tab_labels: Vec<String> = {
-        let browser = state.browser.lock().await;
-        browser
-            .tabs_for(id)
-            .map(|tabs| {
-                tabs.iter()
-                    .filter(|tab| !crate::commands::is_chrome_url(tab.url.as_str()))
-                    .map(|tab| format!("tab-{}", tab.id.as_uuid()))
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-    for label in tab_labels {
+    let reloading = tab_labels(&state, &linked, |tab| !is_chrome_url(tab.url.as_str())).await;
+    for label in reloading {
         if let Some(webview) = app.webviews().get(&label).cloned() {
             let _ = webview.eval("window.location.reload()");
         }
     }
 
-    log::info!("workspace {id} upstream proxy updated");
+    log::info!("container {} upstream proxy updated", container.id);
 
     Ok(container)
+}
+
+/// Links a workspace to another saved container and rebuilds its pages in
+/// that container's store.
+#[tauri::command]
+pub async fn set_workspace_container(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: WorkspaceId,
+    container: wis_core::ContainerId,
+) -> WisResult<Workspace> {
+    let route = state
+        .browser
+        .lock()
+        .await
+        .container(container)?
+        .upstream_proxy
+        .clone();
+    state
+        .resolve_upstream(route)
+        .await
+        .map_err(WisError::from)?;
+
+    let (workspace, changed, pages) = mutate(&app, &state, |s| {
+        let changed = s.workspace(id)?.container_id != container;
+        let next = s.with_workspace_container(id, container)?;
+        let mut pages = crate::protection::hardening::web_pages(&next, &[id]);
+        if cfg!(windows) {
+            pages.extend(canvas_tabs(&next, &[id]));
+        }
+        let workspace = next.workspace(id)?.clone();
+
+        Ok((next, (workspace, changed, pages)))
+    })
+    .await?;
+
+    if changed {
+        #[cfg(target_os = "macos")]
+        crate::extensions::release(&app, id);
+        crate::protection::hardening::rebuild_workspaces(&app, &state, &[id], pages);
+        log::info!("workspace {id} now in container {container}");
+    }
+
+    Ok(workspace)
+}
+
+/// The workspaces' canvas tabs, whose Windows webviews keep the container's
+/// folder.
+fn canvas_tabs(state: &BrowserState, workspaces: &[WorkspaceId]) -> Vec<TabId> {
+    state
+        .tabs
+        .iter()
+        .filter(|tab| workspaces.contains(&tab.workspace_id))
+        .filter(|tab| crate::canvas::page::is_canvas_url(&tab.url))
+        .map(|tab| tab.id)
+        .collect()
+}
+
+async fn tab_labels(
+    state: &AppState,
+    workspaces: &[WorkspaceId],
+    wanted: impl Fn(&Tab) -> bool,
+) -> Vec<String> {
+    state
+        .browser
+        .lock()
+        .await
+        .tabs
+        .iter()
+        .filter(|tab| workspaces.contains(&tab.workspace_id) && wanted(tab))
+        .map(|tab| format!("tab-{}", tab.id.as_uuid()))
+        .collect()
 }
 
 /// Whether a URL is a chrome page (no native webview / not reloadable as a site).

@@ -96,7 +96,7 @@ pub async fn create_tab_webview(
         .clone();
 
     let proxy_port = state
-        .ensure_proxy_for(workspace_id)
+        .ensure_container_proxy(container_id)
         .await
         .map_err(wis_core::WisError::from)?;
     let proxy_url = format!("http://127.0.0.1:{proxy_port}")
@@ -647,18 +647,26 @@ pub async fn create_tab_webview(
     // the first page loads, so logins survive a restart. Once per container per
     // run; never for private containers or canvas tabs.
     if !ephemeral && !canvas_tab {
-        let first = state.restored_cookies.lock().await.insert(container_id);
-        if first {
-            crate::data::cookies::restore_session_cookies(&app, container_id).await;
-        }
+        state
+            .restored_cookies
+            .once(container_id, || {
+                crate::data::cookies::restore_session_cookies(&app, container_id)
+            })
+            .await;
     }
 
     // After the cookies, so an extension's first requests carry the session.
     #[cfg(target_os = "macos")]
     if !canvas_tab {
-        (builder, extended) =
-            crate::extensions::with_extensions(&app, &state, workspace_id, proxy_port, builder)
-                .await?;
+        (builder, extended) = crate::extensions::with_extensions(
+            &app,
+            &state,
+            workspace_id,
+            container_id,
+            proxy_port,
+            builder,
+        )
+        .await?;
     }
 
     if canvas_tab {
@@ -680,20 +688,14 @@ pub async fn create_tab_webview(
     {
         use crate::protection::content_filter::{creation, ready, TAB_WAIT};
 
-        let lists = creation::lists_for(&state, workspace_id).await;
+        let lists = creation::lists_for(&state, container_id).await;
         ready(&app, lists, false, TAB_WAIT).await;
     }
-    let specs = crate::protection::content_filter::creation::lists_for(&state, workspace_id).await;
-    let tab_workspace = state
-        .browser
-        .lock()
-        .await
-        .tab(tab_id)
-        .map_or(workspace_id, |tab| tab.workspace_id);
+    let specs = crate::protection::content_filter::creation::lists_for(&state, container_id).await;
     let hardening = if canvas_tab {
         crate::protection::hardening::Hardening::default()
     } else {
-        crate::protection::hardening::wanted(&state, tab_workspace).await
+        crate::protection::hardening::wanted(&state, container_id).await
     };
     crate::protection::hardening::mark(&label_ident, hardening);
     crate::protection::content_filter::creation::mark(&label_ident, &specs);
@@ -756,7 +758,7 @@ pub async fn create_tab_webview(
         });
     }
 
-    attach_lists(&app, &state, &child, &label_ident, workspace_id, &specs).await;
+    attach_lists(&app, &state, &child, &label_ident, container_id, &specs).await;
 
     // Apple-proxied Safe Browsing warning.
     crate::platform::webview_prefs::apply_fraud_warning(&child, fraud_warning);
@@ -1025,7 +1027,7 @@ async fn attach_lists(
     state: &AppState,
     child: &tauri::Webview,
     label: &str,
-    workspace: WorkspaceId,
+    container: wis_core::ContainerId,
     specs: &[crate::protection::content_filter::RuleSpec],
 ) {
     use crate::protection::content_filter::{
@@ -1033,7 +1035,7 @@ async fn attach_lists(
     };
 
     let creation::Created { taken, late } = creation::created(label, specs);
-    let current = creation::lists_for(state, workspace).await;
+    let current = creation::lists_for(state, container).await;
     let attached = if creation::same_lists(&current, specs) {
         for spec in &taken {
             mark_attached(app, spec);

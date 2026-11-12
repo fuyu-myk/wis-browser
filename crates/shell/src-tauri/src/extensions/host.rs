@@ -277,13 +277,15 @@ fn new_host(
     })
 }
 
-/// A configuration for one of the workspace's tabs: its store and controller.
+/// A configuration for one of the workspace's tabs in `container`: its store
+/// and controller.
 pub(super) fn tab_configuration(
     workspace: WorkspaceId,
+    container: ContainerId,
     mtm: MainThreadMarker,
 ) -> Option<Retained<WKWebViewConfiguration>> {
     let (store, controller) = HOSTS.with_borrow(|hosts| {
-        let host = hosts.get(&workspace)?;
+        let host = hosts.get(&workspace).filter(|h| h.container == container)?;
         Some((host.store.clone(), host.controller.clone()))
     })?;
     // SAFETY: main thread; a fresh configuration takes the live store and controller.
@@ -310,9 +312,13 @@ pub(super) fn ensure(
         let _ = ready.send(false);
         return;
     };
-    if HOSTS.with_borrow(|hosts| hosts.contains_key(&workspace)) {
-        wait_for_loads(workspace, ready);
-        return;
+    match HOSTS.with_borrow(|hosts| hosts.get(&workspace).map(|h| h.container)) {
+        Some(container) if container == pages.container => {
+            wait_for_loads(workspace, ready);
+            return;
+        }
+        Some(_) => release(workspace),
+        None => {}
     }
 
     let Some(host) = new_host(workspace, pages, port, active, mtm) else {

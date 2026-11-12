@@ -8,3 +8,10 @@ export function containerOf(
   const workspace = state?.workspaces.find((w) => w.id === workspaceId)
   return workspace && state?.containers.find((c) => c.id === workspace.container_id)
 }
+
+/** The containers a regular workspace can link to. */
+export function linkableContainers(
+  state: Pick<BrowserState, 'containers'> | undefined,
+): Container[] {
+  return state?.containers.filter((c) => c.kind !== 'private') ?? []
+}

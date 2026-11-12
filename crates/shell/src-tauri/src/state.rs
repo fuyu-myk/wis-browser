@@ -125,7 +125,7 @@ pub struct AppState {
     pub nav_guard_bypass: Mutex<HashSet<String>>,
     /// Containers whose saved session cookies have been restored into their
     /// store this run, which happens once per container.
-    pub restored_cookies: Mutex<HashSet<ContainerId>>,
+    pub restored_cookies: crate::data::cookies::snapshots::RestoredCookies,
     /// Hover-preview snapshots (downscaled PNGs), newest last; capped (see
     /// [`crate::tabs::preview`]). Captured on switch-away/sleep, served on hover.
     pub tab_previews: std::sync::Mutex<Vec<(wis_core::TabId, Vec<u8>)>>,
@@ -269,7 +269,7 @@ impl AppState {
             closed_tab_sessions: Mutex::new(HashMap::new()),
             pending_restore_states: Mutex::new(HashMap::new()),
             nav_guard_bypass: Mutex::new(HashSet::new()),
-            restored_cookies: Mutex::new(HashSet::new()),
+            restored_cookies: Default::default(),
             tab_previews: std::sync::Mutex::new(Vec::new()),
             downloads: std::sync::Mutex::new(Vec::new()),
             download_prefs: std::sync::Mutex::new(download_prefs),
@@ -635,13 +635,27 @@ impl AppState {
     /// HTTPS-First upgrades. HTTPS is tunnelled raw; path-level filtering is
     /// enforced in the WebView engine (see `content_filter`).
     pub async fn ensure_proxy_for(&self, workspace_id: WorkspaceId) -> Result<u16, WisShellError> {
-        let (container_id, privacy_mode, upstream_setting, global_privacy_control) = {
+        let container = self
+            .browser
+            .lock()
+            .await
+            .container_of(workspace_id)
+            .map_err(WisShellError::from)?
+            .id;
+        self.ensure_container_proxy(container).await
+    }
+
+    /// For a webview whose store came from the same read of `container_id`.
+    pub async fn ensure_container_proxy(
+        &self,
+        container_id: ContainerId,
+    ) -> Result<u16, WisShellError> {
+        let (privacy_mode, upstream_setting, global_privacy_control) = {
             let browser = self.browser.lock().await;
             let container = browser
-                .container_of(workspace_id)
+                .container(container_id)
                 .map_err(WisShellError::from)?;
             (
-                container.id,
                 container.privacy_mode,
                 container.upstream_proxy.clone(),
                 browser.settings.global_privacy_control,

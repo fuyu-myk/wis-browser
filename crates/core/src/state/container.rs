@@ -17,6 +17,53 @@ impl BrowserState {
         self.container(self.workspace(workspace)?.container_id)
     }
 
+    pub fn workspaces_in(&self, container: ContainerId) -> impl Iterator<Item = &Workspace> {
+        self.workspaces
+            .iter()
+            .filter(move |w| w.container_id == container)
+    }
+
+    /// Links the workspace to another saved container. Its previous container
+    /// stays, with its site data.
+    pub fn with_workspace_container(
+        &self,
+        workspace: WorkspaceId,
+        container: ContainerId,
+    ) -> WisResult<Self> {
+        let linked = self.workspace(workspace)?;
+        let target = self.container(container)?;
+        if linked.ephemeral {
+            return Err(WisError::InvalidInput {
+                message: "a private workspace keeps its own container".to_owned(),
+            });
+        }
+        if target.is_private() {
+            return Err(WisError::InvalidInput {
+                message: "a private container belongs to its private workspace".to_owned(),
+            });
+        }
+
+        let workspaces = self
+            .workspaces
+            .iter()
+            .map(|w| {
+                if w.id == workspace {
+                    Workspace {
+                        container_id: container,
+                        ..w.clone()
+                    }
+                } else {
+                    w.clone()
+                }
+            })
+            .collect();
+
+        Ok(Self {
+            workspaces,
+            ..self.clone()
+        })
+    }
+
     pub fn with_workspace_privacy_mode(
         &self,
         workspace: WorkspaceId,
@@ -234,6 +281,59 @@ mod tests {
             1,
             "a saved workspace in a private container"
         );
+    }
+
+    #[test]
+    fn workspaces_linked_to_one_container_share_it() {
+        let (state, work) =
+            BrowserState::new_with_defaults().with_new_workspace("Work".into(), AccentColor::Mint);
+        let home = state.workspaces[0].id;
+        let state = state
+            .with_workspace_container(home, GLOBAL_CONTAINER_ID)
+            .and_then(|s| s.with_workspace_container(work.id, GLOBAL_CONTAINER_ID))
+            .expect("linked");
+        assert!(state.invariant_violations().is_empty());
+        let linked: Vec<WorkspaceId> = state
+            .workspaces_in(GLOBAL_CONTAINER_ID)
+            .map(|w| w.id)
+            .collect();
+        assert_eq!(linked, [home, work.id]);
+
+        let state = state
+            .with_workspace_privacy_mode(home, PrivacyMode::Strict)
+            .expect("mode");
+        assert_eq!(
+            state.container_of(work.id).expect("work").privacy_mode,
+            PrivacyMode::Strict
+        );
+        assert!(
+            state.container(ContainerId::of_workspace(work.id)).is_ok(),
+            "its own container stays, with its site data"
+        );
+    }
+
+    #[test]
+    fn a_private_workspace_or_container_is_never_shared() {
+        let (state, private) = BrowserState::new_with_defaults()
+            .with_new_private_workspace("Private".into(), AccentColor::Mint);
+        let regular = state.workspaces[0].id;
+
+        assert!(matches!(
+            state.with_workspace_container(private.id, GLOBAL_CONTAINER_ID),
+            Err(WisError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            state.with_workspace_container(regular, private.container_id),
+            Err(WisError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            state.with_workspace_container(regular, ContainerId::new()),
+            Err(WisError::ContainerNotFound { .. })
+        ));
+        assert!(matches!(
+            state.with_workspace_container(WorkspaceId::new(), GLOBAL_CONTAINER_ID),
+            Err(WisError::WorkspaceNotFound { .. })
+        ));
     }
 
     #[test]

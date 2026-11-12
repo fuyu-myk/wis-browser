@@ -220,24 +220,25 @@ pub async fn extension_actions(
         let Some(workspace) = state.window_workspace(window.label()) else {
             return Ok(Vec::new());
         };
-        let ids: Vec<String> = {
+        let (ids, container) = {
             let browser = state.browser.lock().await;
             match browser.workspaces.iter().find(|w| w.id == workspace) {
-                Some(w) => {
-                    wis_core::extensions::installed::wanted_in(&browser.settings.extensions, w)
-                }
-                None => Vec::new(),
+                Some(w) => (
+                    wis_core::extensions::installed::wanted_in(&browser.settings.extensions, w),
+                    Some(w.container_id),
+                ),
+                None => (Vec::new(), None),
             }
         };
-        if ids.is_empty() {
+        let Some(container) = container.filter(|_| !ids.is_empty()) else {
             return Ok(Vec::new());
-        }
+        };
 
         let proxy_port = state
-            .ensure_proxy_for(workspace)
+            .ensure_container_proxy(container)
             .await
             .map_err(WisError::from)?;
-        ensure_host(&app, &state, workspace, proxy_port).await;
+        ensure_host(&app, &state, workspace, container, proxy_port).await;
         on_main(&window, move |_| actions::list(workspace, &ids)).await
     }
     #[cfg(not(target_os = "macos"))]
@@ -428,6 +429,7 @@ async fn ensure_host(
     app: &AppHandle,
     state: &AppState,
     workspace: wis_core::WorkspaceId,
+    container: wis_core::ContainerId,
     proxy_port: u16,
 ) -> bool {
     if !host::supported() {
@@ -443,14 +445,13 @@ async fn ensure_host(
             .map(|w| {
                 (
                     wis_core::extensions::installed::wanted_in(&browser.settings.extensions, w),
-                    w.container_id,
                     w.ephemeral,
                     w.active_tab_id.map(tab_label),
                     access::access_by_extension(&browser.settings.extensions),
                 )
             })
     };
-    let Some((wanted, container, private, active, grants)) = found else {
+    let Some((wanted, private, active, grants)) = found else {
         return false;
     };
     if wanted.is_empty() {
@@ -459,16 +460,25 @@ async fn ensure_host(
     let Some(dir) = install::extensions_path(app) else {
         return false;
     };
-    if !private && state.restored_cookies.lock().await.insert(container) {
-        crate::data::cookies::restore_session_cookies(app, container).await;
+    if !private {
+        state
+            .restored_cookies
+            .once(container, || {
+                crate::data::cookies::restore_session_cookies(app, container)
+            })
+            .await;
     }
 
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
     let ensured = {
         let browser = state.browser.lock().await;
-        let Ok(current) = browser.container_of(workspace) else {
+        let Ok(current) = browser.container(container) else {
             return false;
         };
+        if browser.workspace(workspace).map(|w| w.container_id).ok() != Some(container) {
+            return false;
+        }
+
         let pages = host::Pages {
             container: current.id,
             private,
@@ -496,17 +506,18 @@ pub(crate) async fn with_extensions(
     app: &AppHandle,
     state: &AppState,
     workspace: wis_core::WorkspaceId,
+    container: wis_core::ContainerId,
     proxy_port: u16,
     builder: Builder,
 ) -> WisResult<(Builder, bool)> {
-    if !ensure_host(app, state, workspace, proxy_port).await {
+    if !ensure_host(app, state, workspace, container, proxy_port).await {
         return Ok((builder, false));
     }
 
     let (tx, rx) = tokio::sync::oneshot::channel();
     app.run_on_main_thread(move || {
         let config = objc2_06::MainThreadMarker::new()
-            .and_then(|mtm| host::tab_configuration(workspace, mtm));
+            .and_then(|mtm| host::tab_configuration(workspace, container, mtm));
         let _ = tx.send(match config {
             Some(config) => (builder.with_webview_configuration(config), true),
             None => (builder, false),

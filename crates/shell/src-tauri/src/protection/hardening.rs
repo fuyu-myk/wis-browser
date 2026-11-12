@@ -9,7 +9,9 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use tauri::{AppHandle, Emitter, State};
-use wis_core::{BrowserState, Container, PrivacyMode, TabId, WisError, WisResult, WorkspaceId};
+use wis_core::{
+    BrowserState, Container, ContainerId, PrivacyMode, TabId, WisError, WisResult, WorkspaceId,
+};
 
 use crate::state::AppState;
 
@@ -45,13 +47,14 @@ fn marked() -> MutexGuard<'static, HashMap<String, Hardening>> {
     MARKED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Read right before creating, after the creation's last await.
-pub async fn wanted(state: &AppState, workspace: WorkspaceId) -> Hardening {
+/// Read right before creating, after the creation's last await, for the
+/// container whose store the webview takes.
+pub async fn wanted(state: &AppState, container: ContainerId) -> Hardening {
     state
         .browser
         .lock()
         .await
-        .container_of(workspace)
+        .container(container)
         .map_or_else(|_| Hardening::default(), Hardening::of)
 }
 
@@ -102,30 +105,40 @@ pub unsafe fn apply(label: &str, config: &objc2_web_kit::WKWebViewConfiguration)
     }
 }
 
-/// The workspace's tabs with a page in a webview of their own, `blob:` and
+/// The workspaces sharing a container.
+pub fn linked(state: &BrowserState, container: ContainerId) -> Vec<WorkspaceId> {
+    state.workspaces_in(container).map(|w| w.id).collect()
+}
+
+/// The workspaces' tabs with a page in a webview of their own, `blob:` and
 /// `data:` ones included; canvases keep their own configuration.
-pub fn web_pages(state: &BrowserState, workspace: WorkspaceId) -> Vec<TabId> {
+pub fn web_pages(state: &BrowserState, workspaces: &[WorkspaceId]) -> Vec<TabId> {
     state
         .tabs
         .iter()
-        .filter(|tab| tab.workspace_id == workspace)
+        .filter(|tab| workspaces.contains(&tab.workspace_id))
         .filter(|tab| !crate::commands::is_chrome_url(tab.url.as_str()))
         .filter(|tab| !crate::canvas::page::is_canvas_url(&tab.url))
         .map(|tab| tab.id)
         .collect()
 }
 
-/// Closes the workspace's Peek and widget panels, which reopen under the new
+/// Closes the workspaces' Peek and widget panels, which reopen under the new
 /// hardening, and every engine popup, which cannot be traced to a workspace,
-/// and rebuilds its open pages.
-pub fn rebuild_workspace(app: &AppHandle, state: &AppState, id: WorkspaceId, pages: Vec<TabId>) {
+/// and rebuilds their open pages.
+pub fn rebuild_workspaces(
+    app: &AppHandle,
+    state: &AppState,
+    workspaces: &[WorkspaceId],
+    pages: Vec<TabId>,
+) {
     crate::chrome::popup::close_all(app);
     let windows: Vec<String> = state
         .window_workspaces
         .lock()
         .expect("window_workspaces poisoned")
         .iter()
-        .filter(|(_, ws)| **ws == id)
+        .filter(|(_, ws)| workspaces.contains(ws))
         .map(|(label, _)| label.clone())
         .collect();
     for window in &windows {
@@ -148,7 +161,8 @@ pub fn rebuild_workspace(app: &AppHandle, state: &AppState, id: WorkspaceId, pag
     }
 }
 
-/// Switches the workspace and rebuilds it under the new mode.
+/// Switches the workspace's container and rebuilds its workspaces under the
+/// new mode.
 #[tauri::command]
 pub async fn set_workspace_lockdown(
     app: AppHandle,
@@ -162,16 +176,17 @@ pub async fn set_workspace_lockdown(
         });
     }
 
-    let (container, changed, pages) = crate::commands::mutate(&app, &state, |s| {
+    let (container, changed, linked, pages) = crate::commands::mutate(&app, &state, |s| {
         let changed = s.container_of(id)?.lockdown != enabled;
         let next = s.with_workspace_lockdown(id, enabled)?;
         let container = next.container_of(id)?.clone();
-        let pages = web_pages(&next, id);
-        Ok((next, (container, changed, pages)))
+        let linked = linked(&next, container.id);
+        let pages = web_pages(&next, &linked);
+        Ok((next, (container, changed, linked, pages)))
     })
     .await?;
     if changed {
-        rebuild_workspace(&app, &state, id, pages);
+        rebuild_workspaces(&app, &state, &linked, pages);
     }
 
     Ok(container)
@@ -232,7 +247,33 @@ mod tests {
             ..base
         };
         let ids: Vec<TabId> = pages.iter().map(|t| t.id).collect();
-        assert_eq!(web_pages(&state, ws), ids);
+        assert_eq!(web_pages(&state, &[ws]), ids);
+    }
+
+    #[test]
+    fn a_container_s_pages_are_its_workspaces_pages() {
+        let (base, work) = BrowserState::new_with_defaults()
+            .with_new_workspace("Work".into(), wis_core::AccentColor::Mint);
+        let (base, other) = base.with_new_workspace("Other".into(), wis_core::AccentColor::Rose);
+        let home = base.active_workspace_id;
+        let base = base
+            .with_workspace_container(home, wis_core::GLOBAL_CONTAINER_ID)
+            .and_then(|s| s.with_workspace_container(work.id, wis_core::GLOBAL_CONTAINER_ID))
+            .expect("linked");
+        let tab = |ws, url: &str| wis_core::Tab::new(ws, url::Url::parse(url).unwrap());
+        let (a, b, c) = (
+            tab(home, "https://a.test/"),
+            tab(work.id, "https://b.test/"),
+            tab(other.id, "https://c.test/"),
+        );
+        let state = BrowserState {
+            tabs: vec![a.clone(), b.clone(), c],
+            ..base
+        };
+
+        let shared = linked(&state, wis_core::GLOBAL_CONTAINER_ID);
+        assert_eq!(shared, [home, work.id]);
+        assert_eq!(web_pages(&state, &shared), [a.id, b.id]);
     }
 
     #[test]

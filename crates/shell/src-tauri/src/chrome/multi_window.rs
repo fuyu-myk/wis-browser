@@ -198,14 +198,7 @@ pub(crate) fn release_shown(app: &AppHandle, label: &str, workspace: WorkspaceId
     tauri::async_runtime::spawn(async move {
         let state = app_for_release.state::<AppState>();
         let browser = state.browser.lock().await;
-        let others: Vec<WorkspaceId> = state
-            .window_workspaces
-            .lock()
-            .expect("window_workspaces poisoned")
-            .iter()
-            .filter(|(label, _)| **label != closed)
-            .map(|(_, shown)| *shown)
-            .collect();
+        let others = shown_workspaces(&app_for_release, Some(&closed));
         if let Some(container) = unshown_container(&browser, workspace, &others) {
             crate::protection::private_store::release(&app_for_release, container);
             crate::protection::uncloak::clear(&state, container);
@@ -214,6 +207,24 @@ pub(crate) fn release_shown(app: &AppHandle, label: &str, workspace: WorkspaceId
 
     #[cfg(target_os = "macos")]
     crate::extensions::release(app, workspace);
+}
+
+/// The workspaces open windows show, except for `closed`'s. The main window
+/// keeps its binding once closed.
+pub(crate) fn shown_workspaces(app: &AppHandle, closed: Option<&str>) -> Vec<WorkspaceId> {
+    let bound: Vec<(String, WorkspaceId)> = app
+        .state::<AppState>()
+        .window_workspaces
+        .lock()
+        .expect("window_workspaces poisoned")
+        .iter()
+        .map(|(label, shown)| (label.clone(), *shown))
+        .collect();
+    bound
+        .into_iter()
+        .filter(|(label, _)| Some(label.as_str()) != closed && app.get_window(label).is_some())
+        .map(|(_, shown)| shown)
+        .collect()
 }
 
 /// The container of the workspace a closed window showed, unless a window

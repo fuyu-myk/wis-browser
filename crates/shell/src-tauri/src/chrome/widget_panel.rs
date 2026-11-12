@@ -349,7 +349,6 @@ pub async fn open_widget_panel(
     }
 
     let (
-        workspace_id,
         container_id,
         ephemeral,
         privacy_mode,
@@ -379,7 +378,6 @@ pub async fn open_widget_panel(
         );
 
         (
-            ws_id,
             container.id,
             ephemeral,
             container.privacy_mode,
@@ -395,7 +393,7 @@ pub async fn open_widget_panel(
     #[cfg(target_os = "macos")]
     let _ = proxied;
     let proxy_port = state
-        .ensure_proxy_for(workspace_id)
+        .ensure_container_proxy(container_id)
         .await
         .map_err(wis_core::WisError::from)?;
     let proxy_url = format!("http://127.0.0.1:{proxy_port}")
@@ -534,7 +532,7 @@ pub async fn open_widget_panel(
 
     crate::protection::hardening::mark(
         &label,
-        crate::protection::hardening::wanted(&state, workspace_id).await,
+        crate::protection::hardening::wanted(&state, container_id).await,
     );
     crate::protection::uncloak::register(&state, &label, container_id);
     crate::protection::uncloak::opening_page(&state, &label, parsed.as_str());

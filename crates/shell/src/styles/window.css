@@ -7755,6 +7755,17 @@ body.motion-off .kb-wpanel-backdrop { animation-duration: 0s !important; }
   transform: translateX(0.5px);
 }
 .kb-ws-editpop .kb-iconpick { padding: 0; }
+.kb-ws-container {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.kb-ws-container-label {
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+.kb-ws-container .kb-select,
+.kb-ws-container select { width: 100%; max-width: none; }
 
 .kb-tabfolder-name {
   display: inline-flex;
