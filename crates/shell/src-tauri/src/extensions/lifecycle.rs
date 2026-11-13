@@ -25,11 +25,29 @@ pub(crate) fn tab_opened(
     }
 }
 
-/// Called on the main thread as a tab's webview is torn down.
+/// Called on the main thread as a tab's webview is torn down. The extension
+/// window it leaves empty closes too, unless a window shows its workspace.
 #[cfg(target_os = "macos")]
-pub(crate) fn tab_closed(label: &str) {
-    if host::supported() {
-        host::close_tab(label);
+pub(crate) fn tab_closed(app: &AppHandle, label: &str) {
+    if !host::supported() {
+        return;
+    }
+    let Some((container, workspace)) = host::close_tab(label) else {
+        return;
+    };
+    if !crate::chrome::multi_window::shown_workspaces(app, None).contains(&workspace) {
+        host::release_from(container, workspace);
+    }
+}
+
+/// Moves a tab's webview to the workspace's extension window.
+#[cfg(target_os = "macos")]
+pub(crate) fn tab_moved(app: &AppHandle, label: String, workspace: wis_core::WorkspaceId) {
+    if !host::LIVE.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    if let Err(err) = app.run_on_main_thread(move || host::move_tab(&label, workspace)) {
+        log::warn!("extensions missed a tab moving: {err}");
     }
 }
 

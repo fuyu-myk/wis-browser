@@ -32,6 +32,7 @@ import { PermissionSurface } from '@/features/page-prompts/PermissionSurface'
 import { ScreenshotRegionSurface } from '@/features/screenshot/ScreenshotRegionSurface'
 import { ScreenshotToastSurface } from '@/features/screenshot/ScreenshotToastSurface'
 import { ToastSurface } from '@/overlay/ToastSurface'
+import { ConfirmSurface } from '@/overlay/ConfirmSurface'
 import { UrlbarSuggestSurface } from '@/features/urlbar/UrlbarSuggestSurface'
 import { VaultMenuSurface } from '@/features/vault/surfaces/VaultMenuSurface'
 import { WidgetHeaderSurface } from '@/features/widgets/WidgetHeaderSurface'
@@ -76,6 +77,7 @@ export function OverlayRoot({ surface }: OverlayRootProps) {
   if (surface === 'screenshot-toast') return <ScreenshotToastSurface />
   if (surface === 'screenshot-region') return <ScreenshotRegionSurface />
   if (surface === 'toast') return <ToastSurface />
+  if (surface === 'confirm') return <ConfirmSurface />
   // eslint-disable-next-line no-console
   console.warn(`Unknown overlay surface: ${surface}`)
   return null

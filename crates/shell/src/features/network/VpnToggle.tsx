@@ -1,14 +1,17 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 
 import { commands } from '@/bindings/commands'
 import type { Container, Workspace } from '@/bindings/types'
+import { routeAsk } from '@/features/network/upstream'
+import { askConfirm } from '@/lib/confirm'
 import { cx } from '@/lib/cx'
 import { BROWSER_STATE_KEY } from '@/hooks/useBrowserState'
 
 interface VpnToggleProps {
   workspace: Workspace | null
   container: Container | null
+  sharing: Workspace[]
 }
 
 type Phase = 'idle' | 'connecting' | 'connected' | 'error'
@@ -22,12 +25,14 @@ type Phase = 'idle' | 'connecting' | 'connected' | 'error'
  * probe; while it's being set up it shows a spinner, and a failed connection is
  * shown distinctly rather than lit.
  */
-export function VpnToggle({ workspace, container }: VpnToggleProps) {
+export function VpnToggle({ workspace, container, sharing }: VpnToggleProps) {
   const qc = useQueryClient()
 
   const current = container?.upstream_proxy ?? null
   const enabled = current != null
   const upstreamKey = JSON.stringify(current)
+  const latestKeyRef = useRef(upstreamKey)
+  latestKeyRef.current = upstreamKey
   const manual = current?.kind === 'socks5'
   const [torAvailable, setTorAvailable] = useState(true)
 
@@ -62,11 +67,15 @@ export function VpnToggle({ workspace, container }: VpnToggleProps) {
 
   if (!workspace || !container) return null
 
-  const onClick = () => {
+  const onClick = async () => {
     if (manual || !torAvailable) return
+    const next = enabled ? null : { kind: 'tor' as const }
+    const ask = routeAsk(sharing, next)
+    if (ask && !(await askConfirm(ask))) return
+    if (latestKeyRef.current !== upstreamKey) return
     setPhase(enabled ? 'idle' : 'connecting') // optimistic; the effect reconfirms
     void commands
-      .setWorkspaceUpstream(workspace.id, enabled ? null : { kind: 'tor' })
+      .setWorkspaceUpstream(workspace.id, next)
       .catch(() => setPhase('error'))
       .finally(() => qc.invalidateQueries({ queryKey: BROWSER_STATE_KEY }))
   }
@@ -98,7 +107,7 @@ export function VpnToggle({ workspace, container }: VpnToggleProps) {
       aria-pressed={connected}
       title={label}
       disabled={connecting || manual || !torAvailable}
-      onClick={onClick}
+      onClick={() => void onClick()}
     >
       {connecting ? <span className="kb-vpn-spinner" aria-hidden /> : <ShieldIcon on={connected} />}
     </button>

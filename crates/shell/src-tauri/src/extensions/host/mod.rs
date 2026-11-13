@@ -1,35 +1,36 @@
 //! Each saved or private container's WebKit extension controller: its store
 //! and proxy, the installed extensions loaded into it, and a window with its
-//! tabs for each workspace in the container. A workspace's window lives as
-//! long as its OS window, and the host as long as one of them. Main thread
-//! only, like the WebKit objects it holds; no borrow of the host table is
-//! held across a call into WebKit, which may call the adapters back.
+//! tabs for each workspace in the container. Main thread only; no borrow of
+//! the host table is held across a call into WebKit.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use objc2_06::rc::Retained;
-use objc2_06::runtime::{AnyClass, AnyObject, ProtocolObject};
+use objc2_06::runtime::{AnyClass, ProtocolObject};
 use objc2_06::{MainThreadMarker, MainThreadOnly};
 use objc2_foundation::NSString;
 use objc2_web_kit::{
     WKWebExtension, WKWebExtensionContext, WKWebExtensionContextPermissionStatus,
-    WKWebExtensionController, WKWebExtensionControllerConfiguration, WKWebExtensionTab,
-    WKWebExtensionTabChangedProperties, WKWebExtensionWindow, WKWebView, WKWebViewConfiguration,
-    WKWebsiteDataStore,
+    WKWebExtensionController, WKWebExtensionControllerConfiguration, WKWebExtensionWindow,
+    WKWebViewConfiguration, WKWebsiteDataStore,
 };
 use tokio::sync::oneshot;
 use wis_core::{ContainerId, WorkspaceId};
 
-use super::adapters::{new_delegate, new_tab, new_window, HostDelegate, HostTab, HostWindow};
+use super::adapters::{new_delegate, new_window, HostDelegate, HostTab, HostWindow};
 use super::configuration::{container_store, persistent_configuration, route_through_proxy};
 use super::reading::load_extension;
 use super::window_order::WindowOrder;
-use super::TabChange;
+
+mod tabs;
+
+pub(super) use tabs::{
+    close_tab, move_tab, open_tab, selected_tab, set_active, tab_changed, workspace_of_tab,
+};
 
 /// Public from macOS 15.4; before that the class is missing.
 pub(super) fn supported() -> bool {
@@ -48,8 +49,6 @@ struct Shown {
 
 struct Host {
     generation: u64,
-    /// A private container's host: in-memory store and controller, and its
-    /// extensions may see private browsing.
     private: bool,
     controller: Retained<WKWebExtensionController>,
     _delegate: Retained<HostDelegate>,
@@ -65,8 +64,7 @@ struct Host {
 thread_local! {
     static HOSTS: RefCell<HashMap<ContainerId, Host>> = RefCell::new(HashMap::new());
     static GENERATION: Cell<u64> = const { Cell::new(0) };
-    /// Each container's extensions as the last change left them, newer than
-    /// any list a tab read before that change.
+    /// Each container's extensions as the last change left them.
     static LATEST: RefCell<Option<HashMap<ContainerId, Vec<String>>>> = const { RefCell::new(None) };
 }
 
@@ -82,14 +80,6 @@ pub(super) fn note_front(workspace: WorkspaceId) {
 
 fn refresh_live(hosts: &HashMap<ContainerId, Host>) {
     LIVE.store(!hosts.is_empty(), Ordering::Relaxed);
-}
-
-/// The tab to report as active: the wanted one once registered, else the
-/// first registered tab.
-fn selected<'a>(active: Option<&'a str>, labels: &[&'a str]) -> Option<&'a str> {
-    active
-        .filter(|a| labels.contains(a))
-        .or_else(|| labels.first().copied())
 }
 
 /// Reads a host while no borrow is held.
@@ -157,18 +147,6 @@ pub(super) fn contexts() -> Vec<(String, Retained<WKWebExtensionContext>)> {
             .values()
             .flat_map(|host| host.contexts.iter().map(|(id, c)| (id.clone(), c.clone())))
             .collect()
-    })
-}
-
-pub(super) fn selected_tab(
-    container: ContainerId,
-    workspace: WorkspaceId,
-) -> Option<Retained<HostTab>> {
-    with_host(container, |host| {
-        let shown = host.windows.get(&workspace)?;
-        let labels: Vec<&str> = shown.tabs.iter().map(|t| t.label()).collect();
-        let label = selected(shown.active.as_deref(), &labels)?;
-        shown.tabs.iter().find(|t| t.label() == label).cloned()
     })
 }
 
@@ -512,75 +490,6 @@ fn load_context(
     }
 }
 
-/// Tells the container's controller about a new tab's webview in the
-/// workspace's window.
-pub(super) fn open_tab(
-    container: ContainerId,
-    workspace: WorkspaceId,
-    label: String,
-    webview: *mut c_void,
-) {
-    let Some(mtm) = MainThreadMarker::new() else {
-        return;
-    };
-    // SAFETY: wry's live WKWebView for this tab, on the main thread.
-    let Some(webview) = (unsafe { Retained::retain(webview.cast::<WKWebView>()) }) else {
-        return;
-    };
-    let tab = new_tab(container, workspace, label.clone(), &webview, mtm);
-
-    let known = HOSTS.with_borrow_mut(|hosts| {
-        let host = hosts.get_mut(&container)?;
-        let controller = host.controller.clone();
-        let shown = host.windows.get_mut(&workspace)?;
-        shown.tabs.push(tab.clone());
-        let previous = if shown.wanted_active.as_deref() == Some(label.as_str()) {
-            let previous = shown.active.replace(label.clone());
-            Some(previous.and_then(|p| shown.tabs.iter().find(|t| t.label() == p).cloned()))
-        } else {
-            None
-        };
-        Some((controller, previous))
-    });
-    let Some((controller, activated)) = known else {
-        return;
-    };
-    let tab = ProtocolObject::from_ref(&*tab);
-    // SAFETY: main thread; the host keeps both tabs alive.
-    unsafe {
-        controller.didOpenTab(tab);
-        if let Some(previous) = activated {
-            controller.didActivateTab_previousActiveTab(
-                tab,
-                previous.as_deref().map(ProtocolObject::from_ref),
-            );
-        }
-    }
-}
-
-/// Tells the controller a tab's webview is gone.
-pub(super) fn close_tab(label: &str) {
-    let found = HOSTS.with_borrow_mut(|hosts| {
-        hosts.values_mut().find_map(|host| {
-            let shown = host
-                .windows
-                .values_mut()
-                .find(|shown| shown.tabs.iter().any(|t| t.label() == label))?;
-            let at = shown.tabs.iter().position(|t| t.label() == label)?;
-            let tab = shown.tabs.remove(at);
-            if shown.active.as_deref() == Some(label) {
-                shown.active = None;
-            }
-            Some((host.controller.clone(), tab))
-        })
-    });
-    let Some((controller, tab)) = found else {
-        return;
-    };
-    // SAFETY: main thread; `tab` is alive for the call.
-    unsafe { controller.didCloseTab_windowIsClosing(ProtocolObject::from_ref(&*tab), false) };
-}
-
 /// Tells WebKit a workspace's tabs closed while the host still lists their
 /// window, then that the window, by then empty, closed.
 fn notify_closed(
@@ -639,8 +548,7 @@ pub(super) fn release_from(container: ContainerId, workspace: WorkspaceId) {
     drop(ended);
 }
 
-/// Ends the container's host, as its pages' route changed: its extensions
-/// stop running.
+/// Ends the container's host, as its pages' route changed.
 pub(super) fn release_container(container: ContainerId) {
     let closing = HOSTS.with_borrow(|hosts| {
         let host = hosts.get(&container)?;
@@ -664,102 +572,4 @@ pub(super) fn release_container(container: ContainerId) {
         host
     });
     drop(ended);
-}
-
-/// The workspace whose window holds `tab`.
-pub(super) fn workspace_of_tab(
-    container: ContainerId,
-    tab: &ProtocolObject<dyn WKWebExtensionTab>,
-) -> Option<WorkspaceId> {
-    let tab: *const AnyObject = (tab as *const ProtocolObject<dyn WKWebExtensionTab>).cast();
-    with_host(container, |host| {
-        host.windows
-            .iter()
-            .find(|(_, shown)| {
-                shown
-                    .tabs
-                    .iter()
-                    .any(|t| std::ptr::eq(Retained::as_ptr(t).cast::<AnyObject>(), tab))
-            })
-            .map(|(workspace, _)| *workspace)
-    })
-}
-
-/// Tells the controller what changed about a tab, for `tabs.onUpdated`.
-pub(super) fn tab_changed(label: &str, change: TabChange) {
-    let properties = match change {
-        TabChange::Title => WKWebExtensionTabChangedProperties::Title,
-        TabChange::Started => {
-            WKWebExtensionTabChangedProperties::Loading | WKWebExtensionTabChangedProperties::URL
-        }
-        TabChange::Finished => WKWebExtensionTabChangedProperties::Loading,
-    };
-    let found = HOSTS.with_borrow(|hosts| {
-        hosts.values().find_map(|host| {
-            let tab = host
-                .windows
-                .values()
-                .find_map(|shown| shown.tabs.iter().find(|t| t.label() == label))?;
-            Some((host.controller.clone(), tab.clone()))
-        })
-    });
-    let Some((controller, tab)) = found else {
-        return;
-    };
-    // SAFETY: main thread; the tab is alive for the call.
-    unsafe {
-        controller.didChangeTabProperties_forTab(properties, ProtocolObject::from_ref(&*tab))
-    };
-}
-
-/// Records each workspace's active tab and tells its controller once that
-/// tab is registered.
-pub(super) fn set_active(actives: Vec<(WorkspaceId, Option<String>)>) {
-    for (workspace, label) in actives {
-        let change = HOSTS.with_borrow_mut(|hosts| {
-            let host = hosts
-                .values_mut()
-                .find(|host| host.windows.contains_key(&workspace))?;
-            let controller = host.controller.clone();
-            let shown = host.windows.get_mut(&workspace)?;
-            shown.wanted_active.clone_from(&label);
-            let label = label?;
-            let tab = shown.tabs.iter().find(|t| t.label() == label).cloned()?;
-            if shown.active.as_deref() == Some(label.as_str()) {
-                return None;
-            }
-            let previous = shown
-                .active
-                .replace(label)
-                .and_then(|p| shown.tabs.iter().find(|t| t.label() == p).cloned());
-            Some((controller, tab, previous))
-        });
-        let Some((controller, tab, previous)) = change else {
-            continue;
-        };
-        // SAFETY: main thread; both tabs are alive for the call.
-        unsafe {
-            controller.didActivateTab_previousActiveTab(
-                ProtocolObject::from_ref(&*tab),
-                previous.as_deref().map(ProtocolObject::from_ref),
-            );
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::selected;
-
-    #[test]
-    fn the_wanted_tab_is_active_once_registered() {
-        assert_eq!(selected(Some("tab-b"), &["tab-a", "tab-b"]), Some("tab-b"));
-    }
-
-    #[test]
-    fn an_unregistered_active_tab_falls_back_to_the_first() {
-        assert_eq!(selected(Some("tab-c"), &["tab-a", "tab-b"]), Some("tab-a"));
-        assert_eq!(selected(None, &["tab-a"]), Some("tab-a"));
-        assert_eq!(selected(Some("tab-a"), &[]), None);
-    }
 }

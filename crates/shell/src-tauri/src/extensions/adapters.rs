@@ -1,5 +1,7 @@
 //! The objects WebKit asks about a container's windows and their tabs.
 
+use std::cell::Cell;
+
 use block2_06::DynBlock;
 use objc2_06::rc::{Retained, Weak};
 use objc2_06::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
@@ -17,7 +19,7 @@ use super::prompts::{ask, Asked, Done};
 
 pub(super) struct TabIvars {
     container: ContainerId,
-    workspace: WorkspaceId,
+    workspace: Cell<WorkspaceId>,
     label: String,
     webview: Weak<WKWebView>,
 }
@@ -52,13 +54,13 @@ define_class!(
             _context: &WKWebExtensionContext,
         ) -> Option<Retained<ProtocolObject<dyn WKWebExtensionWindow>>> {
             let ivars = self.ivars();
-            window_of(ivars.container, ivars.workspace)
+            window_of(ivars.container, ivars.workspace.get())
         }
 
         #[unsafe(method(isSelectedForWebExtensionContext:))]
         fn is_selected(&self, _context: &WKWebExtensionContext) -> bool {
             let ivars = self.ivars();
-            selected_tab(ivars.container, ivars.workspace)
+            selected_tab(ivars.container, ivars.workspace.get())
                 .is_some_and(|tab| tab.label() == self.label())
         }
 
@@ -86,6 +88,11 @@ impl HostTab {
 
     pub(super) fn label(&self) -> &str {
         &self.ivars().label
+    }
+
+    /// Moves the tab to the workspace's window.
+    pub(super) fn set_workspace(&self, workspace: WorkspaceId) {
+        self.ivars().workspace.set(workspace);
     }
 }
 
@@ -260,7 +267,7 @@ pub(super) fn new_tab(
 ) -> Retained<HostTab> {
     let this = HostTab::alloc(mtm).set_ivars(TabIvars {
         container,
-        workspace,
+        workspace: Cell::new(workspace),
         label,
         webview: Weak::from_retained(webview),
     });

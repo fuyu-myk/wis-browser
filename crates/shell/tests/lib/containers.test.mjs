@@ -3,7 +3,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { containerOf, linkableContainers } from '../../src/features/workspaces/lib/containers.ts'
+import {
+  containerOf,
+  linkableContainers,
+  sharingWith,
+} from '../../src/features/workspaces/lib/containers.ts'
 
 const global = { id: 'g', name: 'Global', kind: 'global', privacy_mode: 'balanced', upstream_proxy: null, lockdown: false }
 const own = { id: 'c1', name: 'Work', kind: 'regular', privacy_mode: 'strict', upstream_proxy: { kind: 'tor' }, lockdown: true }
@@ -28,4 +32,18 @@ test('a workspace links only to saved containers, Global first', () => {
   const secret = { ...own, id: 'p1', name: 'Private', kind: 'private' }
   assert.deepEqual(linkableContainers({ ...state, containers: [global, secret, own] }), [global, own])
   assert.deepEqual(linkableContainers(undefined), [])
+})
+
+test('the workspaces sharing a container are the others linked to it', () => {
+  const linked = {
+    workspaces: [
+      { id: 'w1', name: 'Home', container_id: 'g' },
+      { id: 'w2', name: 'Work', container_id: 'g' },
+      { id: 'w3', name: 'Own', container_id: 'c1' },
+    ],
+  }
+  assert.deepEqual(sharingWith(linked, 'w1').map((w) => w.name), ['Work'])
+  assert.deepEqual(sharingWith(linked, 'w3'), [])
+  assert.deepEqual(sharingWith(linked, 'nope'), [])
+  assert.deepEqual(sharingWith(undefined, 'w1'), [])
 })

@@ -10,6 +10,7 @@ type NsPageLoadFailure = (i64, String, Option<Vec<u8>>, Option<String>);
 pub async fn create_tab_webview(
     app: AppHandle,
     state: State<'_, AppState>,
+    caller: tauri::Window,
     window_label: String,
     label: String,
     url: String,
@@ -21,11 +22,29 @@ pub async fn create_tab_webview(
     height: f64,
     restore_state: Option<String>,
 ) -> WisResult<()> {
+    if caller.label() != window_label {
+        return Err(WisError::InvalidInput {
+            message: "a window builds tabs only for itself".into(),
+        });
+    }
+
     let window = app
         .get_window(&window_label)
         .ok_or_else(|| WisError::InvalidInput {
             message: format!("no window labelled {window_label}"),
         })?;
+
+    if let Some(held) = app.webviews().get(&label).cloned() {
+        let workspace = state.browser.lock().await.tab(tab_id)?.workspace_id;
+        let shows_tab = state.window_workspace(&window_label) == Some(workspace);
+        let bounds = (x, y, width, height);
+        let handed =
+            crate::tabs::handover::hand_over(&app, held, tab_id, window.clone(), shows_tab, bounds)
+                .await?;
+        if let crate::tabs::handover::Handover::Kept = handed {
+            return Ok(());
+        }
+    }
 
     let parsed = Url::parse(&url).map_err(|_| WisError::InvalidUrl { url: url.clone() })?;
     // A canvas tab loads its bundled page and may read its workspace's canvases.
@@ -244,10 +263,14 @@ pub async fn create_tab_webview(
             if canvas_tab {
                 return true;
             }
-            if local_off
-                && crate::protection::local_block::refuses(&app_for_nav, &window_for_nav, url)
-            {
-                return false;
+            if local_off {
+                let window = app_for_nav
+                    .get_webview(&label_for_nav)
+                    .map(|w| w.window().label().to_owned())
+                    .unwrap_or_else(|| window_for_nav.clone());
+                if crate::protection::local_block::refuses(&app_for_nav, &window, url) {
+                    return false;
+                }
             }
 
             if crate::system::app_launch::should_intercept(url) {
@@ -1000,23 +1023,17 @@ pub(crate) fn sweep_ephemeral_webview_data(app: &AppHandle) {
 /// content process exits (see `webview_close`); the JS `Webview.close` alone
 /// leaks it on macOS. Tab labels only: widget panels and peek tear down
 /// through their own commands. A missing webview is a silent no-op.
+/// A call from a window that no longer holds the webview is ignored.
 #[tauri::command]
-pub async fn close_tab_webview(app: AppHandle, label: String) -> WisResult<()> {
-    if !label.starts_with("tab-") {
-        return Err(WisError::InvalidInput {
-            message: "close_tab_webview expects a tab webview label".into(),
-        });
-    }
-
-    let Some(webview) = app.webviews().get(&label).cloned() else {
+pub async fn close_tab_webview(
+    app: AppHandle,
+    window: tauri::Window,
+    label: String,
+) -> WisResult<()> {
+    let Some(webview) = crate::tabs::handover::tab_webview(&app, &label)? else {
         return Ok(());
     };
-
-    destroy_tab_webview(&app, &webview).map_err(|err| WisError::InvalidInput {
-        message: format!("close webview failed: {err}"),
-    })?;
-
-    Ok(())
+    crate::tabs::handover::close_held(&app, webview, window.label().to_owned()).await
 }
 
 /// Attaches the lists the tab's configuration did not take, or the current
@@ -1065,19 +1082,23 @@ pub(crate) fn destroy_tab_webview(app: &AppHandle, webview: &tauri::Webview) -> 
 
 /// Set a tab webview's position and size in a single IPC round-trip, applying
 /// both atomically. Resolving the webview is best-effort: a not-yet-created webview is
-/// a silent no-op.
+/// a silent no-op, as is a call from a window that no longer holds it.
 #[tauri::command]
 pub async fn set_tab_webview_bounds(
     app: AppHandle,
+    window: tauri::Window,
     label: String,
     x: f64,
     y: f64,
     width: f64,
     height: f64,
 ) -> WisResult<()> {
-    let Some(webview) = app.webviews().get(&label).cloned() else {
+    let Some(webview) = crate::tabs::handover::tab_webview(&app, &label)? else {
         return Ok(());
     };
+    if !crate::tabs::handover::held_by(&app, &webview, window.label()) {
+        return Ok(());
+    }
     if crate::chrome::pane_container::set_bounds(&webview, x, y, width, height) {
         return Ok(());
     }

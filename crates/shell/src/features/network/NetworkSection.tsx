@@ -1,7 +1,8 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 
 import { commands } from '@/bindings/commands'
+import { askConfirm } from '@/lib/confirm'
 import { cx } from '@/lib/cx'
 import { errorMessage } from '@/lib/errors'
 import type { Container, UserSettings, Workspace } from '@/bindings/types'
@@ -12,6 +13,7 @@ import {
   DEFAULT_SOCKS5_PORT,
   proxyHostProblem,
   proxyPortProblem,
+  routeAsk,
   upstreamMode,
   type UpstreamMode,
 } from '@/features/network/upstream'
@@ -36,14 +38,17 @@ type ProbeStatus =
 interface NetworkSectionProps {
   workspace: Workspace | undefined
   container: Container | undefined
+  sharing: Workspace[]
   settings: UserSettings
 }
 
-export function NetworkSection({ workspace, container, settings }: NetworkSectionProps) {
+export function NetworkSection({ workspace, container, sharing, settings }: NetworkSectionProps) {
   const qc = useQueryClient()
   const current = container?.upstream_proxy ?? null
   const on = current != null
   const upstreamKey = JSON.stringify(current ?? null)
+  const latestKeyRef = useRef(upstreamKey)
+  latestKeyRef.current = upstreamKey
   const [status, setStatus] = useState<ProbeStatus>({ kind: 'idle' })
   /** Result of the lookup made right after a provider change. */
   const [dns, setDns] = useState<ProbeStatus>({ kind: 'idle' })
@@ -120,9 +125,13 @@ export function NetworkSection({ workspace, container, settings }: NetworkSectio
       .finally(() => qc.invalidateQueries({ queryKey: BROWSER_STATE_KEY }))
   }
 
-  const apply = (next: Container['upstream_proxy']) => {
-    if (!workspace) return
-    if (JSON.stringify(next ?? null) === upstreamKey) return
+  /** Applies the route, asking first when the container is shared. False when declined. */
+  const apply = async (next: Container['upstream_proxy']): Promise<boolean> => {
+    if (!workspace || !container) return false
+    if (JSON.stringify(next ?? null) === upstreamKey) return true
+    const ask = routeAsk(sharing, next)
+    if (ask && !(await askConfirm(ask))) return false
+    if (latestKeyRef.current !== upstreamKey) return false
     setApplyError(null)
     if (next !== null) setStatus({ kind: 'connecting' }) // optimistic
     void commands
@@ -137,12 +146,16 @@ export function NetworkSection({ workspace, container, settings }: NetworkSectio
         },
       )
       .finally(() => qc.invalidateQueries({ queryKey: BROWSER_STATE_KEY }))
+    return true
   }
 
   const chooseRoute = (next: UpstreamMode) => {
+    const wasOpen = manualOpen
     setManualOpen(next === 'socks5')
     if (next === 'socks5') return
-    apply(next === 'tor' ? { kind: 'tor' } : null)
+    void apply(next === 'tor' ? { kind: 'tor' } : null).then((applied) => {
+      if (!applied) setManualOpen(wasOpen)
+    })
   }
   const showManual = manualOpen || mode === 'socks5'
   /** SOCKS5 is selected but nothing routes through it yet. */
@@ -153,7 +166,7 @@ export function NetworkSection({ workspace, container, settings }: NetworkSectio
   const manualProblem = hostProblem ?? portProblem
   const applyManual = () => {
     if (manualProblem !== null) return
-    apply({ kind: 'socks5', host: hostDraft.trim(), port: Number.parseInt(portDraft, 10) })
+    void apply({ kind: 'socks5', host: hostDraft.trim(), port: Number.parseInt(portDraft, 10) })
   }
 
   const provider = dohProviderFor(settings.doh_resolver)

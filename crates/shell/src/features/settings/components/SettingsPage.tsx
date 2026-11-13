@@ -49,7 +49,7 @@ import { SettingsSearch } from '@/features/settings/components/SettingsSearch'
 import { scrollBehavior } from '@/lib/motion'
 import { firstStop } from '@/lib/tabFocus'
 import { usePinnedTitle } from '@/features/settings/hooks/usePinnedTitle'
-import { containerOf } from '@/features/workspaces/lib/containers'
+import { containerOf, sharingWith } from '@/features/workspaces/lib/containers'
 
 interface NavSection {
   id: string
@@ -278,6 +278,7 @@ export function SettingsPage({ tabId }: { tabId: TabId }) {
           <NetworkSection
             workspace={activeWorkspace}
             container={activeContainer}
+            sharing={sharingWith(state, activeWorkspace?.id)}
             settings={settings}
           />
           <CompatibilitySection

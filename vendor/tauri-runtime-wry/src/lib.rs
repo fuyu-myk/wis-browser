@@ -1672,17 +1672,17 @@ impl<T: UserEvent> WebviewDispatch<T> for WryWebviewDispatcher<T> {
   }
 
   fn reparent(&self, window_id: WindowId) -> Result<()> {
-    let mut current_window_id = self.window_id.lock().unwrap();
+    let current_window_id = *self.window_id.lock().unwrap();
     let (tx, rx) = channel();
     self.context.send_user_message(Message::Webview(
-      *current_window_id,
+      current_window_id,
       self.webview_id,
       WebviewMessage::Reparent(window_id, tx),
     ))?;
 
-    rx.recv().unwrap()?;
+    rx.recv().map_err(|_| Error::FailedToReceiveMessage)??;
 
-    *current_window_id = window_id;
+    *self.window_id.lock().unwrap() = window_id;
     Ok(())
   }
 
@@ -3598,20 +3598,24 @@ fn handle_user_message<T: UserEvent>(
             .map(|webview_index| w.webviews.remove(webview_index))
         });
 
-        if let Some(webview) = webview_handle {
-          if let Some((Some(new_parent_window), new_parent_window_webviews)) = windows
-            .0
-            .borrow_mut()
-            .get_mut(&new_parent_window_id)
-            .map(|w| (w.inner.clone(), &mut w.webviews))
-          {
+        let Some(webview) = webview_handle else {
+          let _ = tx.send(Err(Error::FailedToSendMessage));
+          return;
+        };
+        let new_parent = windows
+          .0
+          .borrow()
+          .get(&new_parent_window_id)
+          .and_then(|w| w.inner.clone());
+        let reparent_result = match new_parent {
+          Some(new_parent_window) => {
             #[cfg(target_os = "macos")]
-            let reparent_result = {
+            let moved = {
               use wry::WebViewExtMacOS;
               webview.inner.reparent(new_parent_window.ns_window() as _)
             };
             #[cfg(windows)]
-            let reparent_result = { webview.inner.reparent(new_parent_window.hwnd()) };
+            let moved = { webview.inner.reparent(new_parent_window.hwnd()) };
 
             #[cfg(any(
               target_os = "linux",
@@ -3620,28 +3624,33 @@ fn handle_user_message<T: UserEvent>(
               target_os = "netbsd",
               target_os = "openbsd"
             ))]
-            let reparent_result = {
+            let moved = {
               if let Some(container) = new_parent_window.default_vbox() {
                 webview.inner.reparent(container)
               } else {
                 Err(wry::Error::MessageSender)
               }
             };
-
-            match reparent_result {
-              Ok(_) => {
-                new_parent_window_webviews.push(webview);
-                tx.send(Ok(())).unwrap();
-              }
-              Err(e) => {
-                log::error!("failed to reparent webview: {e}");
-                tx.send(Err(Error::FailedToSendMessage)).unwrap();
-              }
-            }
+            moved
           }
-        } else {
-          tx.send(Err(Error::FailedToSendMessage)).unwrap();
+          None => Err(wry::Error::MessageSender),
+        };
+
+        let home = match &reparent_result {
+          Ok(_) => new_parent_window_id,
+          Err(e) => {
+            log::error!("failed to reparent webview: {e}");
+            window_id
+          }
+        };
+        if let Some(w) = windows.0.borrow_mut().get_mut(&home) {
+          w.webviews.push(webview);
         }
+        let _ = tx.send(
+          reparent_result
+            .map(|_| ())
+            .map_err(|_| Error::FailedToSendMessage),
+        );
 
         return;
       }

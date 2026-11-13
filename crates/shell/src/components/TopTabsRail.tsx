@@ -10,7 +10,7 @@ import { DownloadsButton } from '@/features/downloads/DownloadsButton'
 import { VpnToggle } from '@/features/network/VpnToggle'
 import { WidgetDock } from '@/features/widgets/WidgetDock'
 import { WorkspacePill } from '@/features/workspaces/components/WorkspacePill'
-import { containerOf } from '@/features/workspaces/lib/containers'
+import { containerOf, sharingWith } from '@/features/workspaces/lib/containers'
 
 interface TopTabsRailProps {
   state: BrowserState
@@ -77,6 +77,7 @@ export function TopTabsRail({
         <VpnToggle
           workspace={activeWorkspace}
           container={containerOf(state, activeWorkspace?.id) ?? null}
+          sharing={sharingWith(state, activeWorkspace?.id)}
         />
         {aiAvailable && (
           <button

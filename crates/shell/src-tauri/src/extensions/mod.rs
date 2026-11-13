@@ -35,7 +35,7 @@ mod window_order;
 #[cfg(target_os = "macos")]
 pub(crate) use lifecycle::{
     changed_active_tabs, focus, leave, release, release_container, sync_active, tab_changed,
-    tab_closed, tab_opened, TabChange,
+    tab_closed, tab_moved, tab_opened, TabChange,
 };
 pub mod updates;
 

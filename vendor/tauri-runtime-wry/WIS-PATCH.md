@@ -1,7 +1,7 @@
 # Vendored tauri-runtime-wry 2.12.3 (patched)
 
 Verbatim copy of tauri-runtime-wry 2.12.3 from crates.io, applied via
-`[patch.crates-io]` in the workspace `Cargo.toml`, with three patches.
+`[patch.crates-io]` in the workspace `Cargo.toml`, with four patches.
 
 One addition beyond the verbatim crate: a `rustfmt.toml` (copied from the
 sibling vendored wry). The published crate ships none, so without it a
@@ -62,3 +62,20 @@ contexts for the app's lifetime (tauri#14626), so the embedder clears the
 shared context's data when it is done with it.
 
 - `src/lib.rs`: the vacant arm of `create_webview`'s context lookup.
+
+## Fourth patch: reparenting never holds the webview's window lock or panics (Wis-original)
+
+`WryWebviewDispatcher::reparent` held the webview's `window_id` lock while it
+waited for the main thread, and every other dispatch to that webview takes the
+same lock, the main thread's own included, so a main thread dispatching to the
+webview first hung the app. The handler also dropped the webview, without an
+answer, when the new window had gone, and the waiting side's `unwrap` then
+aborted a release build.
+
+- `src/lib.rs`, `reparent`: the window id is copied out of the lock, a lost
+  answer is `FailedToReceiveMessage`, and the new id is stored after success.
+- `src/lib.rs`, the `Reparent` handler: it always answers, and a failed move
+  (missing window or wry error) lists the webview in its old window again.
+
+Removal checklist: upstream releases the lock before waiting and answers every
+reparent -> drop these hunks.

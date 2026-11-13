@@ -606,6 +606,7 @@ pub fn run() {
             data::downloads::open_download,
             data::downloads::reveal_download,
             tabs::interaction_state::tab_interaction_state,
+            tabs::handover::set_tab_webview_shown,
             tabs::session::persist_tab_session,
             pages::find::tab_find_string,
             pages::find::tab_find_clear,

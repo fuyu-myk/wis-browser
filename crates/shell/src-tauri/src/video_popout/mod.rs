@@ -255,6 +255,41 @@ pub async fn close_video_popout(
     Ok(())
 }
 
+/// The window `label`'s tab folds back into while it floats in the popout.
+pub fn origin_of(app: &AppHandle, label: &str) -> Option<String> {
+    let state = app.state::<AppState>();
+    let guard = state.video_popout.lock().expect("video_popout poisoned");
+    guard
+        .active
+        .as_ref()
+        .filter(|a| a.label == label)
+        .map(|a| a.origin_window.clone())
+}
+
+/// Folds `label`'s tab back in, or stops it from popping out, as its webview
+/// moves to another window.
+#[cfg(target_os = "macos")]
+pub fn fold(app: &AppHandle, label: &str) {
+    let (pending, active) = {
+        let state = app.state::<AppState>();
+        let mut guard = state.video_popout.lock().expect("video_popout poisoned");
+        let pending = guard.pending.as_ref().is_some_and(|p| p.label == label);
+        if pending {
+            guard.pending = None;
+        }
+        let active = guard.active.as_ref().is_some_and(|a| a.label == label);
+        (pending, active)
+    };
+    if pending {
+        if let Some(webview) = app.webviews().get(label).cloned() {
+            let _ = crate::platform::content_world::eval(&webview, EXIT_EVAL);
+        }
+    }
+    if active {
+        imp::close_and_notify(app, label, true);
+    }
+}
+
 /// A real navigation in a popped-out tab destroys the page (and its pinned
 /// video) under the player; restore the tab to a plain hidden webview.
 /// Called from the tab webview's page-load hook; no-op for other tabs.

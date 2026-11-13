@@ -24,7 +24,7 @@ This guide elaborates on WIS.md. If anything here conflicts, WIS.md wins.
 
 ## Tor
 
-- `TorProxy` (`crates/network/src/tor.rs:21`) runs a built-in Tor client (`arti-client`) and exposes it as a loopback SOCKS5 endpoint (`TorProxy::port`, `tor.rs:73`). It is behind the `tor` cargo feature, which is **on by default**; build `--no-default-features` to omit it. The shell holds a single lazy `tor_proxy` on `AppState`; the sidebar/top-tabs VPN toggle flips a workspace's `UpstreamProxy` to `Tor` and reloads its tabs to re-route. The toggle icon lights only when connected and shows a connecting state.
+- `TorProxy` (`crates/network/src/tor.rs:21`) runs a built-in Tor client (`arti-client`) and exposes it as a loopback SOCKS5 endpoint (`TorProxy::port`, `tor.rs:73`). It is behind the `tor` cargo feature, which is **on by default**; build `--no-default-features` to omit it. The shell holds a single lazy `tor_proxy` on `AppState`; the sidebar/top-tabs VPN toggle flips a workspace's container's `UpstreamProxy` to `Tor` and reloads its tabs to re-route. When other workspaces share the container, it and Settings > Network ask first (`routeAsk`, through the `confirm` overlay, `lib/confirm.ts`). The toggle icon lights only when connected and shows a connecting state.
 
 ## Lockdown Mode and fingerprinting protection
 

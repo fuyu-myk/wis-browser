@@ -530,11 +530,12 @@ pub async fn move_tab_to_new_window(
 }
 
 /// Move a tab into an existing workspace.
-/// Like the new-window detach, the tab is recreated in the target (a fresh id,
-/// so there is never a cross-window `tab-*` label clash) and its live session is
-/// carried across via the captured interaction state. Refuses to move a private
-/// tab into a persistent workspace (that would persist private content); the
-/// menu only offers persistent targets.
+///
+/// Within its container the tab itself moves, keeping its live page; a window
+/// showing the target takes its webview over when it shows the tab. Into
+/// another container (and for canvas tabs) the tab is recreated in the target
+/// with a fresh id, its session carried across via the captured interaction
+/// state. Refuses to move a private tab into a persistent workspace.
 #[tauri::command]
 pub async fn move_tab_to_workspace(
     app: AppHandle,
@@ -542,12 +543,36 @@ pub async fn move_tab_to_workspace(
     tab_id: TabId,
     workspace_id: WorkspaceId,
 ) -> WisResult<()> {
-    let captured = crate::tabs::interaction_state::read_async(
-        app.webviews()
-            .get(&format!("tab-{}", tab_id.as_uuid()))
-            .cloned(),
-    )
-    .await;
+    let label = format!("tab-{}", tab_id.as_uuid());
+    let live = {
+        let browser = state.browser.lock().await;
+        let tab = browser.tab(tab_id)?;
+        if tab.workspace_id == workspace_id {
+            return Ok(());
+        }
+
+        !crate::canvas::page::is_canvas_url(&tab.url)
+            && browser.container_of(tab.workspace_id)?.id == browser.container_of(workspace_id)?.id
+    };
+    if live {
+        let moved = mutate_unit(&app, &state, |s| {
+            s.with_tab_moved_within_container(tab_id, workspace_id)
+        })
+        .await;
+        match moved {
+            Ok(()) => {
+                #[cfg(target_os = "macos")]
+                crate::extensions::tab_moved(&app, label, workspace_id);
+                return Ok(());
+            }
+            // Relinked to another container meanwhile.
+            Err(WisError::InvalidInput { .. }) => {}
+            Err(err) => return Err(err),
+        }
+    }
+
+    let captured =
+        crate::tabs::interaction_state::read_async(app.webviews().get(&label).cloned()).await;
 
     let url = {
         let browser = state.browser.lock().await;

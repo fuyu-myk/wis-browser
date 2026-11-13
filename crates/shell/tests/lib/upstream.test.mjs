@@ -7,6 +7,7 @@ import {
   DEFAULT_SOCKS5_PORT,
   proxyHostProblem,
   proxyPortProblem,
+  routeAsk,
   upstreamMode,
 } from '../../src/features/network/upstream.ts'
 
@@ -102,5 +103,41 @@ describe('proxy port', () => {
     for (const port of ['0', '65536', '99999999999999999999']) {
       assert.equal(proxyPortProblem(port), 'The port must be between 1 and 65535.', port)
     }
+  })
+})
+
+describe('asking before a shared container changes route', () => {
+  const routes = ' will apply to all workspaces sharing this container.'
+
+  test('a container no other workspace shares changes without asking', () => {
+    assert.equal(routeAsk([], { kind: 'tor' }), null)
+  })
+
+  test('one other workspace is named, with the route it takes', () => {
+    assert.deepEqual(routeAsk([{ name: 'Work' }], { kind: 'tor' }), {
+      title: 'Route this container through Tor?',
+      message:
+        'The workspace “Work” shares the same container as this workspace. Routing this container through Tor' +
+        routes,
+      confirmLabel: 'Route through Tor',
+    })
+  })
+
+  test('several are listed, and leaving Tor routes them directly', () => {
+    const ask = routeAsk([{ name: 'Home' }, { name: 'Work' }, { name: 'News' }], null)
+    assert.equal(ask?.title, 'Route this container directly?')
+    assert.equal(
+      ask?.message,
+      'The workspaces “Home”, “Work” and “News” share the same container as this workspace. Routing this container directly' +
+        routes,
+    )
+    assert.equal(ask?.confirmLabel, 'Route directly')
+  })
+
+  test('a SOCKS5 route is named as one', () => {
+    const ask = routeAsk([{ name: 'Work' }], { kind: 'socks5', host: '127.0.0.1', port: 9050 })
+    assert.equal(ask?.title, 'Route this container through a SOCKS5 proxy?')
+    assert.match(ask?.message ?? '', /Routing this container through a SOCKS5 proxy will apply/)
+    assert.equal(ask?.confirmLabel, 'Route through SOCKS5')
   })
 })

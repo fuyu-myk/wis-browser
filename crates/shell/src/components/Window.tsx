@@ -23,6 +23,7 @@ import { useTabHoverPreview } from '@/features/tabs/hooks/useTabHoverPreview'
 import { useScreenshotToastOverlay } from '@/features/screenshot/useScreenshotToastOverlay'
 import { useScreenshotRegionOverlay } from '@/features/screenshot/useScreenshotRegionOverlay'
 import { useToastOverlay } from '@/hooks/useToastOverlay'
+import { useConfirmOverlay } from '@/hooks/useConfirmOverlay'
 import { useKeyActions } from '@/features/keyboard/useKeyActions'
 import { useKeybindCapture } from '@/hooks/useKeybindCapture'
 import { useNavigateOrCreateTab } from '@/hooks/useNavigateOrCreateTab'
@@ -71,6 +72,7 @@ export function Window({ state, settings }: WindowProps) {
   useScreenshotToastOverlay()
   useScreenshotRegionOverlay()
   useToastOverlay()
+  useConfirmOverlay()
 
   const layoutClass = `layout-${settings.layout.replace('_', '-')}`
   const isSidebar = settings.layout !== 'top_tabs'

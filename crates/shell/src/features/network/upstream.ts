@@ -5,7 +5,7 @@
  * round trip, not to be trusted in its place.
  */
 
-import type { UpstreamProxy } from '@/bindings/types'
+import type { UpstreamProxy, Workspace } from '@/bindings/types'
 
 /** How a workspace reaches the network. */
 export type UpstreamMode = 'off' | 'tor' | 'socks5'
@@ -48,4 +48,33 @@ export function proxyPortProblem(port: string): string | null {
   const parsed = Number.parseInt(value, 10)
   if (parsed < 1 || parsed > 65535) return 'The port must be between 1 and 65535.'
   return null
+}
+
+/** What to ask before a route change reaches other workspaces. */
+export interface RouteAsk {
+  title: string
+  message: string
+  confirmLabel: string
+}
+
+/** The question to ask before `next` becomes the route of a container the
+ *  `others` share, or null when no other workspace uses it. */
+export function routeAsk(
+  others: ReadonlyArray<Pick<Workspace, 'name'>>,
+  next: UpstreamProxy | null,
+): RouteAsk | null {
+  if (others.length === 0) return null
+  const mode = upstreamMode(next)
+  const how =
+    mode === 'tor' ? 'through Tor' : mode === 'socks5' ? 'through a SOCKS5 proxy' : 'directly'
+  const names = new Intl.ListFormat('en-GB', { type: 'conjunction' }).format(
+    others.map((w) => `\u201c${w.name}\u201d`),
+  )
+  const sharers =
+    others.length === 1 ? `The workspace ${names} shares` : `The workspaces ${names} share`
+  return {
+    title: `Route this container ${how}?`,
+    message: `${sharers} the same container as this workspace. Routing this container ${how} will apply to all workspaces sharing this container.`,
+    confirmLabel: mode === 'socks5' ? 'Route through SOCKS5' : `Route ${how}`,
+  }
 }

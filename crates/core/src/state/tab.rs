@@ -203,6 +203,57 @@ impl BrowserState {
         .with_tab_closed(id)
     }
 
+    /// Moves a tab to another workspace in its container, keeping its live page.
+    /// It arrives loose and unpinned, as the active tab.
+    pub fn with_tab_moved_within_container(&self, id: TabId, to: WorkspaceId) -> WisResult<Self> {
+        let tab = self.tab(id)?;
+        let from = tab.workspace_id;
+        if self.container_of(from)?.id != self.container_of(to)?.id {
+            return Err(WisError::InvalidInput {
+                message: "a tab keeps its page only within its container".to_owned(),
+            });
+        }
+        if from == to {
+            return Ok(self.clone());
+        }
+
+        let moved = Tab {
+            workspace_id: to,
+            ..tab.with_pinned(false).with_folder(None)
+        };
+        let tabs: Vec<Tab> = self
+            .tabs
+            .iter()
+            .map(|t| if t.id == id { moved.clone() } else { t.clone() })
+            .collect();
+        let workspaces: Vec<Workspace> = self
+            .workspaces
+            .iter()
+            .map(|w| {
+                if w.id == from {
+                    let next = w.with_tab_removed(id).with_pane_after_removed(id);
+                    if w.active_tab_id == Some(id) {
+                        next.with_selected_folder_of_active(&tabs)
+                    } else {
+                        next
+                    }
+                } else if w.id == to {
+                    w.with_tab_appended(id)
+                        .with_focused_tab(id)
+                        .with_selected_folder(None)
+                } else {
+                    w.clone()
+                }
+            })
+            .collect();
+
+        Ok(Self {
+            workspaces,
+            tabs,
+            ..self.clone()
+        })
+    }
+
     pub fn with_tab_order(&self, workspace_id: WorkspaceId, order: Vec<TabId>) -> WisResult<Self> {
         let workspace = self.workspace(workspace_id)?;
 
@@ -482,5 +533,111 @@ impl BrowserState {
             tabs,
             ..self.clone()
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Home and Work, both linked to Global, with two tabs in Home.
+    fn shared() -> (BrowserState, WorkspaceId, WorkspaceId, TabId, TabId) {
+        let (state, work) =
+            BrowserState::new_with_defaults().with_new_workspace("Work".into(), AccentColor::Mint);
+        let home = state.workspaces[0].id;
+        let state = state
+            .with_workspace_container(home, GLOBAL_CONTAINER_ID)
+            .and_then(|s| s.with_workspace_container(work.id, GLOBAL_CONTAINER_ID))
+            .expect("linked");
+        let (state, kept) = state.with_new_tab(home, "https://a.example/").expect("a");
+        let (state, moved) = state.with_new_tab(home, "https://b.example/").expect("b");
+        (state, home, work.id, kept.id, moved.id)
+    }
+
+    #[test]
+    fn a_tab_moved_within_its_container_keeps_its_page() {
+        let (state, home, work, kept, moved) = shared();
+        let (state, _) = state.with_tab_pinned(moved, true).expect("pinned");
+        let before = state.tab(moved).expect("tab").clone();
+
+        let state = state
+            .with_tab_moved_within_container(moved, work)
+            .expect("moved");
+
+        let tab = state.tab(moved).expect("same tab");
+        assert_eq!(tab.workspace_id, work);
+        assert_eq!((&tab.url, &tab.title), (&before.url, &before.title));
+        assert!(!tab.pinned && tab.folder_id.is_none(), "arrives loose");
+        let from = state.workspace(home).expect("home");
+        assert!(!from.tab_order.contains(&moved) && !from.pinned_tab_ids.contains(&moved));
+        assert_eq!(from.active_tab_id, Some(kept));
+        let to = state.workspace(work).expect("work");
+        assert_eq!(to.tab_order.last(), Some(&moved));
+        assert_eq!(to.active_tab_id, Some(moved));
+        assert!(state.invariant_violations().is_empty());
+    }
+
+    #[test]
+    fn a_tab_moved_out_of_a_split_or_folder_leaves_both_behind() {
+        let (state, home, work, kept, moved) = shared();
+        let (state, folder) = state
+            .with_new_tab_folder(home, "Reading".into(), AccentColor::Mint)
+            .expect("folder");
+        let state = state
+            .with_tab_assigned_folder(moved, Some(folder.id))
+            .and_then(|s| s.with_pane_split_with(home, kept, SplitDir::Horizontal, false, moved))
+            .and_then(|s| s.with_tab_moved_within_container(moved, work))
+            .expect("moved");
+
+        let from = state.workspace(home).expect("home");
+        assert!(from
+            .pane_tree
+            .as_ref()
+            .is_none_or(|tree| !tree.contains(moved)));
+        assert_eq!(from.active_tab_id, Some(kept));
+        assert_ne!(from.selected_folder_id, Some(folder.id));
+        assert_eq!(
+            state.workspace(work).expect("work").selected_folder_id,
+            None
+        );
+        assert!(state.invariant_violations().is_empty());
+    }
+
+    #[test]
+    fn a_tab_moved_into_a_split_takes_the_focused_pane() {
+        let (state, _, work, _, moved) = shared();
+        let (state, first) = state.with_new_tab(work, "https://c.example/").expect("c");
+        let (state, second) = state
+            .with_pane_split(work, SplitDir::Horizontal, false, "https://d.example/")
+            .expect("split");
+
+        let state = state
+            .with_tab_moved_within_container(moved, work)
+            .expect("moved");
+
+        let to = state.workspace(work).expect("work");
+        let tree = to.pane_tree.as_ref().expect("still split");
+        assert!(tree.contains(moved) && tree.contains(first.id) && !tree.contains(second.id));
+        assert_eq!(to.active_tab_id, Some(moved));
+        assert!(state.invariant_violations().is_empty());
+    }
+
+    #[test]
+    fn a_live_move_stays_in_its_container() {
+        let (state, home, _, _, moved) = shared();
+        let (state, own) = state.with_new_workspace("Own".into(), AccentColor::Mint);
+
+        assert!(matches!(
+            state.with_tab_moved_within_container(moved, own.id),
+            Err(WisError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            state.with_tab_moved_within_container(moved, WorkspaceId::new()),
+            Err(WisError::WorkspaceNotFound { .. })
+        ));
+        assert!(matches!(
+            state.with_tab_moved_within_container(TabId::new(), home),
+            Err(WisError::TabNotFound { .. })
+        ));
     }
 }

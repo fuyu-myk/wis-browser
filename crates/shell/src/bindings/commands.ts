@@ -834,6 +834,11 @@ export const commands = {
     return invoke('close_tab_webview', { label })
   },
 
+  /** Show or hide a tab's native webview held by this window. */
+  async setTabWebviewShown(label: string, shown: boolean): Promise<void> {
+    return invoke('set_tab_webview_shown', { label, shown })
+  },
+
   /**
    * Read a tab webview's serialized session (WKWebView `interactionState`,
    * base64) for restoring after sleep. Null when unavailable.

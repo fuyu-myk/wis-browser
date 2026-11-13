@@ -30,6 +30,13 @@ const PLACEHOLDER_BOUNDS: Bounds = OFFSCREEN_BOUNDS
 
 const EXTENSIONS_CHANGED_EVENT = 'wis-extensions-changed'
 const REBUILD_TABS_EVENT = 'wis-rebuild-tabs'
+/** Another window took a tab's webview over. */
+const TAB_ADOPTED_EVENT = 'wis-tab-adopted'
+
+interface TabAdopted {
+  tab: TabId
+  window: string
+}
 
 // How often the idle sweep checks for background webviews to discard.
 const SWEEP_INTERVAL_MS = 60_000
@@ -225,6 +232,8 @@ export function useTabWebviews({
   // that rejoined the layout while its old webview was still closing.
   const ensureWebviewRef = useRef<((id: TabId) => void) | null>(null)
   const creatingRef = useRef(new Set<TabId>())
+  // Taken over by another window while this one was still creating it.
+  const handedOverRef = useRef(new Set<TabId>())
   // Asked to rebuild while still being created, which may have read the old
   // settings: rebuilt as soon as the webview exists.
   const rebuildWhenCreatedRef = useRef(new Set<TabId>())
@@ -304,6 +313,31 @@ export function useTabWebviews({
     }
   }, [sleepWebview])
 
+  // Another window shows a tab whose webview this one held.
+  useEffect(() => {
+    let cancelled = false
+    let unlisten: UnlistenFn | null = null
+    void listen<TabAdopted>(TAB_ADOPTED_EVENT, ({ payload }) => {
+      if (payload.window === windowRef.current?.label) return
+      const id = payload.tab
+      if (creatingRef.current.has(id)) handedOverRef.current.add(id)
+      webviewsRef.current.delete(id)
+      visibilityRef.current.delete(id)
+      hiddenSinceRef.current.delete(id)
+      sleepStatesRef.current.delete(id)
+      rebuildWhenCreatedRef.current.delete(id)
+      rebuildAfterPopoutRef.current.delete(id)
+      recomputeDiscarded()
+    }).then((fn) => {
+      if (cancelled) fn()
+      else unlisten = fn
+    })
+    return () => {
+      cancelled = true
+      unlisten?.()
+    }
+  }, [recomputeDiscarded])
+
   // Reconcile a single webview's visibility/position against the desired layout.
   const reconcileOne = useCallback((id: TabId, wv: Webview) => {
     const rect = layoutRef.current.get(id)
@@ -330,7 +364,7 @@ export function useTabWebviews({
         vis.set(id, false)
         // Refresh the hover preview at switch-away.
         void commands.stashTabPreview(id).catch(() => undefined)
-        void wv.hide().catch(() => undefined)
+        void commands.setTabWebviewShown(wv.label, false).catch(() => undefined)
         if (PARK_HIDDEN_OFFSCREEN) applyBounds(wv, OFFSCREEN_BOUNDS)
         if (!transientRef.current && id !== activeTabIdRef.current) {
           popoutRef.current?.onHidden(id)
@@ -359,6 +393,7 @@ export function useTabWebviews({
         (wv) => {
           creatingRef.current.delete(tabId)
           const rebuild = rebuildWhenCreatedRef.current.delete(tabId)
+          if (handedOverRef.current.delete(tabId)) return
           const stillLive = allTabsRef.current.some(
             (t) => t.id === tabId && !isChromeUrl(t.url),
           )
@@ -385,6 +420,7 @@ export function useTabWebviews({
         (err: unknown) => {
           creatingRef.current.delete(tabId)
           rebuildWhenCreatedRef.current.delete(tabId)
+          if (handedOverRef.current.delete(tabId)) return
           map.delete(tabId)
           // eslint-disable-next-line no-console
           console.error(`create webview ${tabId}`, err)
@@ -582,8 +618,8 @@ export function useTabWebviews({
  */
 function showWithBounds(wv: Webview, bounds: Bounds): void {
   applyBounds(wv, bounds)
-  void wv
-    .show()
+  void commands
+    .setTabWebviewShown(wv.label, true)
     .then(() => applyBounds(wv, bounds))
     .catch(() => undefined)
 }

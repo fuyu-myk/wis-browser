@@ -12,7 +12,7 @@ import { TabList } from '@/features/tabs/components/TabList'
 import { VpnToggle } from '@/features/network/VpnToggle'
 import { WidgetDock } from '@/features/widgets/WidgetDock'
 import { WorkspacePill } from '@/features/workspaces/components/WorkspacePill'
-import { containerOf } from '@/features/workspaces/lib/containers'
+import { containerOf, sharingWith } from '@/features/workspaces/lib/containers'
 
 interface SidebarProps {
   state: BrowserState
@@ -183,6 +183,7 @@ export function Sidebar({
         <VpnToggle
           workspace={activeWorkspace ?? null}
           container={containerOf(state, activeWorkspace?.id) ?? null}
+          sharing={sharingWith(state, activeWorkspace?.id)}
         />
         {aiAvailable && (
           <button
