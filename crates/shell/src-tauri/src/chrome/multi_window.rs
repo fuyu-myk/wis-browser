@@ -12,7 +12,7 @@
 //! `getCurrentWindow()` and routes tab/overlay/peek/widget creation to that
 //! window, so a freshly opened window behaves exactly like `main` over its own workspace.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use tauri::utils::config::WindowEffectsConfig;
@@ -191,17 +191,28 @@ pub fn focus_window(app: &AppHandle, label: &str) {
 }
 
 /// What the window labelled `label`, closed while showing `workspace`, lets
-/// go: the workspace's extensions, and its container's private store and pages
-/// once no other window shows the container.
+/// go: the workspace's extensions, its container's private store and pages
+/// once no other window shows the container, and the private workspaces whose
+/// pages it held.
 pub(crate) fn release_shown(app: &AppHandle, label: &str, workspace: WorkspaceId) {
     let (app_for_release, closed) = (app.clone(), label.to_owned());
     tauri::async_runtime::spawn(async move {
         let state = app_for_release.state::<AppState>();
-        let browser = state.browser.lock().await;
-        let others = shown_workspaces(&app_for_release, Some(&closed));
-        if let Some(container) = unshown_container(&browser, workspace, &others) {
-            crate::protection::private_store::release(&app_for_release, container);
-            crate::protection::uncloak::clear(&state, container);
+        let ending = {
+            let browser = state.browser.lock().await;
+            let (others, held) = closing(&app_for_release, &closed);
+            if let Some(container) = unshown_container(&browser, workspace, &others) {
+                crate::protection::private_store::release(&app_for_release, container);
+                crate::protection::uncloak::clear(&state, container);
+            }
+            crate::chrome::private_sessions::ending(&browser, Some(workspace), &held, &others)
+        };
+        for private in ending {
+            if let Err(err) =
+                crate::commands::remove_workspace(&app_for_release, &state, private).await
+            {
+                log::warn!("ending private workspace {private}: {err:?}");
+            }
         }
     });
 
@@ -212,14 +223,45 @@ pub(crate) fn release_shown(app: &AppHandle, label: &str, workspace: WorkspaceId
 /// The workspaces open windows show, except for `closed`'s. The main window
 /// keeps its binding once closed.
 pub(crate) fn shown_workspaces(app: &AppHandle, closed: Option<&str>) -> Vec<WorkspaceId> {
-    let bound: Vec<(String, WorkspaceId)> = app
-        .state::<AppState>()
-        .window_workspaces
-        .lock()
-        .expect("window_workspaces poisoned")
-        .iter()
+    let bound = bindings(
+        &app.state::<AppState>()
+            .window_workspaces
+            .lock()
+            .expect("window_workspaces poisoned"),
+    );
+    shown_by_others(app, bound, closed)
+}
+
+/// What the window `closed` leaves: the workspaces other windows show, and
+/// those it was left holding, read together.
+fn closing(app: &AppHandle, closed: &str) -> (Vec<WorkspaceId>, Vec<WorkspaceId>) {
+    let state = app.state::<AppState>();
+    let (bound, held) = {
+        let map = state
+            .window_workspaces
+            .lock()
+            .expect("window_workspaces poisoned");
+        let held = state
+            .left_behind
+            .lock()
+            .expect("left_behind poisoned")
+            .take_window(closed);
+        (bindings(&map), held)
+    };
+    (shown_by_others(app, bound, Some(closed)), held)
+}
+
+fn bindings(map: &HashMap<String, WorkspaceId>) -> Vec<(String, WorkspaceId)> {
+    map.iter()
         .map(|(label, shown)| (label.clone(), *shown))
-        .collect();
+        .collect()
+}
+
+fn shown_by_others(
+    app: &AppHandle,
+    bound: Vec<(String, WorkspaceId)>,
+    closed: Option<&str>,
+) -> Vec<WorkspaceId> {
     bound
         .into_iter()
         .filter(|(label, _)| Some(label.as_str()) != closed && app.get_window(label).is_some())
@@ -339,10 +381,8 @@ pub async fn open_url_in_new_window(
     match spawn_window(&app, &state, workspace_id).await {
         Ok(label) => Ok(label),
         Err(err) => {
-            if let Err(rollback) = crate::commands::mutate_unit_immediate(&app, &state, |s| {
-                s.with_workspace_removed(workspace_id)
-            })
-            .await
+            if let Err(rollback) =
+                crate::commands::remove_workspace(&app, &state, workspace_id).await
             {
                 log::warn!(
                     "open_url_in_new_window: rolling back {workspace_id} failed: {rollback:?}"

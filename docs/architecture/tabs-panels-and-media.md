@@ -78,7 +78,7 @@ This guide elaborates on WIS.md. If anything here conflicts, WIS.md wins.
 
 ## Favicons
 
-- Favicon resolution (`data/favicons.rs`) falls back past `<origin>/favicon.ico`: when that yields no usable image (Discord, Gemini, DeepSeek, most SPAs), a hand-rolled scanner reads the `<link rel="icon">` declarations of the site's root page, no HTML-parser dependency. It never fetches the visited URL: a second request would replay its query, spending one-time sign-in or unsubscribe tokens. Skips log the site, not the URL. The widget-dock `WidgetFavicon` path pre-warms through `prefetch_favicon` (in-memory + on-disk cache), rendering a letter tile when nothing resolves.
+- Favicon resolution (`data/favicons/`) falls back past `<origin>/favicon.ico`: when that yields no usable image (Discord, Gemini, DeepSeek, most SPAs), a hand-rolled scanner reads the `<link rel="icon">` declarations of the site's root page, no HTML-parser dependency. It never fetches the visited URL: a second request would replay its query, spending one-time sign-in or unsubscribe tokens. Skips log the site, not the URL. The widget-dock `WidgetFavicon` path pre-warms through `prefetch_favicon` for the calling window's workspace (on-disk cache, or memory for a private one), rendering a letter tile when nothing resolves.
 
 ## Sidebar quick-launch widgets
 

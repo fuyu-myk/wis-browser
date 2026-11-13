@@ -48,6 +48,16 @@ pub async fn delete_workspace(
     state: State<'_, AppState>,
     id: WorkspaceId,
 ) -> WisResult<()> {
+    remove_workspace(&app, &state, id).await
+}
+
+/// Removes a workspace with only what it used: its container when no other
+/// workspace links to it, its tabs' state, closed tabs and usage.
+pub(crate) async fn remove_workspace(
+    app: &AppHandle,
+    state: &State<'_, AppState>,
+    id: WorkspaceId,
+) -> WisResult<()> {
     let (tabs, container): (Vec<TabId>, _) = state
         .browser
         .lock()
@@ -59,8 +69,8 @@ pub async fn delete_workspace(
     #[cfg(target_os = "macos")]
     let private = state.browser.lock().await.is_private(id).unwrap_or(false);
 
-    let window = crate::chrome::multi_window::window_showing(&app, &state, id);
-    let home = mutate_with(&app, &state, Persist::Immediate, |s| {
+    let window = crate::chrome::multi_window::window_showing(app, state, id);
+    let home = mutate_with(app, state, Persist::Immediate, |s| {
         let occupied = state.occupied_workspaces();
         crate::chrome::multi_window::removal(s, id, window.is_some(), &occupied)
     })
@@ -70,35 +80,41 @@ pub async fn delete_workspace(
             state.set_window_workspace(&label, home);
         }
     }
+    state
+        .left_behind
+        .lock()
+        .expect("left_behind poisoned")
+        .forget(id);
     let dropped = {
         let browser = state.browser.lock().await;
         container.filter(|c| browser.container(*c).is_err())
     };
     if let Some(container) = dropped {
-        crate::protection::private_store::release(&app, container);
-        crate::protection::uncloak::forget_container(&state, container);
+        crate::protection::private_store::release(app, container);
+        crate::data::favicons::release_private(container);
+        crate::protection::uncloak::forget_container(state, container);
         state.restored_cookies.forget(container).await;
         state.proxies.lock().await.remove(&container);
     }
 
     #[cfg(target_os = "macos")]
     {
-        crate::extensions::release(&app, id);
+        crate::extensions::release(app, id);
         if let Some(container) = dropped.filter(|_| !private) {
-            crate::extensions::forget_container(&app, container);
+            crate::extensions::forget_container(app, container);
         }
     }
 
     // What `close_tab` drops for each tab it closes.
     for tab in tabs {
-        crate::protection::uncloak::forget(&state, &format!("tab-{}", tab.as_uuid()));
+        crate::protection::uncloak::forget(state, &format!("tab-{}", tab.as_uuid()));
         crate::pages::source::forget(tab);
         crate::vault::signup::forget_field(&tab.as_uuid().to_string());
-        crate::vault::capture::forget(&state, tab).await;
-        crate::vault::address_save::forget(&state, tab).await;
-        crate::vault::card_save::forget(&state, tab).await;
-        crate::tabs::audio::forget_tab(&app, tab);
-        crate::tabs::preview::forget(&app, &state, tab);
+        crate::vault::capture::forget(state, tab).await;
+        crate::vault::address_save::forget(state, tab).await;
+        crate::vault::card_save::forget(state, tab).await;
+        crate::tabs::audio::forget_tab(app, tab);
+        crate::tabs::preview::forget(app, state, tab);
     }
 
     let storage = state.storage.clone();
@@ -107,11 +123,11 @@ pub async fn delete_workspace(
     {
         log::warn!("clearing closed tabs for a deleted workspace panicked: {err}");
     }
-    super::closed_tabs_changed(&app);
-    if let Err(err) = crate::data::usage::clear(&app, Some(id), None).await {
+    super::closed_tabs_changed(app);
+    if let Err(err) = crate::data::usage::clear(app, Some(id), None).await {
         log::warn!("clearing a deleted workspace's usage: {err:?}");
     }
-    crate::canvas::page::release_workspace(&app, id).await;
+    crate::canvas::page::release_workspace(app, id).await;
 
     Ok(())
 }

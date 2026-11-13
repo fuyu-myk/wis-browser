@@ -68,6 +68,9 @@ pub struct AppState {
     /// returns the calling window's entry and [`set_active_workspace`](super::commands::set_active_workspace)
     /// keeps it in sync.
     pub window_workspaces: std::sync::Mutex<HashMap<String, WorkspaceId>>,
+    /// The window each workspace was last switched away from in, which still
+    /// holds its pages; a closing window ends the private ones.
+    pub(crate) left_behind: std::sync::Mutex<crate::chrome::private_sessions::LeftBehind>,
     pub storage: Arc<dyn Storage>,
     /// Debounced, ordered writer for [`BrowserState`] snapshots (see
     /// [`crate::save_coalescer`]). Destructive transitions bypass the
@@ -247,6 +250,7 @@ impl AppState {
                 "main".to_string(),
                 initial_active_workspace,
             )])),
+            left_behind: std::sync::Mutex::default(),
             storage,
             save_coalescer: Arc::new(crate::save_coalescer::SaveCoalescer::new()),
             tab_session_saver: crate::tabs::session::TabSessionSaver::new(),
@@ -326,7 +330,11 @@ impl AppState {
                 .window_workspaces
                 .lock()
                 .expect("window_workspaces poisoned");
-            map.insert(label.to_string(), id);
+            let previous = map.insert(label.to_string(), id);
+            self.left_behind
+                .lock()
+                .expect("left_behind poisoned")
+                .switched(label, previous, id);
             map.values().copied().collect::<Vec<_>>()
         };
         self.persist_windowed_workspaces(&snapshot);
@@ -1273,5 +1281,21 @@ mod tests {
         tokio::net::TcpStream::connect(("127.0.0.1", port))
             .await
             .expect("the open tabs' port still accepts connections");
+    }
+
+    #[test]
+    fn switching_a_window_leaves_it_holding_the_workspace_it_showed() {
+        let state = app_state_for_test();
+        let first = state.window_workspace("main").expect("main is bound");
+        let other = WorkspaceId::new();
+        state.set_window_workspace("main", other);
+        assert_eq!(
+            state
+                .left_behind
+                .lock()
+                .expect("left_behind poisoned")
+                .take_window("main"),
+            [first]
+        );
     }
 }

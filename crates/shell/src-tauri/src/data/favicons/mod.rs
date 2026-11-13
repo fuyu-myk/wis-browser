@@ -17,14 +17,15 @@
 //!   5. Sniff magic bytes (PNG / ICO / SVG / JPEG / WebP / GIF). Unknown
 //!      formats are rejected so a broken host can't dump arbitrary bytes
 //!      into the cache.
-//!   6. Write to `<app_data>/favicons/<hash>.<ext>` and update
-//!      `tab.favicon`.
+//!   6. Write to `<app_data>/favicons/<hash>.<ext>` (a private container
+//!      keeps it in memory instead) and update `tab.favicon`.
 //!
 //! Frontend reads cached entries via [`get_favicon_data_url`], which
 //! returns a base64 `data:` URL. Avoids registering an asset-protocol
 //! scope; favicons are small enough that the encoding cost is trivial.
 
 use std::path::PathBuf;
+use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -33,11 +34,25 @@ use sha2::{Digest, Sha256};
 use tauri::path::BaseDirectory;
 use tauri::{AppHandle, Emitter, Manager};
 use url::Url;
-use wis_core::{FaviconRef, TabId, WisError, WisResult, WorkspaceId};
+use wis_core::{ContainerId, FaviconRef, TabId, WisError, WisResult, WorkspaceId};
 
 use crate::state::AppState;
 
-/// Broadcast whenever a freshly captured favicon is written to disk.
+mod private;
+
+/// Private containers' icons, never written to the disk cache.
+static PRIVATE: LazyLock<Mutex<private::PrivateIcons>> = LazyLock::new(Default::default);
+
+fn private_icons() -> std::sync::MutexGuard<'static, private::PrivateIcons> {
+    PRIVATE.lock().expect("private favicons poisoned")
+}
+
+/// Drops a private container's icons.
+pub(crate) fn release_private(container: ContainerId) {
+    private_icons().release(container);
+}
+
+/// Broadcast whenever a freshly captured favicon is cached.
 pub const FAVICON_CACHED_EVENT: &str = "favicon-cached";
 
 const FAVICON_TIMEOUT: Duration = Duration::from_secs(5);
@@ -381,12 +396,22 @@ async fn ensure_favicon_cached(
     }
 
     let state = app.state::<AppState>();
+    let (container, private) = {
+        let browser = state.browser.lock().await;
+        let container = browser
+            .container_of(workspace_id)
+            .map_err(|err| err.to_string())?;
+        (container.id, container.is_private())
+    };
+    if private && private_icons().has(container, &hash) {
+        return Ok(hash);
+    }
+
     let proxy_port = state
         .ensure_proxy_for(workspace_id)
         .await
         .map_err(|err| format!("ensure_proxy: {err:?}"))?;
     let proxy_url = format!("http://127.0.0.1:{proxy_port}");
-
     let proxy = reqwest::Proxy::all(&proxy_url).map_err(|err| format!("proxy: {err}"))?;
     let client = reqwest::Client::builder()
         .timeout(FAVICON_TIMEOUT)
@@ -410,13 +435,22 @@ async fn ensure_favicon_cached(
         }
     };
 
-    let target = dir.join(format!("{hash}.{}", format.extension()));
-    std::fs::write(&target, &bytes).map_err(|err| format!("write {}: {err}", target.display()))?;
-    log::info!(
-        "cached favicon for {origin} ({} bytes -> {})",
-        bytes.len(),
-        target.display(),
-    );
+    if private {
+        let browser = state.browser.lock().await;
+        if browser.container(container).is_err() {
+            return Err("the private workspace ended".into());
+        }
+        private_icons().put(container, &hash, bytes);
+    } else {
+        let target = dir.join(format!("{hash}.{}", format.extension()));
+        std::fs::write(&target, &bytes)
+            .map_err(|err| format!("write {}: {err}", target.display()))?;
+        log::info!(
+            "cached favicon for {origin} ({} bytes -> {})",
+            bytes.len(),
+            target.display(),
+        );
+    }
 
     if let Err(err) = app.emit(FAVICON_CACHED_EVENT, hash.clone()) {
         log::warn!("emit {FAVICON_CACHED_EVENT} failed: {err}");
@@ -441,10 +475,14 @@ async fn capture_favicon_inner(
 /// user to navigate to each site. Cache-hit fast path returns
 /// immediately. Failures are logged but never raised.
 ///
-/// Uses the currently-active workspace's proxy, so per-workspace
-/// privacy mode + tracker rules apply.
+/// Uses the calling window's workspace's proxy, so its container's privacy
+/// mode and tracker rules apply, and a private one keeps the icon in memory.
 #[tauri::command]
-pub async fn prefetch_favicon(app: AppHandle, url: String) -> WisResult<Option<String>> {
+pub async fn prefetch_favicon(
+    app: AppHandle,
+    window: tauri::Window,
+    url: String,
+) -> WisResult<Option<String>> {
     let parsed = match Url::parse(&url) {
         Ok(u) => u,
         Err(err) => {
@@ -455,8 +493,8 @@ pub async fn prefetch_favicon(app: AppHandle, url: String) -> WisResult<Option<S
 
     let workspace_id = {
         let state = app.state::<AppState>();
-        let browser = state.browser.lock().await;
-        browser.active_workspace_id
+        let active = state.browser.lock().await.active_workspace_id;
+        state.window_workspace(window.label()).unwrap_or(active)
     };
 
     match ensure_favicon_cached(&app, workspace_id, parsed).await {
@@ -486,12 +524,15 @@ async fn attach_favicon_to_tab(app: &AppHandle, tab_id: TabId, hash: &str) {
 #[tauri::command]
 pub async fn get_favicon_data_url(app: AppHandle, hash: String) -> WisResult<Option<String>> {
     let dir = cache_dir(&app)?;
-    let Some(path) = favicon_path(&dir, &hash) else {
-        return Ok(None);
+    let bytes = match favicon_path(&dir, &hash) {
+        Some(path) => std::fs::read(&path).map_err(|err| WisError::InvalidInput {
+            message: format!("read favicon {}: {err}", path.display()),
+        })?,
+        None => match private_icons().find(&hash) {
+            Some(bytes) => bytes,
+            None => return Ok(None),
+        },
     };
-    let bytes = std::fs::read(&path).map_err(|err| WisError::InvalidInput {
-        message: format!("read favicon {}: {err}", path.display()),
-    })?;
     let format = sniff_format(&bytes).unwrap_or(Format::Png);
     let encoded = BASE64.encode(&bytes);
 

@@ -45,7 +45,9 @@ pub async fn list_site_data(
 ) -> WisResult<Vec<SiteDataEntry>> {
     #[cfg(target_os = "macos")]
     {
-        let bytes = store_of(&app, workspace_id).await?;
+        let Some(bytes) = store_of(&app, workspace_id).await? else {
+            return Ok(Vec::new());
+        };
         let domains = list_site_data_mac(&app, bytes)
             .await
             .map_err(|message| WisError::InvalidInput { message })?;
@@ -85,8 +87,7 @@ pub async fn delete_site_data(
     domain: String,
 ) -> WisResult<()> {
     #[cfg(target_os = "macos")]
-    {
-        let bytes = store_of(&app, workspace_id).await?;
+    if let Some(bytes) = store_of(&app, workspace_id).await? {
         delete_site_data_mac(&app, bytes, domain)
             .await
             .map_err(|message| WisError::InvalidInput { message })?;
@@ -162,7 +163,7 @@ fn website_data_types(kinds: &[SiteDataKind]) -> Option<Vec<&'static str>> {
 /// Wipe the given kinds of website data from a workspace's persistent store.
 /// `since_unix` (seconds) keeps records last changed before that instant;
 /// `None` wipes all time. Private workspaces keep no persistent
-/// data, so callers may simply skip them.
+/// data, so nothing is cleared for them.
 #[tauri::command]
 pub async fn clear_site_data(
     app: AppHandle,
@@ -180,8 +181,7 @@ pub async fn clear_site_data(
         wis_core::clear_since(since_unix, chrono::Utc::now())?.map(|at| at.timestamp());
 
     #[cfg(target_os = "macos")]
-    {
-        let bytes = store_of(&app, workspace_id).await?;
+    if let Some(bytes) = store_of(&app, workspace_id).await? {
         clear_site_data_mac(&app, bytes, website_data_types(&kinds), since_unix)
             .await
             .map_err(|message| WisError::InvalidInput { message })?;
@@ -435,14 +435,20 @@ pub async fn purge_persisted_sessions(app: &AppHandle, all: bool) {
     let _ = tokio::task::spawn_blocking(move || storage.purge_stale_session_cookies(max_age)).await;
 }
 
-/// The persistent store of the workspace's container.
+/// The persistent store of the workspace's container; none for a private
+/// one, whose data lives in memory.
 #[cfg(target_os = "macos")]
-async fn store_of(app: &AppHandle, workspace_id: WorkspaceId) -> WisResult<[u8; 16]> {
+async fn store_of(app: &AppHandle, workspace_id: WorkspaceId) -> WisResult<Option<[u8; 16]>> {
     use tauri::Manager;
     let state = app.state::<AppState>();
     let browser = state.browser.lock().await;
-    let container = browser.container_of(workspace_id)?.id;
-    Ok(crate::data::site_store::store_identity(container))
+    Ok(stored_jar(browser.container_of(workspace_id)?))
+}
+
+/// The identity of a container's stored jar; a private container has none.
+#[cfg(any(target_os = "macos", test))]
+fn stored_jar(container: &wis_core::Container) -> Option<[u8; 16]> {
+    (!container.is_private()).then(|| crate::data::site_store::store_identity(container.id))
 }
 
 /// On-disk sealed form: the AEAD nonce + ciphertext (each a byte array in JSON).
@@ -676,6 +682,19 @@ pub use snapshots::{persist_session_cookies, restore_session_cookies};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_saved_container_has_a_stored_jar() {
+        use wis_core::{Container, PrivacyMode};
+        let workspace = WorkspaceId::new();
+        let saved = Container::own(workspace, "Work", false, PrivacyMode::Balanced);
+        assert_eq!(
+            stored_jar(&saved),
+            Some(crate::data::site_store::store_identity(saved.id))
+        );
+        let private = Container::own(workspace, "Private", true, PrivacyMode::Balanced);
+        assert_eq!(stored_jar(&private), None);
+    }
 
     #[test]
     fn every_kind_defers_to_the_store_s_own_list() {

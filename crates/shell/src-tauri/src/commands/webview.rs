@@ -302,10 +302,17 @@ pub async fn create_tab_webview(
             builder = crate::canvas::webview::with_canvas_configuration(&app, builder).await?;
             builder = builder.transparent(true);
         }
-        // One store for every canvas tab.
+        // One store for every canvas tab; a private one stays in its
+        // container's in-memory context.
         #[cfg(target_os = "linux")]
         {
-            builder = builder.data_directory(canvas_webview_data_dir(&app));
+            builder = if private {
+                builder
+                    .incognito(true)
+                    .data_directory(ephemeral_webview_data_dir(&app, container_id, proxied))
+            } else {
+                builder.data_directory(canvas_webview_data_dir(&app))
+            };
         }
         #[cfg(windows)]
         {
@@ -741,7 +748,7 @@ pub async fn create_tab_webview(
     crate::chrome::pane_container::wrap(&child);
 
     #[cfg(target_os = "linux")]
-    if private && !canvas_tab {
+    if private {
         crate::protection::private_store::remember(&child, container_id);
     }
 
