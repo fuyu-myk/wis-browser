@@ -37,24 +37,21 @@ pub struct BrowserState {
 }
 
 impl BrowserState {
-    /// Build a fresh state with a single "Personal" workspace and no tabs.
+    /// Build a fresh state with a single "Personal" workspace in Global and
+    /// no tabs.
     pub fn new_with_defaults() -> Self {
-        let workspace = Workspace::new("Personal".to_string(), AccentColor::Primary);
+        let workspace = Workspace {
+            container_id: GLOBAL_CONTAINER_ID,
+            ..Workspace::new("Personal".to_string(), AccentColor::Primary)
+        };
         let active_workspace_id = workspace.id;
-        let settings = UserSettings::default();
-        let own = Container::own(
-            workspace.id,
-            &workspace.name,
-            false,
-            settings.default_privacy_mode,
-        );
 
         Self {
             workspaces: vec![workspace],
-            containers: vec![Container::global(), own],
+            containers: vec![Container::global()],
             tabs: Vec::new(),
             active_workspace_id,
-            settings,
+            settings: UserSettings::default(),
         }
     }
 

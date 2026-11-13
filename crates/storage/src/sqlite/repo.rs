@@ -333,10 +333,11 @@ pub fn load(conn: &Connection) -> StorageResult<Option<BrowserState>> {
     Ok(Some(state))
 }
 
-/// Each workspace with a container: the one it links to, or its own rebuilt
-/// from its columns when that is gone. Global is restored if missing, and a
-/// kind a saved profile never holds is set right (the Global id is Global,
-/// and private containers are never saved).
+/// Each workspace with the container it links to, rebuilt under the same id
+/// from its first workspace's columns when that is gone. Global comes back
+/// as Global, from its workspaces' columns or with defaults, and a kind a
+/// saved profile never holds is set right (the Global id is Global, and
+/// private containers are never saved).
 fn linked(
     rows: Vec<(Workspace, Container)>,
     mut containers: Vec<Container>,
@@ -356,30 +357,37 @@ fn linked(
             container.kind = kind;
         }
     }
+    let mut workspaces = Vec::with_capacity(rows.len());
+    for (workspace, columns) in rows {
+        let id = workspace.container_id;
+        if !containers.iter().any(|c| c.id == id) {
+            tracing::warn!(
+                "storage: container {id} was lost; rebuilt from workspace {}'s columns",
+                workspace.id
+            );
+            let rebuilt = if id == GLOBAL_CONTAINER_ID {
+                Container {
+                    privacy_mode: columns.privacy_mode,
+                    upstream_proxy: columns.upstream_proxy,
+                    lockdown: columns.lockdown,
+                    ..Container::global()
+                }
+            } else {
+                Container { id, ..columns }
+            };
+            if id == GLOBAL_CONTAINER_ID {
+                containers.insert(0, rebuilt);
+            } else {
+                containers.push(rebuilt);
+            }
+        }
+        workspaces.push(workspace);
+    }
+
     if !containers.iter().any(|c| c.id == GLOBAL_CONTAINER_ID) {
         containers.insert(0, Container::global());
     }
 
-    let workspaces = rows
-        .into_iter()
-        .map(|(workspace, own)| {
-            if containers.iter().any(|c| c.id == workspace.container_id) {
-                return workspace;
-            }
-            tracing::warn!(
-                "storage: workspace {} lost its container; rebuilt from its columns",
-                workspace.id
-            );
-            let workspace = Workspace {
-                container_id: own.id,
-                ..workspace
-            };
-            if !containers.iter().any(|c| c.id == own.id) {
-                containers.push(own);
-            }
-            workspace
-        })
-        .collect();
     (workspaces, containers)
 }
 

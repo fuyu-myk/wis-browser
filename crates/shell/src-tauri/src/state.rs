@@ -1248,13 +1248,8 @@ mod tests {
         let (first, second) = {
             let mut browser = state.browser.lock().await;
             let first = browser.active_workspace_id;
-            let (mut next, second) =
+            let (next, second) =
                 browser.with_new_workspace("Second".into(), wis_core::AccentColor::Mint);
-            let shared = next.workspace(first).expect("first").container_id;
-            next.workspaces
-                .iter_mut()
-                .filter(|w| w.id == second.id)
-                .for_each(|w| w.container_id = shared);
             *browser = next;
             (first, second.id)
         };

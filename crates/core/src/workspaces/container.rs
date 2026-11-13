@@ -37,8 +37,9 @@ pub struct Container {
 }
 
 impl ContainerId {
-    /// A workspace's own container shares its id, so the site data stored
-    /// under the workspace's id stays its container's.
+    /// The id of the container a workspace made before containers was given
+    /// (and of a private workspace's), so the site data stored under the
+    /// workspace's id stays its container's.
     pub const fn of_workspace(workspace: WorkspaceId) -> Self {
         Self::from_uuid(*workspace.as_uuid())
     }
@@ -56,7 +57,8 @@ impl Container {
         }
     }
 
-    /// The container a workspace gets of its own.
+    /// The container a private workspace gets, and one made before
+    /// containers was given, under the workspace's id.
     pub fn own(workspace: WorkspaceId, name: &str, private: bool, mode: PrivacyMode) -> Self {
         Self {
             id: ContainerId::of_workspace(workspace),

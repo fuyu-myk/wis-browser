@@ -264,6 +264,7 @@ fn creating_a_workspace_returns_a_new_state_without_mutating_the_old() {
 fn a_workspace_s_lockdown_switch_is_its_own() {
     let s0 = BrowserState::new_with_defaults();
     let (s1, other) = s0.with_new_workspace("Work".into(), AccentColor::Mint);
+    let (s1, _) = s1.with_new_container_for(other.id).unwrap();
     let first = s1.workspaces[0].id;
     let locked = |s: &BrowserState, id| s.container_of(id).unwrap().lockdown;
     assert!(!locked(&s1, first));
@@ -282,17 +283,24 @@ fn a_workspace_s_lockdown_switch_is_its_own() {
 }
 
 #[test]
-fn new_workspaces_take_the_default_privacy_mode() {
+fn new_containers_take_the_default_privacy_mode() {
     let state = BrowserState::new_with_defaults().with_settings(UserSettingsPatch {
         default_privacy_mode: Some(PrivacyMode::Strict),
         ..Default::default()
     });
+    let (state, shared) = state.with_new_workspace("Shared".into(), AccentColor::Sun);
     let (state, regular) = state.with_new_workspace("Work".into(), AccentColor::Mint);
+    let (state, _) = state.with_new_container_for(regular.id).unwrap();
     let (state, private) = state.with_new_private_workspace("Private".into(), AccentColor::Rose);
     let mode = |id| state.container_of(id).unwrap().privacy_mode;
 
     assert_eq!(mode(regular.id), PrivacyMode::Strict);
     assert_eq!(mode(private.id), PrivacyMode::Strict);
+    assert_eq!(
+        mode(shared.id),
+        PrivacyMode::Balanced,
+        "Global keeps its own"
+    );
 }
 
 #[test]
@@ -484,6 +492,7 @@ fn switching_active_tab_touches_its_last_active_timestamp() {
 fn setting_a_workspaces_privacy_mode_is_isolated_to_that_workspace() {
     let s0 = BrowserState::new_with_defaults();
     let (s1, ws_b) = s0.with_new_workspace("B".into(), AccentColor::Sun);
+    let (s1, _) = s1.with_new_container_for(ws_b.id).unwrap();
     let s2 = s1
         .with_workspace_privacy_mode(ws_b.id, PrivacyMode::Strict)
         .unwrap();

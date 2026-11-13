@@ -473,8 +473,9 @@ async fn reopen_entry(
 /// Detach a tab into a brand-new workspace shown in its own OS window. One workspace
 /// per window, so the tab leaves its current workspace; its live session (history/scroll/forms)
 /// is carried across via the captured interaction state and restored when the new
-/// window builds the tab's webview. A tab from a private workspace detaches
-/// into a new *private* window, so its content is never persisted. `name`/`accent`
+/// window builds the tab's webview. The new workspace shares the tab's
+/// container; a tab from a private workspace detaches into a new *private*
+/// window, so its content is never persisted. `name`/`accent`
 /// seed the new workspace (the chrome picks the next free accent).
 #[tauri::command]
 pub async fn move_tab_to_new_window(
@@ -491,21 +492,11 @@ pub async fn move_tab_to_new_window(
     )
     .await;
 
-    let (url, source_private) = {
-        let browser = state.browser.lock().await;
-        let tab = browser.tab(tab_id)?;
-        let private = browser.is_private(tab.workspace_id)?;
-
-        (tab.url.clone(), private)
-    };
-
     // New workspace + the detached tab, with the source tab removed, atomically.
     let (new_ws_id, new_tab_id) = mutate(&app, &state, |s| {
-        let (s, ws) = if source_private {
-            s.with_new_private_workspace(name, accent)
-        } else {
-            s.with_new_workspace(name, accent)
-        };
+        let source = s.tab(tab_id)?;
+        let url = source.url.clone();
+        let (s, ws) = s.with_new_workspace_from(name, accent, source.workspace_id);
         let (s, tab) = s.with_new_loose_tab(ws.id, url.as_str())?;
         let s = s.with_tab_closed(tab_id)?;
 

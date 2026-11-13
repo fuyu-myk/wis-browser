@@ -197,17 +197,15 @@ mod tests {
     async fn a_deleted_workspace_s_store_drops_out() {
         let (state, work) =
             BrowserState::new_with_defaults().with_new_workspace("Work".into(), AccentColor::Mint);
+        let (state, own) = state.with_new_container_for(work.id).expect("own");
         let home = state.workspaces[0].container_id;
         let restored = RestoredCookies::default();
         restore(&restored, home).await;
-        restore(&restored, work.container_id).await;
+        restore(&restored, own.id).await;
         let state = state.with_workspace_removed(work.id).expect("removed");
 
         assert_eq!(restored.kept(&saved_stores(&state)).await, [home]);
-        assert!(
-            !restored.is_restored(work.container_id).await,
-            "and stays out"
-        );
+        assert!(!restored.is_restored(own.id).await, "and stays out");
     }
 
     #[tokio::test]

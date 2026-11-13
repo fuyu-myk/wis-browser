@@ -1,8 +1,33 @@
 use super::*;
 
 impl BrowserState {
+    /// Append a workspace in the Global container.
     pub fn with_new_workspace(&self, name: String, accent: AccentColor) -> (Self, Workspace) {
-        self.with_appended_workspace(Workspace::new(name, accent), false)
+        let workspace = Workspace {
+            container_id: GLOBAL_CONTAINER_ID,
+            ..Workspace::new(name, accent)
+        };
+        self.with_appended_workspace(workspace, None)
+    }
+
+    /// Append a workspace opened from `from`, in `from`'s container: a private
+    /// workspace of its own when `from` is private, Global when `from` is gone.
+    pub fn with_new_workspace_from(
+        &self,
+        name: String,
+        accent: AccentColor,
+        from: WorkspaceId,
+    ) -> (Self, Workspace) {
+        let from = self.container_of(from).ok();
+        if from.is_some_and(Container::is_private) {
+            return self.with_new_private_workspace(name, accent);
+        }
+        let container = from.map_or(GLOBAL_CONTAINER_ID, |c| c.id);
+        let workspace = Workspace {
+            container_id: container,
+            ..Workspace::new(name, accent)
+        };
+        self.with_appended_workspace(workspace, None)
     }
 
     /// Append a private workspace, in a private container of its own: its
@@ -12,23 +37,25 @@ impl BrowserState {
         name: String,
         accent: AccentColor,
     ) -> (Self, Workspace) {
-        self.with_appended_workspace(Workspace::new(name, accent), true)
+        let workspace = Workspace::new(name, accent);
+        let own = Container::own(
+            workspace.id,
+            &workspace.name,
+            true,
+            self.settings.default_privacy_mode,
+        );
+        self.with_appended_workspace(workspace, Some(own))
     }
 
-    fn with_appended_workspace(&self, workspace: Workspace, private: bool) -> (Self, Workspace) {
-        let own = Container {
-            id: workspace.container_id,
-            ..Container::own(
-                workspace.id,
-                &workspace.name,
-                private,
-                self.settings.default_privacy_mode,
-            )
-        };
+    fn with_appended_workspace(
+        &self,
+        workspace: Workspace,
+        own: Option<Container>,
+    ) -> (Self, Workspace) {
         let mut workspaces = self.workspaces.clone();
         workspaces.push(workspace.clone());
         let mut containers = self.containers.clone();
-        containers.push(own);
+        containers.extend(own);
 
         (
             Self {
@@ -40,10 +67,11 @@ impl BrowserState {
         )
     }
 
+    /// Renames a workspace, and the container it had before containers while
+    /// it still uses it.
     pub fn with_renamed_workspace(&self, id: WorkspaceId, name: String) -> WisResult<Self> {
-        if !self.workspaces.iter().any(|w| w.id == id) {
-            return Err(WisError::WorkspaceNotFound { id });
-        }
+        let own = crate::ids::ContainerId::of_workspace(id);
+        let renames_own = self.workspace(id)?.container_id == own;
 
         let workspaces = self
             .workspaces
@@ -56,12 +84,11 @@ impl BrowserState {
                 }
             })
             .collect();
-        let own = crate::ids::ContainerId::of_workspace(id);
         let containers = self
             .containers
             .iter()
             .map(|c| {
-                if c.id == own {
+                if renames_own && c.id == own {
                     c.with_name(&name)
                 } else {
                     c.clone()

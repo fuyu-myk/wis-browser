@@ -106,7 +106,7 @@ export function PrivacySection({
           ) : null}
           <div className="row">
             <div className="l">
-              <span>Default for new workspaces</span>
+              <span>Default for new containers</span>
               <span>{PRIVACY_DESCRIPTIONS[settings.default_privacy_mode]}</span>
             </div>
             <Segmented

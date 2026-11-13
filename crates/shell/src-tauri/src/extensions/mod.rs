@@ -677,6 +677,7 @@ mod tests {
         let shared = state.container_of(home).unwrap().id;
         let (state, work) = state.with_new_workspace("Work".into(), AccentColor::default());
         let (state, other) = state.with_new_workspace("Other".into(), AccentColor::default());
+        let (state, _) = state.with_new_container_for(other.id).unwrap();
         let state = state.with_workspace_container(work.id, shared).unwrap();
         let (state, at_home) = state.with_new_tab(home, "https://example.com/").unwrap();
         let (state, at_work) = state.with_new_tab(work.id, "https://example.net/").unwrap();

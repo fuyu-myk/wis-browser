@@ -545,10 +545,6 @@ mod tests {
         let (state, work) =
             BrowserState::new_with_defaults().with_new_workspace("Work".into(), AccentColor::Mint);
         let home = state.workspaces[0].id;
-        let state = state
-            .with_workspace_container(home, GLOBAL_CONTAINER_ID)
-            .and_then(|s| s.with_workspace_container(work.id, GLOBAL_CONTAINER_ID))
-            .expect("linked");
         let (state, kept) = state.with_new_tab(home, "https://a.example/").expect("a");
         let (state, moved) = state.with_new_tab(home, "https://b.example/").expect("b");
         (state, home, work.id, kept.id, moved.id)
@@ -626,6 +622,7 @@ mod tests {
     fn a_live_move_stays_in_its_container() {
         let (state, home, _, _, moved) = shared();
         let (state, own) = state.with_new_workspace("Own".into(), AccentColor::Mint);
+        let (state, _) = state.with_new_container_for(own.id).expect("own");
 
         assert!(matches!(
             state.with_tab_moved_within_container(moved, own.id),

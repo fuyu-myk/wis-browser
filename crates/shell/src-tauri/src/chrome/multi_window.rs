@@ -356,22 +356,24 @@ pub async fn new_window(
 /// its first tab are created in one transition. A window that fails to build
 /// will be removed by the rollback.
 ///
-/// `private` makes the workspace private; a link from a private workspace
-/// should pass `true` so it does not escape into a persisted one.
+/// `private` makes the workspace private. Otherwise it shares the container of
+/// the calling window's workspace, and is private when that one is.
 #[tauri::command]
 pub async fn open_url_in_new_window(
     app: AppHandle,
     state: State<'_, AppState>,
+    window: tauri::Window,
     url: String,
     name: String,
     accent: AccentColor,
     private: bool,
 ) -> WisResult<String> {
+    let opener = state.window_workspace(window.label());
     let workspace_id = crate::commands::mutate(&app, &state, |s| {
-        let (next, workspace) = if private {
-            s.with_new_private_workspace(name.clone(), accent)
-        } else {
-            s.with_new_workspace(name.clone(), accent)
+        let (next, workspace) = match opener {
+            _ if private => s.with_new_private_workspace(name.clone(), accent),
+            Some(from) => s.with_new_workspace_from(name.clone(), accent, from),
+            None => s.with_new_workspace(name.clone(), accent),
         };
         let (next, _tab) = next.with_new_loose_tab(workspace.id, &url)?;
         Ok((next, workspace.id))
@@ -529,13 +531,13 @@ mod tests {
 
     #[test]
     fn a_closed_window_lets_its_container_go_only_once_no_window_shows_it() {
-        let (mut state, [first, second, third]) = three_workspaces();
+        let (state, [first, second, third]) = three_workspaces();
+        let (state, _) = state.with_new_container_for(third).expect("own");
         let shared = state.workspace(first).expect("first").container_id;
-        state
-            .workspaces
-            .iter_mut()
-            .filter(|w| w.id == second)
-            .for_each(|w| w.container_id = shared);
+        assert_eq!(
+            state.workspace(second).expect("second").container_id,
+            shared
+        );
 
         assert_eq!(unshown_container(&state, first, &[third]), Some(shared));
         assert_eq!(

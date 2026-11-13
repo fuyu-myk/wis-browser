@@ -1,5 +1,4 @@
-//! Where a container's site data lives. A workspace's own container shares the
-//! workspace's id.
+//! Where a container's site data lives: under the container's id.
 
 use wis_core::ContainerId;
 

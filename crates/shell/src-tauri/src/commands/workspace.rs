@@ -340,21 +340,49 @@ pub async fn set_workspace_container(
     id: WorkspaceId,
     container: wis_core::ContainerId,
 ) -> WisResult<Workspace> {
-    let route = state
-        .browser
-        .lock()
-        .await
-        .container(container)?
-        .upstream_proxy
-        .clone();
-    state
-        .resolve_upstream(route)
-        .await
-        .map_err(WisError::from)?;
+    relink(&app, &state, id, Some(container)).await
+}
 
-    let (workspace, left, pages) = mutate(&app, &state, |s| {
-        let left = Some(s.workspace(id)?.container_id).filter(|c| *c != container);
-        let next = s.with_workspace_container(id, container)?;
+/// Gives a workspace a new container named after it and rebuilds its pages
+/// in that container's store.
+#[tauri::command]
+pub async fn create_workspace_container(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: WorkspaceId,
+) -> WisResult<Workspace> {
+    relink(&app, &state, id, None).await
+}
+
+/// Links the workspace to `container`, or to a new one when `None`.
+async fn relink(
+    app: &AppHandle,
+    state: &State<'_, AppState>,
+    id: WorkspaceId,
+    container: Option<wis_core::ContainerId>,
+) -> WisResult<Workspace> {
+    if let Some(container) = container {
+        let route = state
+            .browser
+            .lock()
+            .await
+            .container(container)?
+            .upstream_proxy
+            .clone();
+        state
+            .resolve_upstream(route)
+            .await
+            .map_err(WisError::from)?;
+    }
+
+    let (workspace, left, pages) = mutate(app, state, |s| {
+        let before = s.workspace(id)?.container_id;
+        let next = match container {
+            Some(container) => s.with_workspace_container(id, container)?,
+            None => s.with_new_container_for(id)?.0,
+        };
+        let container = next.workspace(id)?.container_id;
+        let left = Some(before).filter(|c| *c != container);
         let mut pages = crate::protection::hardening::web_pages(&next, &[id]);
         if cfg!(windows) {
             pages.extend(canvas_tabs(&next, &[id]));
@@ -367,13 +395,13 @@ pub async fn set_workspace_container(
 
     if let Some(left) = left {
         #[cfg(target_os = "macos")]
-        crate::extensions::leave(&app, id, left);
+        crate::extensions::leave(app, id, left);
 
         #[cfg(not(target_os = "macos"))]
         let _ = left;
 
-        crate::protection::hardening::rebuild_workspaces(&app, &state, &[id], pages);
-        log::info!("workspace {id} now in container {container}");
+        crate::protection::hardening::rebuild_workspaces(app, state, &[id], pages);
+        log::info!("workspace {id} now in container {}", workspace.container_id);
     }
 
     Ok(workspace)

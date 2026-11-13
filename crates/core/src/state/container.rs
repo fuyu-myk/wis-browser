@@ -23,6 +23,46 @@ impl BrowserState {
         Ok(self.container_of(workspace)?.is_private())
     }
 
+    /// Adds a saved container in the default privacy mode, linked to nothing,
+    /// named `name` or, when that is taken, `name 2`, `name 3` and so on.
+    pub fn with_new_container(&self, name: &str) -> (Self, Container) {
+        let taken = |candidate: &str| self.containers.iter().any(|c| c.name == candidate);
+        let name = (1..)
+            .map(|n| match n {
+                1 => name.to_owned(),
+                n => format!("{name} {n}"),
+            })
+            .find(|candidate| !taken(candidate))
+            .expect("some numbered name is free");
+        let container = Container {
+            id: ContainerId::new(),
+            name,
+            kind: ContainerKind::Regular,
+            privacy_mode: self.settings.default_privacy_mode,
+            upstream_proxy: None,
+            lockdown: false,
+        };
+        let mut containers = self.containers.clone();
+        containers.push(container.clone());
+        (
+            Self {
+                containers,
+                ..self.clone()
+            },
+            container,
+        )
+    }
+
+    /// Gives a regular workspace a new container named after it. Its previous
+    /// container stays, with its site data.
+    pub fn with_new_container_for(&self, workspace: WorkspaceId) -> WisResult<(Self, Container)> {
+        let (next, container) = self.with_new_container(&self.workspace(workspace)?.name);
+        Ok((
+            next.with_workspace_container(workspace, container.id)?,
+            container,
+        ))
+    }
+
     pub fn workspaces_in(&self, container: ContainerId) -> impl Iterator<Item = &Workspace> {
         self.workspaces
             .iter()
@@ -162,34 +202,127 @@ mod tests {
     }
 
     #[test]
-    fn a_fresh_profile_has_global_and_the_first_workspace_s_own_container() {
+    fn a_fresh_profile_has_global_and_its_first_workspace_shares_it() {
         let state = BrowserState::new_with_defaults();
-        assert_eq!(
-            kinds(&state),
-            [ContainerKind::Global, ContainerKind::Regular]
-        );
+        assert_eq!(kinds(&state), [ContainerKind::Global]);
         let first = state.workspaces[0].id;
-        let own = state.container_of(first).expect("own container");
-        assert_eq!(own.id.as_uuid(), first.as_uuid());
-        assert!(state.container(GLOBAL_CONTAINER_ID).is_ok());
+        assert_eq!(
+            state.container_of(first).expect("linked").id,
+            GLOBAL_CONTAINER_ID
+        );
         assert!(state.invariant_violations().is_empty());
     }
 
     #[test]
-    fn a_new_workspace_gets_its_own_container_in_the_default_mode() {
+    fn a_new_workspace_shares_global_and_a_private_one_gets_its_own() {
+        let state = BrowserState::new_with_defaults();
+        let (state, work) = state.with_new_workspace("Work".into(), AccentColor::Mint);
+        assert_eq!(work.container_id, GLOBAL_CONTAINER_ID);
+        assert_eq!(kinds(&state), [ContainerKind::Global]);
+
+        let (state, private) =
+            state.with_new_private_workspace("Private".into(), AccentColor::Mint);
+        assert!(state.container_of(private.id).expect("own").is_private());
+        assert!(state.invariant_violations().is_empty());
+    }
+
+    #[test]
+    fn a_workspace_gets_a_new_container_named_after_it_in_the_default_mode() {
         let state = BrowserState::new_with_defaults().with_settings(UserSettingsPatch {
             default_privacy_mode: Some(PrivacyMode::Strict),
             ..Default::default()
         });
         let (state, work) = state.with_new_workspace("Work".into(), AccentColor::Mint);
-        let own = state.container_of(work.id).expect("own container");
+        let (state, own) = state.with_new_container_for(work.id).expect("made");
         assert_eq!(own.name, "Work");
         assert_eq!(own.kind, ContainerKind::Regular);
         assert_eq!(own.privacy_mode, PrivacyMode::Strict);
+        assert_eq!((own.upstream_proxy.clone(), own.lockdown), (None, false));
+        assert_eq!(state.container_of(work.id).expect("linked"), &own);
+        assert!(state.container(GLOBAL_CONTAINER_ID).is_ok());
+        assert!(state.invariant_violations().is_empty());
 
-        let (state, private) =
-            state.with_new_private_workspace("Private".into(), AccentColor::Mint);
-        assert!(state.container_of(private.id).expect("own").is_private());
+        let (_, again) = state.with_new_container_for(work.id).expect("again");
+        assert_ne!(again.id, own.id, "each is new");
+    }
+
+    #[test]
+    fn a_private_or_unknown_workspace_gets_no_new_container() {
+        let (state, private) = BrowserState::new_with_defaults()
+            .with_new_private_workspace("Private".into(), AccentColor::Mint);
+        assert!(matches!(
+            state.with_new_container_for(private.id),
+            Err(WisError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            state.with_new_container_for(WorkspaceId::new()),
+            Err(WisError::WorkspaceNotFound { .. })
+        ));
+    }
+
+    #[test]
+    fn a_workspace_opened_from_another_shares_its_container() {
+        let (state, work) =
+            BrowserState::new_with_defaults().with_new_workspace("Work".into(), AccentColor::Mint);
+        let (state, own) = state.with_new_container_for(work.id).expect("own");
+        let (state, opened) =
+            state.with_new_workspace_from("Link".into(), AccentColor::Sun, work.id);
+        assert_eq!(opened.container_id, own.id);
+
+        let home = state.workspaces[0].id;
+        let (state, from_global) =
+            state.with_new_workspace_from("Link".into(), AccentColor::Sun, home);
+        assert_eq!(from_global.container_id, GLOBAL_CONTAINER_ID);
+
+        let (state, private) = state.with_new_private_workspace("Private".into(), AccentColor::Ink);
+        let (state, from_private) =
+            state.with_new_workspace_from("Link".into(), AccentColor::Sun, private.id);
+        assert!(
+            matches!(state.is_private(from_private.id), Ok(true)),
+            "a private page opens privately"
+        );
+        assert_ne!(from_private.container_id, private.container_id);
+        let (state, from_gone) =
+            state.with_new_workspace_from("Link".into(), AccentColor::Sun, WorkspaceId::new());
+        assert_eq!(from_gone.container_id, GLOBAL_CONTAINER_ID);
+        assert!(state.invariant_violations().is_empty());
+    }
+
+    #[test]
+    fn a_new_container_s_name_is_never_taken() {
+        let state = BrowserState::new_with_defaults();
+        let (state, first) = state.with_new_container("Work");
+        let (state, second) = state.with_new_container("Work");
+        let (state, third) = state.with_new_container("Work");
+        assert_eq!(
+            [first.name, second.name, third.name],
+            ["Work", "Work 2", "Work 3"]
+        );
+        let (state, global) = state.with_new_container("Global");
+        assert_eq!(global.name, "Global 2");
+
+        let (state, work) = state.with_new_workspace("Work".into(), AccentColor::Mint);
+        let (_, own) = state.with_new_container_for(work.id).expect("own");
+        assert_eq!(own.name, "Work 4");
+    }
+
+    #[test]
+    fn renaming_a_workspace_leaves_a_container_it_did_not_start_with() {
+        let state = BrowserState::new_with_defaults();
+        let id = state.workspaces[0].id;
+        let (state, own) = state.with_new_container_for(id).expect("own");
+        let state = state
+            .with_renamed_workspace(id, "Home".into())
+            .expect("renamed");
+        assert_eq!(state.container(own.id).expect("own").name, "Personal");
+    }
+
+    #[test]
+    fn a_new_container_stands_alone_until_linked() {
+        let state = BrowserState::new_with_defaults();
+        let (state, banking) = state.with_new_container("Banking");
+        assert_eq!(state.container(banking.id).expect("added").name, "Banking");
+        assert_eq!(state.workspaces_in(banking.id).count(), 0);
         assert!(state.invariant_violations().is_empty());
     }
 
@@ -219,6 +352,7 @@ mod tests {
     fn a_workspace_s_protection_is_its_container_s() {
         let state = BrowserState::new_with_defaults();
         let id = state.workspaces[0].id;
+        let (state, _) = state.with_new_container_for(id).expect("own");
         let state = state
             .with_workspace_privacy_mode(id, PrivacyMode::Permissive)
             .and_then(|s| s.with_workspace_upstream_proxy(id, Some(UpstreamProxy::Tor)))
@@ -242,42 +376,59 @@ mod tests {
     }
 
     #[test]
-    fn removing_a_workspace_drops_its_own_container_but_never_global() {
+    fn removing_a_workspace_drops_its_unshared_container_but_never_global() {
         let (state, work) =
             BrowserState::new_with_defaults().with_new_workspace("Work".into(), AccentColor::Mint);
+        let (state, own) = state.with_new_container_for(work.id).expect("own");
         let state = state.with_workspace_removed(work.id).expect("removed");
-        assert_eq!(
-            kinds(&state),
-            [ContainerKind::Global, ContainerKind::Regular]
-        );
+        assert_eq!(kinds(&state), [ContainerKind::Global]);
         assert!(matches!(
-            state.container(ContainerId::of_workspace(work.id)),
+            state.container(own.id),
             Err(WisError::ContainerNotFound { .. })
         ));
+
+        let (state, home) = state.with_new_workspace("Home".into(), AccentColor::Mint);
+        let state = state.with_workspace_removed(home.id).expect("removed");
+        assert_eq!(kinds(&state), [ContainerKind::Global]);
     }
 
     #[test]
     fn a_workspace_needs_its_container_and_a_profile_one_global() {
         let mut state = BrowserState::new_with_defaults();
-        state.containers.retain(|c| c.id == GLOBAL_CONTAINER_ID);
+        state.workspaces[0].container_id = ContainerId::new();
         assert_eq!(state.invariant_violations().len(), 1, "orphaned workspace");
 
         let mut state = BrowserState::new_with_defaults();
         state.containers.retain(|c| c.id != GLOBAL_CONTAINER_ID);
-        assert_eq!(state.invariant_violations().len(), 1, "no Global container");
+        assert!(state
+            .invariant_violations()
+            .contains(&"no Global container".to_owned()));
     }
 
     #[test]
-    fn renaming_a_workspace_renames_its_own_container() {
-        let state = BrowserState::new_with_defaults();
+    fn renaming_a_workspace_renames_the_container_it_had_before_containers() {
+        let mut state = BrowserState::new_with_defaults();
         let id = state.workspaces[0].id;
-        let state = state
+        let own = Container::own(id, "Personal", false, PrivacyMode::Balanced);
+        state.containers.push(own.clone());
+        let linked = state.with_workspace_container(id, own.id).expect("linked");
+        let renamed = linked
             .with_renamed_workspace(id, "Home".into())
             .expect("renamed");
-        assert_eq!(state.container_of(id).expect("own").name, "Home");
+        assert_eq!(renamed.container_of(id).expect("own").name, "Home");
         assert_eq!(
-            state.container(GLOBAL_CONTAINER_ID).expect("global").name,
+            renamed.container(GLOBAL_CONTAINER_ID).expect("global").name,
             "Global"
+        );
+
+        let left = linked
+            .with_workspace_container(id, GLOBAL_CONTAINER_ID)
+            .and_then(|s| s.with_renamed_workspace(id, "Home".into()))
+            .expect("left, renamed");
+        assert_eq!(
+            left.container(own.id).expect("kept").name,
+            "Personal",
+            "not once the workspace has left it"
         );
     }
 
@@ -321,9 +472,9 @@ mod tests {
         let (state, work) =
             BrowserState::new_with_defaults().with_new_workspace("Work".into(), AccentColor::Mint);
         let home = state.workspaces[0].id;
+        let (state, own) = state.with_new_container_for(work.id).expect("own");
         let state = state
-            .with_workspace_container(home, GLOBAL_CONTAINER_ID)
-            .and_then(|s| s.with_workspace_container(work.id, GLOBAL_CONTAINER_ID))
+            .with_workspace_container(work.id, GLOBAL_CONTAINER_ID)
             .expect("linked");
         assert!(state.invariant_violations().is_empty());
         let linked: Vec<WorkspaceId> = state
@@ -340,8 +491,8 @@ mod tests {
             PrivacyMode::Strict
         );
         assert!(
-            state.container(ContainerId::of_workspace(work.id)).is_ok(),
-            "its own container stays, with its site data"
+            state.container(own.id).is_ok(),
+            "its previous container stays, with its site data"
         );
     }
 
@@ -371,8 +522,8 @@ mod tests {
 
     #[test]
     fn container_ids_are_unique_and_only_global_is_global() {
-        let mut twice = BrowserState::new_with_defaults();
-        twice.containers.push(twice.containers[1].clone());
+        let (mut twice, banking) = BrowserState::new_with_defaults().with_new_container("Banking");
+        twice.containers.push(banking);
         assert_eq!(twice.invariant_violations().len(), 1);
 
         let mut posing = BrowserState::new_with_defaults();

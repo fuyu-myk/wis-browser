@@ -189,6 +189,7 @@ fn containers_survive_round_trip_and_private_ones_never_reach_disk() {
     let store = fresh_store();
     let s0 = BrowserState::new_with_defaults();
     let id = s0.workspaces[0].id;
+    let (s0, _) = s0.with_new_container_for(id).unwrap();
     let (s1, private_ws) = s0.with_new_private_workspace("Private".into(), AccentColor::Ink);
     let state = s1
         .with_workspace_privacy_mode(id, PrivacyMode::Strict)
@@ -215,10 +216,15 @@ fn a_workspace_linked_to_another_container_stays_linked() {
     let store = fresh_store();
     let s0 = BrowserState::new_with_defaults();
     let id = s0.workspaces[0].id;
+    let (s0, own) = s0.with_new_container_for(id).unwrap();
     let state = s0
         .with_workspace_privacy_mode(id, PrivacyMode::Strict)
         .and_then(|s| s.with_workspace_container(id, wis_core::GLOBAL_CONTAINER_ID))
         .unwrap();
+    assert!(
+        state.container(own.id).is_ok(),
+        "the container it left stays"
+    );
 
     store.save_state(&state).expect("save");
     let loaded = store.load_state().expect("load").unwrap();

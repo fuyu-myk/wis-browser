@@ -545,6 +545,11 @@ export const commands = {
     return invoke('set_workspace_container', { id, container })
   },
 
+  /** Give a workspace a new container named after it; its pages reopen there. */
+  async createWorkspaceContainer(id: WorkspaceId): Promise<Workspace> {
+    return invoke('create_workspace_container', { id })
+  },
+
   /** Probe an upstream proxy for reachability. Rejects with the failure reason. */
   async testUpstream(upstream: UpstreamProxy): Promise<void> {
     return invoke('test_upstream', { upstream })

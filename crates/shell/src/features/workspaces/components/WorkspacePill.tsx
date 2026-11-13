@@ -230,6 +230,8 @@ export function WorkspacePill({ state, onOpenChange }: WorkspacePillProps) {
   )
 }
 
+const NEW_CONTAINER = 'new'
+
 interface WorkspacePopoverProps {
   workspaces: Workspace[]
   privateIds: ReadonlySet<WorkspaceId>
@@ -331,9 +333,11 @@ function WorkspacePopover({
   })
 
   const link = useMutation({
-    mutationFn: ({ id, container }: { id: WorkspaceId; container: ContainerId }) =>
-      commands.setWorkspaceContainer(id, container),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: BROWSER_STATE_KEY }),
+    mutationFn: ({ id, container }: { id: WorkspaceId; container: ContainerId | null }) =>
+      container
+        ? commands.setWorkspaceContainer(id, container)
+        : commands.createWorkspaceContainer(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: BROWSER_STATE_KEY }),
   })
 
   // Saving a new colour appends it to the shared palette and applies it.
@@ -453,7 +457,8 @@ interface WorkspaceRowProps {
   onIcon: (icon: string | null) => void
   containers: Container[]
   linking: boolean
-  onContainer: (container: ContainerId) => void
+  /** `null` asks for a new container. */
+  onContainer: (container: ContainerId | null) => void
   onAddCustom: (hex: string) => void
   palette: string[]
   onDeleteRequest: () => void
@@ -651,13 +656,17 @@ function WorkspaceRow({
               <select
                 value={ws.container_id}
                 disabled={linking}
-                onChange={(e) => onContainer(e.currentTarget.value as ContainerId)}
+                onChange={(e) => {
+                  const value = e.currentTarget.value
+                  onContainer(value === NEW_CONTAINER ? null : (value as ContainerId))
+                }}
               >
                 {containers.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
                   </option>
                 ))}
+                <option value={NEW_CONTAINER}>New container</option>
               </select>
             </span>
           </label>

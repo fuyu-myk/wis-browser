@@ -587,12 +587,17 @@ mod tests {
     }
 
     #[test]
-    fn a_workspace_whose_container_is_gone_gets_its_own_back_from_its_columns() {
+    fn a_lost_container_comes_back_under_its_id_from_its_workspaces_columns() {
         let mut conn = Connection::open_in_memory().expect("open in-memory db");
         run(&mut conn).expect("migrate");
         let state = wis_core::BrowserState::new_with_defaults();
         let id = state.workspaces[0].id;
-        let state = state.with_workspace_lockdown(id, true).expect("lockdown");
+        let (state, work) = state.with_new_workspace("Work".into(), wis_core::AccentColor::Mint);
+        let (state, shared) = state.with_new_container_for(id).expect("new");
+        let state = state
+            .with_workspace_container(work.id, shared.id)
+            .and_then(|s| s.with_workspace_lockdown(id, true))
+            .expect("shared, locked");
         let tx = conn.transaction().expect("tx");
         crate::sqlite::repo::save(&tx, &state).expect("save");
         tx.commit().expect("commit");
@@ -602,7 +607,39 @@ mod tests {
         let loaded = crate::sqlite::repo::load(&conn)
             .expect("load")
             .expect("state");
-        assert!(loaded.container_of(id).expect("repaired").lockdown);
+        let repaired = loaded.container_of(id).expect("repaired");
+        assert_eq!(repaired.id, shared.id, "its store keeps its identity");
+        assert!(repaired.lockdown);
+        assert_eq!(
+            loaded.container_of(work.id).expect("work").id,
+            shared.id,
+            "still shared"
+        );
+        assert!(loaded.invariant_violations().is_empty());
+    }
+
+    #[test]
+    fn a_lost_global_comes_back_with_the_route_its_workspaces_saved() {
+        let mut conn = Connection::open_in_memory().expect("open in-memory db");
+        run(&mut conn).expect("migrate");
+        let state = wis_core::BrowserState::new_with_defaults();
+        let id = state.workspaces[0].id;
+        let state = state
+            .with_workspace_upstream_proxy(id, Some(wis_core::UpstreamProxy::Tor))
+            .expect("tor");
+        let tx = conn.transaction().expect("tx");
+        crate::sqlite::repo::save(&tx, &state).expect("save");
+        tx.commit().expect("commit");
+        conn.execute("DELETE FROM containers", []).expect("drop");
+
+        let loaded = crate::sqlite::repo::load(&conn)
+            .expect("load")
+            .expect("state");
+        let global = &loaded.containers[0];
+        assert_eq!(global.id, wis_core::GLOBAL_CONTAINER_ID);
+        assert_eq!(global.name, "Global");
+        assert_eq!(global.upstream_proxy, Some(wis_core::UpstreamProxy::Tor));
+        assert_eq!(loaded.container_of(id).expect("linked").id, global.id);
         assert!(loaded.invariant_violations().is_empty());
     }
 
@@ -636,6 +673,7 @@ mod tests {
         run(&mut conn).expect("migrate");
         let state = wis_core::BrowserState::new_with_defaults();
         let id = state.workspaces[0].id;
+        let (state, own) = state.with_new_container_for(id).expect("own");
         let tx = conn.transaction().expect("tx");
         crate::sqlite::repo::save(&tx, &state).expect("save");
         tx.commit().expect("commit");
@@ -650,7 +688,7 @@ mod tests {
             .expect("state");
         assert!(loaded.invariant_violations().is_empty());
         assert!(loaded.container(wis_core::GLOBAL_CONTAINER_ID).is_ok());
-        assert!(loaded.container_of(id).is_ok());
+        assert_eq!(loaded.container_of(id).expect("rebuilt").id, own.id);
     }
 
     #[test]
@@ -659,6 +697,7 @@ mod tests {
         run(&mut conn).expect("migrate");
         let state = wis_core::BrowserState::new_with_defaults();
         let id = state.workspaces[0].id;
+        let (state, _) = state.with_new_container_for(id).expect("own");
         let tx = conn.transaction().expect("tx");
         crate::sqlite::repo::save(&tx, &state).expect("save");
         tx.commit().expect("commit");
@@ -671,7 +710,11 @@ mod tests {
             .expect("load")
             .expect("state");
         assert!(loaded.invariant_violations().is_empty());
-        assert!(!loaded.container_of(id).expect("own").is_private());
+        assert_eq!(
+            loaded.container_of(id).expect("own").kind,
+            wis_core::ContainerKind::Regular
+        );
+        assert_eq!(loaded.containers[0].kind, wis_core::ContainerKind::Global);
     }
 
     #[test]

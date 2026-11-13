@@ -255,11 +255,8 @@ mod tests {
         let (base, work) = BrowserState::new_with_defaults()
             .with_new_workspace("Work".into(), wis_core::AccentColor::Mint);
         let (base, other) = base.with_new_workspace("Other".into(), wis_core::AccentColor::Rose);
+        let (base, _) = base.with_new_container_for(other.id).expect("own");
         let home = base.active_workspace_id;
-        let base = base
-            .with_workspace_container(home, wis_core::GLOBAL_CONTAINER_ID)
-            .and_then(|s| s.with_workspace_container(work.id, wis_core::GLOBAL_CONTAINER_ID))
-            .expect("linked");
         let tab = |ws, url: &str| wis_core::Tab::new(ws, url::Url::parse(url).unwrap());
         let (a, b, c) = (
             tab(home, "https://a.test/"),

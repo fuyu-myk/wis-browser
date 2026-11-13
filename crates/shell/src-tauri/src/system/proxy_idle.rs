@@ -89,13 +89,15 @@ mod tests {
         let (state, work) =
             BrowserState::new_with_defaults().with_new_workspace("Work".into(), AccentColor::Mint);
         let (state, other) = state.with_new_workspace("Other".into(), AccentColor::Rose);
+        let (state, work) = state.with_new_container_for(work.id).expect("own");
+        let (state, other_container) = state.with_new_container_for(other.id).expect("own");
         let home = state
             .workspace(state.active_workspace_id)
             .expect("home")
             .container_id;
         let registered = HashMap::from([
-            ("tab-a".to_owned(), work.container_id),
-            ("peek-x".to_owned(), other.container_id),
+            ("tab-a".to_owned(), work.id),
+            ("peek-x".to_owned(), other_container.id),
         ]);
 
         assert_eq!(
@@ -105,7 +107,7 @@ mod tests {
                 ["tab-a", "peek-x", "chrome"].into_iter(),
                 std::iter::empty()
             ),
-            HashSet::from([home, work.container_id, other.container_id])
+            HashSet::from([home, work.id, other_container.id])
         );
         assert_eq!(
             live_containers(
@@ -114,7 +116,7 @@ mod tests {
                 ["tab-a"].into_iter(),
                 [other.id].into_iter()
             ),
-            HashSet::from([home, work.container_id, other.container_id]),
+            HashSet::from([home, work.id, other_container.id]),
             "a window shows Other, whose Peek may be opening"
         );
         assert_eq!(

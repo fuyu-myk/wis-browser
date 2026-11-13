@@ -526,6 +526,7 @@ pub fn run() {
             commands::set_workspace_privacy_mode,
             commands::set_workspace_upstream,
             commands::set_workspace_container,
+            commands::create_workspace_container,
             commands::test_upstream,
             commands::tor_available,
             commands::create_tab,
