@@ -381,6 +381,9 @@ pub trait Storage: Send + Sync {
     /// `max_age_days` ago (`0` deletes all). Hygiene + blast-radius bound.
     fn purge_stale_session_cookies(&self, max_age_days: i64) -> StorageResult<()>;
 
+    /// Delete a deleted container's session-cookie snapshot.
+    fn delete_session_cookies(&self, container: ContainerId) -> StorageResult<()>;
+
     // -- per-tab session restore (interactionState; see migration M0018) ----
 
     /// Persist a tab's serialized WKWebView `interactionState` (base64), so its

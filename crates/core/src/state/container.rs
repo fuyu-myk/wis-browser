@@ -1,8 +1,18 @@
 use super::*;
 use crate::ids::ContainerId;
 use crate::privacy::policy::PrivacyMode;
-use crate::workspaces::container::{clean_container_name, Container, ContainerKind};
+use crate::workspaces::container::{
+    clean_container_name, Container, ContainerKind, MAX_CONTAINER_NAME_CHARS,
+};
 use crate::workspaces::proxy::UpstreamProxy;
+
+/// `name n`, cut so it stays within [`MAX_CONTAINER_NAME_CHARS`].
+fn numbered(name: &str, n: u32) -> String {
+    let suffix = format!(" {n}");
+    let room = MAX_CONTAINER_NAME_CHARS.saturating_sub(suffix.chars().count());
+    let base: String = name.chars().take(room).collect();
+    format!("{}{suffix}", base.trim_end())
+}
 
 impl BrowserState {
     pub fn container(&self, id: ContainerId) -> WisResult<&Container> {
@@ -32,7 +42,7 @@ impl BrowserState {
         let name = (1..)
             .map(|n| match n {
                 1 => name.to_owned(),
-                n => format!("{name} {n}"),
+                n => numbered(&name, n),
             })
             .find(|candidate| !taken(candidate))
             .expect("some numbered name is free");
@@ -159,6 +169,68 @@ impl BrowserState {
             });
         }
         self.map_container(container, |c| c.with_name(&name))
+    }
+
+    /// Deletes a saved container: its workspaces move to Global and extensions
+    /// forget it. Returns the workspaces moved. Global stays, and a private
+    /// container ends with its window.
+    pub fn with_container_removed(&self, id: ContainerId) -> WisResult<(Self, Vec<WorkspaceId>)> {
+        match self.container(id)?.kind {
+            ContainerKind::Global => {
+                return Err(WisError::InvalidInput {
+                    message: "Global is never deleted".to_owned(),
+                })
+            }
+            ContainerKind::Private => {
+                return Err(WisError::InvalidInput {
+                    message: "a private container ends with its window".to_owned(),
+                })
+            }
+            ContainerKind::Regular => {}
+        }
+        let moved: Vec<WorkspaceId> = self.workspaces_in(id).map(|w| w.id).collect();
+        let workspaces = self
+            .workspaces
+            .iter()
+            .map(|w| {
+                if w.container_id == id {
+                    Workspace {
+                        container_id: GLOBAL_CONTAINER_ID,
+                        ..w.clone()
+                    }
+                } else {
+                    w.clone()
+                }
+            })
+            .collect();
+        let containers = self
+            .containers
+            .iter()
+            .filter(|c| c.id != id)
+            .cloned()
+            .collect();
+        let extensions = self
+            .settings
+            .extensions
+            .iter()
+            .map(|ext| crate::extensions::installed::InstalledExtension {
+                disabled_in: ext
+                    .disabled_in
+                    .iter()
+                    .copied()
+                    .filter(|c| *c != id)
+                    .collect(),
+                ..ext.clone()
+            })
+            .collect();
+
+        let next = Self {
+            workspaces,
+            containers,
+            ..self.clone()
+        }
+        .with_extensions(extensions);
+        Ok((next, moved))
     }
 
     /// Each workspace's container exists; a private container holds exactly
@@ -513,6 +585,85 @@ mod tests {
         );
         assert!(own.is_private());
         assert!(state.invariant_violations().is_empty());
+    }
+
+    #[test]
+    fn deleting_a_container_moves_its_workspaces_to_global_and_extensions_forget_it() {
+        let (state, work) =
+            BrowserState::new_with_defaults().with_new_workspace("Work".into(), AccentColor::Mint);
+        let (state, banking) = state.with_new_container_for(work.id).expect("own");
+        let (state, kept) = state.with_new_container("Kept");
+        let state = state.with_extensions(vec![crate::extensions::installed::InstalledExtension {
+            id: "0123456789abcdef0123456789abcdef".into(),
+            disabled_in: vec![banking.id, kept.id],
+            ..Default::default()
+        }]);
+
+        let (state, moved) = state.with_container_removed(banking.id).expect("removed");
+        assert_eq!(moved, [work.id]);
+        assert_eq!(
+            state.container_of(work.id).expect("linked").id,
+            GLOBAL_CONTAINER_ID
+        );
+        assert!(matches!(
+            state.container(banking.id),
+            Err(WisError::ContainerNotFound { .. })
+        ));
+        assert_eq!(state.settings.extensions[0].disabled_in, [kept.id]);
+        assert!(state.invariant_violations().is_empty());
+
+        let (_, none) = state.with_container_removed(kept.id).expect("unused");
+        assert!(none.is_empty());
+    }
+
+    #[test]
+    fn deleting_a_shared_container_keeps_its_workspaces_tabs_and_the_active_one() {
+        let (state, work) =
+            BrowserState::new_with_defaults().with_new_workspace("Work".into(), AccentColor::Mint);
+        let home = state.workspaces[0].id;
+        let (state, shared) = state.with_new_container_for(home).expect("own");
+        let state = state
+            .with_workspace_container(work.id, shared.id)
+            .and_then(|s| s.with_active_workspace(work.id))
+            .expect("shared, active");
+        let (state, _) = state.with_new_tab(home, "https://a.example/").expect("tab");
+        let (state, _) = state
+            .with_new_tab(work.id, "https://b.example/")
+            .expect("tab");
+
+        let (after, moved) = state.with_container_removed(shared.id).expect("removed");
+        assert_eq!(moved, [home, work.id]);
+        assert_eq!(after.tabs, state.tabs);
+        assert_eq!(after.active_workspace_id, work.id);
+        assert!(after.invariant_violations().is_empty());
+    }
+
+    #[test]
+    fn a_numbered_name_stays_within_the_limit() {
+        let long = "x".repeat(MAX_CONTAINER_NAME_CHARS);
+        let (state, first) = BrowserState::new_with_defaults().with_new_container(&long);
+        let (_, second) = state.with_new_container(&long);
+        assert_eq!(first.name, long);
+        assert_eq!(second.name.chars().count(), MAX_CONTAINER_NAME_CHARS);
+        assert!(second.name.ends_with(" 2"));
+    }
+
+    #[test]
+    fn global_and_private_containers_are_never_deleted() {
+        let (state, private) = BrowserState::new_with_defaults()
+            .with_new_private_workspace("Private".into(), AccentColor::Ink);
+        assert!(matches!(
+            state.with_container_removed(GLOBAL_CONTAINER_ID),
+            Err(WisError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            state.with_container_removed(private.container_id),
+            Err(WisError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            state.with_container_removed(ContainerId::new()),
+            Err(WisError::ContainerNotFound { .. })
+        ));
     }
 
     #[test]

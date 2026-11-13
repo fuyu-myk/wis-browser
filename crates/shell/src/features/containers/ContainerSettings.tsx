@@ -7,6 +7,7 @@ import { Segmented, Switch } from '@/components/controls'
 import { errorMessage } from '@/lib/errors'
 import { isFeatureUnavailableHere } from '@/lib/platformSupport'
 import { ContainerRoute } from '@/features/containers/ContainerRoute'
+import { VaultActions } from '@/features/vault/components/VaultRow'
 import { PRIVACY_DESCRIPTIONS, PRIVACY_OPTIONS } from '@/features/workspaces/lib/containers'
 import { BROWSER_STATE_KEY } from '@/hooks/useBrowserState'
 
@@ -21,6 +22,9 @@ interface ContainerSettingsProps {
   /** Focus the name field, for a container just made. */
   focusName: boolean
   onNameFocused: () => void
+  /** Asks to remove the container; only saved ones offer it. */
+  onRemove: () => void
+  removing: boolean
 }
 
 export function ContainerSettings({
@@ -29,6 +33,8 @@ export function ContainerSettings({
   otherNames,
   focusName,
   onNameFocused,
+  onRemove,
+  removing,
 }: ContainerSettingsProps) {
   const qc = useQueryClient()
   const [error, setError] = useState<string | null>(null)
@@ -65,7 +71,9 @@ export function ContainerSettings({
         </div>
         <Segmented
           value={container.privacy_mode}
-          onChange={(mode: PrivacyMode) => run(commands.setContainerPrivacyMode(container.id, mode))}
+          onChange={(mode: PrivacyMode) =>
+            run(commands.setContainerPrivacyMode(container.id, mode))
+          }
           options={PRIVACY_OPTIONS}
           ariaLabel={`Protection of ${container.name}`}
         />
@@ -76,9 +84,9 @@ export function ContainerSettings({
           <div className="l">
             <span>Lockdown Mode</span>
             <span>
-              Turns off what attacks most often exploit: the JavaScript compiler, WebAssembly, WebGL,
-              WebRTC, service workers, and camera and microphone access. Some sites break. Open tabs
-              reload.
+              Turns off what attacks most often exploit: the JavaScript compiler, WebAssembly,
+              WebGL, WebRTC, service workers, and camera and microphone access. Some sites break.
+              Open tabs reload.
             </span>
           </div>
           <Switch
@@ -92,6 +100,13 @@ export function ContainerSettings({
         <p className="kb-ctr-error" role="alert">
           {error}
         </p>
+      )}
+      {container.kind === 'regular' && (
+        <VaultActions
+          removeLabel={`Remove ${container.name}`}
+          removing={removing}
+          onRemove={onRemove}
+        />
       )}
     </>
   )

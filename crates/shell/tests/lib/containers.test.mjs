@@ -9,6 +9,7 @@ import {
   containerOf,
   containerPointer,
   isPrivate,
+  removalMessage,
   linkableContainers,
   routePhrase,
   sharingWith,
@@ -130,5 +131,21 @@ test('a closed container row marks what sets it apart', () => {
   assert.deepEqual(
     containerMarks({ ...global, upstream_proxy: { kind: 'socks5', host: '127.0.0.1', port: 9050 } }),
     ['SOCKS5'],
+  )
+})
+
+test('removing a container says where its workspaces go and what is lost', () => {
+  assert.equal(removalMessage([]), 'Its logins and site data are deleted.')
+  assert.equal(
+    removalMessage([{ name: 'Work' }]),
+    'Work moves to Global. The container’s logins and site data are deleted.',
+  )
+  assert.equal(
+    removalMessage([{ name: 'Home' }, { name: 'Work' }]),
+    'Home and Work move to Global. The container’s logins and site data are deleted.',
+  )
+  assert.equal(
+    removalMessage([{ name: 'Home' }, { name: 'Work' }, { name: 'News' }]),
+    'Home, Work and News move to Global. The container’s logins and site data are deleted.',
   )
 })

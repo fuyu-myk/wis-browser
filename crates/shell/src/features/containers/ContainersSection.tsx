@@ -1,9 +1,16 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { commands } from '@/bindings/commands'
-import type { BrowserState, Container, ContainerId, UserSettings, UserSettingsPatch } from '@/bindings/types'
+import type {
+  BrowserState,
+  Container,
+  ContainerId,
+  UserSettings,
+  UserSettingsPatch,
+} from '@/bindings/types'
 import { Segmented } from '@/components/controls'
+import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { SettingsGroup } from '@/components/SettingsGroup'
 import { ContainerSettings } from '@/features/containers/ContainerSettings'
 import { VaultRow } from '@/features/vault/components/VaultRow'
@@ -15,7 +22,9 @@ import {
   OPEN_CONTAINER_EVENT,
   PRIVACY_DESCRIPTIONS,
   PRIVACY_OPTIONS,
+  removalMessage,
   usersLine,
+  type ContainerEntry,
 } from '@/features/workspaces/lib/containers'
 import { BROWSER_STATE_KEY } from '@/hooks/useBrowserState'
 
@@ -29,6 +38,8 @@ export function ContainersSection({ state, settings, onUpdate }: ContainersSecti
   const qc = useQueryClient()
   const [openId, setOpenId] = useState<ContainerId | null>(null)
   const [made, setMade] = useState<ContainerId | null>(null)
+  const [removing, setRemoving] = useState<ContainerEntry | null>(null)
+  const newButton = useRef<HTMLButtonElement | null>(null)
 
   useEffect(() => {
     const onOpen = (e: Event) => {
@@ -45,6 +56,15 @@ export function ContainersSection({ state, settings, onUpdate }: ContainersSecti
   }, [])
 
   const entries = containerEntries(state)
+
+  const remove = useMutation({
+    mutationFn: (id: ContainerId) => commands.deleteContainer(id),
+    onSuccess: () => {
+      setOpenId(null)
+      requestAnimationFrame(() => newButton.current?.focus())
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: BROWSER_STATE_KEY }),
+  })
 
   const create = useMutation({
     mutationFn: () => commands.createContainer(),
@@ -85,6 +105,7 @@ export function ContainersSection({ state, settings, onUpdate }: ContainersSecti
             )}
           </div>
           <button
+            ref={newButton}
             type="button"
             className="kb-btn"
             onClick={() => create.mutate()}
@@ -104,6 +125,7 @@ export function ContainersSection({ state, settings, onUpdate }: ContainersSecti
                 badge={<ContainerBadges container={container} />}
                 open={openId === container.id}
                 onToggle={() => {
+                  remove.reset()
                   setMade(null)
                   setOpenId(openId === container.id ? null : container.id)
                 }}
@@ -116,12 +138,34 @@ export function ContainersSection({ state, settings, onUpdate }: ContainersSecti
                     .map((e) => e.container.name)}
                   focusName={made === container.id}
                   onNameFocused={() => setMade(null)}
+                  removing={remove.isPending}
+                  onRemove={() => setRemoving({ container, users })}
                 />
               </VaultRow>
             ))}
           </ul>
         </div>
+        {remove.isError && (
+          <p className="kb-ctr-error" role="alert">
+            {errorMessage(remove.error)}
+          </p>
+        )}
       </SettingsGroup>
+      <ConfirmDialog
+        open={removing !== null}
+        title={removing ? `Remove ${removing.container.name}?` : ''}
+        message={removing ? removalMessage(removing.users) : undefined}
+        confirmLabel="Remove"
+        danger
+        onConfirm={() => {
+          if (removing) {
+            remove.reset()
+            remove.mutate(removing.container.id)
+          }
+          setRemoving(null)
+        }}
+        onCancel={() => setRemoving(null)}
+      />
     </section>
   )
 }

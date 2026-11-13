@@ -106,7 +106,8 @@ export function containerPointer(
   others: ReadonlyArray<Pick<Workspace, 'name'>>,
   aspect: 'protection' | 'network',
 ): string {
-  const named = others.length > 0 ? `${container.name}, shared with ${names(others)}` : container.name
+  const named =
+    others.length > 0 ? `${container.name}, shared with ${names(others)}` : container.name
   if (aspect === 'protection') {
     const mode = PRIVACY_OPTIONS.find((o) => o.value === container.privacy_mode)?.label
     return `${named}. ${mode} protection.`
@@ -124,4 +125,10 @@ export function containerMarks(container: Container): string[] {
     container.lockdown && 'Lockdown',
   ]
   return marks.filter((mark): mark is string => mark !== false)
+}
+
+export function removalMessage(users: ReadonlyArray<Pick<Workspace, 'name'>>): string {
+  if (users.length === 0) return 'Its logins and site data are deleted.'
+  const verb = users.length === 1 ? 'moves' : 'move'
+  return `${names(users)} ${verb} to Global. The container’s logins and site data are deleted.`
 }

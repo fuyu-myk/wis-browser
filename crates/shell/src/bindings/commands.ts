@@ -540,6 +540,11 @@ export const commands = {
     return invoke('create_container')
   },
 
+  /** Delete a container: its workspaces move to Global and its site data goes. */
+  async deleteContainer(id: ContainerId): Promise<void> {
+    return invoke('delete_container', { id })
+  },
+
   /** Rename a container; Global keeps its name. */
   async renameContainer(id: ContainerId, name: string): Promise<Container> {
     return invoke('rename_container', { id, name })

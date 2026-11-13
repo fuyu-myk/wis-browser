@@ -34,7 +34,9 @@ export function ContainerRoute({ container }: { container: Container }) {
   const [status, setStatus] = useState<ProbeStatus>({ kind: 'idle' })
   /** Shows the host and port fields before anything is stored. */
   const [manualOpen, setManualOpen] = useState(mode === 'socks5')
-  const [hostDraft, setHostDraft] = useState(current?.kind === 'socks5' ? current.host : '127.0.0.1')
+  const [hostDraft, setHostDraft] = useState(
+    current?.kind === 'socks5' ? current.host : '127.0.0.1',
+  )
   const [portDraft, setPortDraft] = useState(
     String(current?.kind === 'socks5' ? current.port : DEFAULT_SOCKS5_PORT),
   )

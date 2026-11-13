@@ -3,6 +3,7 @@
 pub(crate) mod backup;
 pub(crate) mod bookmarks;
 pub(crate) mod browser_import;
+pub(crate) mod container_data;
 pub(crate) mod cookies;
 pub(crate) mod downloads;
 pub(crate) mod favicons;

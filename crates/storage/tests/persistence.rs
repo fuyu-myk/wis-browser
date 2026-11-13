@@ -336,6 +336,20 @@ fn session_cookies_round_trip_overwrite_and_ttl() {
             .expect("other"),
         None
     );
+
+    let other = ContainerId::new();
+    store
+        .save_session_cookies(other, "blob-4")
+        .expect("save other");
+    store.delete_session_cookies(ws).expect("delete");
+    assert_eq!(store.load_session_cookies(ws, ttl).expect("deleted"), None);
+    assert_eq!(
+        store
+            .load_session_cookies(other, ttl)
+            .expect("kept")
+            .as_deref(),
+        Some("blob-4")
+    );
 }
 
 #[test]

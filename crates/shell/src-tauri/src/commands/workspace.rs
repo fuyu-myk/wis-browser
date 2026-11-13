@@ -90,11 +90,7 @@ pub(crate) async fn remove_workspace(
         container.filter(|c| browser.container(*c).is_err())
     };
     if let Some(container) = dropped {
-        crate::protection::private_store::release(app, container);
-        crate::data::favicons::release_private(container);
-        crate::protection::uncloak::forget_container(state, container);
-        state.restored_cookies.forget(container).await;
-        state.proxies.lock().await.remove(&container);
+        forget_container(app, state, container).await;
     }
 
     #[cfg(target_os = "macos")]
@@ -360,6 +356,74 @@ pub async fn create_workspace_container(
 #[tauri::command]
 pub async fn create_container(app: AppHandle, state: State<'_, AppState>) -> WisResult<Container> {
     mutate(&app, &state, |s| Ok(s.with_new_container("New container"))).await
+}
+
+/// Deletes a container: its workspaces move to Global and reopen their pages
+/// there, its session-cookie snapshot and extension data go now, and its site
+/// data store or folders once its pages have moved (`container_data`).
+#[tauri::command]
+pub async fn delete_container(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: ContainerId,
+) -> WisResult<()> {
+    if !crate::data::container_data::queue(&app, id).await {
+        return Err(WisError::PersistenceFailed {
+            reason: "the container's data could not be queued for removal".into(),
+        });
+    }
+
+    let (moved, pages) = mutate_with(&app, &state, Persist::Immediate, |s| {
+        let (next, moved) = s.with_container_removed(id)?;
+        let mut pages = crate::protection::hardening::web_pages(&next, &moved);
+        if cfg!(windows) {
+            pages.extend(canvas_tabs(&next, &moved));
+        }
+        Ok((next, (moved, pages)))
+    })
+    .await?;
+
+    let held: Vec<String> = state
+        .webview_containers
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .filter(|(_, owner)| **owner == id)
+        .map(|(label, _)| label.clone())
+        .collect();
+    #[cfg(target_os = "macos")]
+    for workspace in &moved {
+        crate::extensions::leave(&app, *workspace, id);
+    }
+
+    crate::protection::hardening::rebuild_workspaces(&app, &state, &moved, pages);
+    forget_container(&app, &state, id).await;
+
+    #[cfg(target_os = "macos")]
+    crate::extensions::forget_container(&app, id);
+
+    let storage = state.storage.clone();
+    match tokio::task::spawn_blocking(move || storage.delete_session_cookies(id)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => log::warn!("container {id}'s session cookies were not deleted: {err}"),
+        Err(err) => log::warn!("deleting container {id}'s session cookies panicked: {err}"),
+    }
+    crate::data::container_data::remove_soon(&app, id, held);
+    log::info!(
+        "container {id} deleted; {} workspaces moved to Global",
+        moved.len()
+    );
+
+    Ok(())
+}
+
+/// Drops what the app holds for a container that is gone.
+async fn forget_container(app: &AppHandle, state: &AppState, container: ContainerId) {
+    crate::protection::private_store::release(app, container);
+    crate::data::favicons::release_private(container);
+    crate::protection::uncloak::forget_container(state, container);
+    state.restored_cookies.forget(container).await;
+    state.proxies.lock().await.remove(&container);
 }
 
 /// Renames a container; Global cannot be renamed.

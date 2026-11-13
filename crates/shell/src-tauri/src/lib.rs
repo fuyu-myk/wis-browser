@@ -268,6 +268,8 @@ pub fn run() {
             // Clear any private-workspace WebView2 data folders a previous run left behind.
             #[cfg(windows)]
             commands::sweep_ephemeral_webview_data(app.handle());
+            // Remove what deleted containers left on disk.
+            data::container_data::remove_queued(app.handle());
 
             // Drop compiled rule lists from previous filter-list versions so
             // the WebKit store doesn't accumulate stale entries forever, and
@@ -529,6 +531,7 @@ pub fn run() {
             commands::create_workspace_container,
             commands::create_container,
             commands::rename_container,
+            commands::delete_container,
             commands::test_upstream,
             commands::tor_available,
             commands::create_tab,
