@@ -629,7 +629,7 @@ export interface InstalledExtension {
   id: string
   name: string
   version: string
-  disabled_in: WorkspaceId[]
+  disabled_in: ContainerId[]
   allow_private: boolean
   pinned: boolean
   granted: string[]

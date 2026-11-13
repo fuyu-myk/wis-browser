@@ -1846,8 +1846,8 @@ export const commands = {
     return invoke('extension_remove', { id })
   },
 
-  async extensionSetWorkspace(id: string, workspaceId: WorkspaceId, enabled: boolean): Promise<void> {
-    return invoke('extension_set_workspace', { id, workspaceId, enabled })
+  async extensionSetContainer(id: string, containerId: ContainerId, enabled: boolean): Promise<void> {
+    return invoke('extension_set_container', { id, containerId, enabled })
   },
 
   async extensionSetPinned(id: string, pinned: boolean): Promise<void> {

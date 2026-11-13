@@ -1,33 +1,34 @@
-//! Each regular workspace's WebKit extension controller: its store and proxy,
-//! the installed extensions loaded into it, and the tabs and window it knows.
-//! A host lives as long as its workspace's window. Main thread only, like the
-//! WebKit objects it holds; no borrow of the host table is held across a call
-//! into WebKit, which may call the adapters back.
+//! Each saved or private container's WebKit extension controller: its store
+//! and proxy, the installed extensions loaded into it, and a window with its
+//! tabs for each workspace in the container. A workspace's window lives as
+//! long as its OS window, and the host as long as one of them. Main thread
+//! only, like the WebKit objects it holds; no borrow of the host table is
+//! held across a call into WebKit, which may call the adapters back.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::ffi::{c_char, c_void, CString};
+use std::ffi::c_void;
 use std::path::{Path, PathBuf};
-use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
 
-use block2_06::RcBlock;
 use objc2_06::rc::Retained;
 use objc2_06::runtime::{AnyClass, AnyObject, ProtocolObject};
 use objc2_06::{MainThreadMarker, MainThreadOnly};
-use objc2_foundation::{
-    NSArray, NSError, NSObjectNSKeyValueCoding, NSSet, NSString, NSURL, NSUUID,
-};
+use objc2_foundation::NSString;
 use objc2_web_kit::{
     WKWebExtension, WKWebExtensionContext, WKWebExtensionContextPermissionStatus,
-    WKWebExtensionController, WKWebExtensionControllerConfiguration, WKWebExtensionDataRecord,
-    WKWebExtensionDataType, WKWebExtensionTabChangedProperties, WKWebExtensionWindow, WKWebView,
-    WKWebViewConfiguration, WKWebsiteDataStore,
+    WKWebExtensionController, WKWebExtensionControllerConfiguration, WKWebExtensionTab,
+    WKWebExtensionTabChangedProperties, WKWebExtensionWindow, WKWebView, WKWebViewConfiguration,
+    WKWebsiteDataStore,
 };
 use tokio::sync::oneshot;
 use wis_core::{ContainerId, WorkspaceId};
 
 use super::adapters::{new_delegate, new_tab, new_window, HostDelegate, HostTab, HostWindow};
+use super::configuration::{container_store, persistent_configuration, route_through_proxy};
+use super::reading::load_extension;
+use super::window_order::WindowOrder;
 use super::TabChange;
 
 /// Public from macOS 15.4; before that the class is missing.
@@ -35,31 +36,26 @@ pub(super) fn supported() -> bool {
     AnyClass::get(c"WKWebExtensionController").is_some()
 }
 
-#[link(name = "Network", kind = "framework")]
-extern "C" {
-    fn nw_endpoint_create_host(hostname: *const c_char, port: *const c_char) -> *mut AnyObject;
-    fn nw_proxy_config_create_http_connect(
-        endpoint: *mut AnyObject,
-        tls_options: *mut AnyObject,
-    ) -> *mut AnyObject;
-}
-
-struct Host {
-    generation: u64,
-    /// A private workspace's host: in-memory store and controller, and its
-    /// extensions may see private browsing.
-    private: bool,
-    /// The container whose store and extension storage the host uses.
-    container: ContainerId,
-    controller: Retained<WKWebExtensionController>,
+/// A workspace's window in its container's host.
+struct Shown {
     window: Retained<HostWindow>,
-    _delegate: Retained<HostDelegate>,
-    store: Retained<WKWebsiteDataStore>,
     tabs: Vec<Retained<HostTab>>,
     /// The workspace's active tab as the state names it, registered or not.
     wanted_active: Option<String>,
     /// The active tab WebKit is told about, always a registered one.
     active: Option<String>,
+}
+
+struct Host {
+    generation: u64,
+    /// A private container's host: in-memory store and controller, and its
+    /// extensions may see private browsing.
+    private: bool,
+    controller: Retained<WKWebExtensionController>,
+    _delegate: Retained<HostDelegate>,
+    store: Retained<WKWebsiteDataStore>,
+    windows: HashMap<WorkspaceId, Shown>,
+    order: WindowOrder,
     contexts: HashMap<String, Retained<WKWebExtensionContext>>,
     wanted: HashSet<String>,
     loading: HashSet<String>,
@@ -67,17 +63,24 @@ struct Host {
 }
 
 thread_local! {
-    static HOSTS: RefCell<HashMap<WorkspaceId, Host>> = RefCell::new(HashMap::new());
+    static HOSTS: RefCell<HashMap<ContainerId, Host>> = RefCell::new(HashMap::new());
     static GENERATION: Cell<u64> = const { Cell::new(0) };
-    /// Each workspace's extensions as the last change left them, newer than
+    /// Each container's extensions as the last change left them, newer than
     /// any list a tab read before that change.
-    static LATEST: RefCell<Option<HashMap<WorkspaceId, Vec<String>>>> = const { RefCell::new(None) };
+    static LATEST: RefCell<Option<HashMap<ContainerId, Vec<String>>>> = const { RefCell::new(None) };
 }
 
 /// Whether any host is running, readable off the main thread.
 pub(super) static LIVE: AtomicBool = AtomicBool::new(false);
 
-fn refresh_live(hosts: &HashMap<WorkspaceId, Host>) {
+/// The workspace of the OS window last focused, hosts or not.
+static FRONT: Mutex<Option<WorkspaceId>> = Mutex::new(None);
+
+pub(super) fn note_front(workspace: WorkspaceId) {
+    *FRONT.lock().unwrap_or_else(PoisonError::into_inner) = Some(workspace);
+}
+
+fn refresh_live(hosts: &HashMap<ContainerId, Host>) {
     LIVE.store(!hosts.is_empty(), Ordering::Relaxed);
 }
 
@@ -89,48 +92,61 @@ fn selected<'a>(active: Option<&'a str>, labels: &[&'a str]) -> Option<&'a str> 
         .or_else(|| labels.first().copied())
 }
 
-pub(super) fn tabs_of(workspace: WorkspaceId) -> Vec<Retained<HostTab>> {
-    HOSTS.with(|hosts| {
-        hosts
-            .try_borrow()
-            .ok()
-            .and_then(|h| h.get(&workspace).map(|host| host.tabs.clone()))
-            .unwrap_or_default()
+/// Reads a host while no borrow is held.
+fn with_host<T>(container: ContainerId, read: impl FnOnce(&Host) -> Option<T>) -> Option<T> {
+    HOSTS.with(|hosts| read(hosts.try_borrow().ok()?.get(&container)?))
+}
+
+pub(super) fn tabs_of(container: ContainerId, workspace: WorkspaceId) -> Vec<Retained<HostTab>> {
+    with_host(container, |host| {
+        Some(host.windows.get(&workspace)?.tabs.clone())
     })
+    .unwrap_or_default()
 }
 
 pub(super) fn window_of(
+    container: ContainerId,
     workspace: WorkspaceId,
 ) -> Option<Retained<ProtocolObject<dyn WKWebExtensionWindow>>> {
-    HOSTS.with(|hosts| {
-        let hosts = hosts.try_borrow().ok()?;
-        let window = hosts.get(&workspace)?.window.clone();
+    with_host(container, |host| {
+        let window = host.windows.get(&workspace)?.window.clone();
         Some(ProtocolObject::from_retained(window))
     })
 }
 
-pub(super) fn context_of(
-    workspace: WorkspaceId,
-    id: &str,
-) -> Option<Retained<WKWebExtensionContext>> {
-    HOSTS.with(|hosts| {
-        hosts
-            .try_borrow()
-            .ok()?
-            .get(&workspace)?
-            .contexts
-            .get(id)
-            .cloned()
-    })
+/// The container's windows, front to back.
+pub(super) fn windows_of(
+    container: ContainerId,
+) -> Vec<Retained<ProtocolObject<dyn WKWebExtensionWindow>>> {
+    workspaces_of(container)
+        .into_iter()
+        .filter_map(|workspace| window_of(container, workspace))
+        .collect()
 }
 
-pub(super) fn is_private(workspace: WorkspaceId) -> bool {
-    HOSTS.with(|hosts| {
-        hosts
-            .try_borrow()
-            .ok()
-            .and_then(|h| h.get(&workspace).map(|host| host.private))
-            .unwrap_or(true)
+/// The workspaces with a window in the container's host, front to back.
+pub(super) fn workspaces_of(container: ContainerId) -> Vec<WorkspaceId> {
+    with_host(container, |host| Some(host.order.front_to_back().to_vec())).unwrap_or_default()
+}
+
+pub(super) fn context_of(
+    container: ContainerId,
+    id: &str,
+) -> Option<Retained<WKWebExtensionContext>> {
+    with_host(container, |host| host.contexts.get(id).cloned())
+}
+
+pub(super) fn is_private(container: ContainerId) -> bool {
+    with_host(container, |host| Some(host.private)).unwrap_or(true)
+}
+
+/// A saved container's live controller.
+pub(super) fn saved_controller(
+    container: ContainerId,
+) -> Option<Retained<WKWebExtensionController>> {
+    HOSTS.with_borrow(|hosts| {
+        let host = hosts.get(&container).filter(|h| !h.private)?;
+        Some(host.controller.clone())
     })
 }
 
@@ -144,62 +160,19 @@ pub(super) fn contexts() -> Vec<(String, Retained<WKWebExtensionContext>)> {
     })
 }
 
-pub(super) fn selected_tab(workspace: WorkspaceId) -> Option<Retained<HostTab>> {
-    HOSTS.with(|hosts| {
-        let hosts = hosts.try_borrow().ok()?;
-        let host = hosts.get(&workspace)?;
-        let labels: Vec<&str> = host.tabs.iter().map(|t| t.label()).collect();
-        let label = selected(host.active.as_deref(), &labels)?;
-        host.tabs.iter().find(|t| t.label() == label).cloned()
+pub(super) fn selected_tab(
+    container: ContainerId,
+    workspace: WorkspaceId,
+) -> Option<Retained<HostTab>> {
+    with_host(container, |host| {
+        let shown = host.windows.get(&workspace)?;
+        let labels: Vec<&str> = shown.tabs.iter().map(|t| t.label()).collect();
+        let label = selected(shown.active.as_deref(), &labels)?;
+        shown.tabs.iter().find(|t| t.label() == label).cloned()
     })
 }
 
-/// Routes the store through the workspace's proxy, so nothing an extension
-/// fetches goes around it.
-unsafe fn route_through_proxy(store: &WKWebsiteDataStore, port: u16) -> bool {
-    let Ok(port) = CString::new(port.to_string()) else {
-        return false;
-    };
-    let endpoint = nw_endpoint_create_host(c"127.0.0.1".as_ptr(), port.as_ptr());
-    let Some(endpoint) = Retained::<AnyObject>::from_raw(endpoint) else {
-        return false;
-    };
-    let proxy = nw_proxy_config_create_http_connect(
-        Retained::as_ptr(&endpoint).cast_mut(),
-        std::ptr::null_mut(),
-    );
-    let Some(proxy) = Retained::<AnyObject>::from_raw(proxy) else {
-        return false;
-    };
-    let proxies = NSArray::from_retained_slice(&[proxy]);
-    store.setValue_forKey(Some(&proxies), &NSString::from_str("proxyConfigurations"));
-    true
-}
-
-/// The container's store, as wry opens it for `data_store_identifier`.
-fn container_store(container: ContainerId, mtm: MainThreadMarker) -> Retained<WKWebsiteDataStore> {
-    let id = NSUUID::from_bytes(crate::data::site_store::store_identity(container));
-    // SAFETY: a class factory with no preconditions (macOS 14+), on the main thread.
-    unsafe { WKWebsiteDataStore::dataStoreForIdentifier(&id, mtm) }
-}
-
-/// A saved container's controller configuration, keeping its extensions'
-/// storage apart from its site data.
-fn persistent_configuration(
-    container: ContainerId,
-    mtm: MainThreadMarker,
-) -> Retained<WKWebExtensionControllerConfiguration> {
-    let identifier = crate::data::site_store::extension_store_identity(container);
-    // SAFETY: a class factory with no preconditions, on the main thread.
-    unsafe {
-        WKWebExtensionControllerConfiguration::configurationWithIdentifier(
-            &NSUUID::from_bytes(identifier),
-            mtm,
-        )
-    }
-}
-
-/// How a workspace's extension pages are configured.
+/// How a container's extension pages are configured.
 #[derive(Clone, Copy)]
 pub(super) struct Pages {
     pub container: ContainerId,
@@ -209,14 +182,12 @@ pub(super) struct Pages {
 }
 
 fn new_host(
-    workspace: WorkspaceId,
     Pages {
         container,
         private,
         no_webrtc,
     }: Pages,
     port: u16,
-    wanted_active: Option<String>,
     mtm: MainThreadMarker,
 ) -> Option<Host> {
     let store = if private {
@@ -226,7 +197,7 @@ fn new_host(
     };
     // SAFETY: main thread; the store is live.
     if !unsafe { route_through_proxy(&store, port) } {
-        log::error!("extensions stay off in {workspace}: its proxy could not be set");
+        log::error!("extensions stay off in {container}: its proxy could not be set");
         return None;
     }
 
@@ -253,7 +224,7 @@ fn new_host(
             &config,
         )
     };
-    let delegate = new_delegate(workspace, mtm);
+    let delegate = new_delegate(container, mtm);
     // SAFETY: the host keeps the delegate alive as long as the controller.
     unsafe { controller.setDelegate(Some(ProtocolObject::from_ref(&*delegate))) };
 
@@ -262,14 +233,11 @@ fn new_host(
     Some(Host {
         generation,
         private,
-        container,
         controller,
-        window: new_window(workspace, mtm),
         _delegate: delegate,
         store,
-        tabs: Vec::new(),
-        wanted_active,
-        active: None,
+        windows: HashMap::new(),
+        order: WindowOrder::default(),
         contexts: HashMap::new(),
         wanted: HashSet::new(),
         loading: HashSet::new(),
@@ -277,15 +245,13 @@ fn new_host(
     })
 }
 
-/// A configuration for one of the workspace's tabs in `container`: its store
-/// and controller.
+/// A configuration for a tab in `container`: its store and controller.
 pub(super) fn tab_configuration(
-    workspace: WorkspaceId,
     container: ContainerId,
     mtm: MainThreadMarker,
 ) -> Option<Retained<WKWebViewConfiguration>> {
     let (store, controller) = HOSTS.with_borrow(|hosts| {
-        let host = hosts.get(&workspace).filter(|h| h.container == container)?;
+        let host = hosts.get(&container)?;
         Some((host.store.clone(), host.controller.clone()))
     })?;
     // SAFETY: main thread; a fresh configuration takes the live store and controller.
@@ -297,8 +263,9 @@ pub(super) fn tab_configuration(
     }
 }
 
-/// Makes sure the workspace has a host, then answers `ready` once its
-/// extensions are in: true, or false when it could not have one.
+/// Makes sure the workspace's container has a host with a window for the
+/// workspace, then answers `ready` once its extensions are in: true, or
+/// false when it could not have one.
 pub(super) fn ensure(
     workspace: WorkspaceId,
     pages: Pages,
@@ -312,41 +279,101 @@ pub(super) fn ensure(
         let _ = ready.send(false);
         return;
     };
-    match HOSTS.with_borrow(|hosts| hosts.get(&workspace).map(|h| h.container)) {
-        Some(container) if container == pages.container => {
-            wait_for_loads(workspace, ready);
-            return;
-        }
-        Some(_) => release(workspace),
-        None => {}
+    let container = pages.container;
+    if container_of(workspace).is_some_and(|c| c != container) {
+        release_workspace(workspace);
     }
 
-    let Some(host) = new_host(workspace, pages, port, active, mtm) else {
-        let _ = ready.send(false);
+    if !HOSTS.with_borrow(|hosts| hosts.contains_key(&container)) {
+        let Some(host) = new_host(pages, port, mtm) else {
+            let _ = ready.send(false);
+            return;
+        };
+        HOSTS.with_borrow_mut(|hosts| {
+            hosts.insert(container, host);
+            refresh_live(hosts);
+        });
+        open_window(container, workspace, active, mtm);
+        let wanted = LATEST
+            .with_borrow(|latest| latest.as_ref()?.get(&container).cloned())
+            .unwrap_or(wanted);
+        sync_host(container, &dir, &wanted, mtm);
+    } else {
+        open_window(container, workspace, active, mtm);
+    }
+    wait_for_loads(container, ready);
+}
+
+/// The container whose host has a window for the workspace.
+fn container_of(workspace: WorkspaceId) -> Option<ContainerId> {
+    HOSTS.with_borrow(|hosts| {
+        hosts
+            .iter()
+            .find(|(_, host)| host.windows.contains_key(&workspace))
+            .map(|(container, _)| *container)
+    })
+}
+
+fn open_window(
+    container: ContainerId,
+    workspace: WorkspaceId,
+    active: Option<String>,
+    mtm: MainThreadMarker,
+) {
+    let front = *FRONT.lock().unwrap_or_else(PoisonError::into_inner);
+    let opened = HOSTS.with_borrow_mut(|hosts| {
+        let host = hosts.get_mut(&container)?;
+        if host.windows.contains_key(&workspace) {
+            return None;
+        }
+
+        let window = new_window(container, workspace, mtm);
+        host.windows.insert(
+            workspace,
+            Shown {
+                window: window.clone(),
+                tabs: Vec::new(),
+                wanted_active: active,
+                active: None,
+            },
+        );
+
+        let focused = host.order.open(workspace, front);
+        Some((host.controller.clone(), window, focused))
+    });
+    let Some((controller, window, focused)) = opened else {
         return;
     };
-    let controller = host.controller.clone();
-    let window = host.window.clone();
-    HOSTS.with_borrow_mut(|hosts| {
-        hosts.insert(workspace, host);
-        refresh_live(hosts);
-    });
     let window = ProtocolObject::from_ref(&*window);
     // SAFETY: main thread; the host keeps the window alive.
     unsafe {
         controller.didOpenWindow(window);
-        controller.didFocusWindow(Some(window));
+        if focused {
+            controller.didFocusWindow(Some(window));
+        }
     }
-
-    let wanted = LATEST
-        .with_borrow(|latest| latest.as_ref()?.get(&workspace).cloned())
-        .unwrap_or(wanted);
-    sync_host(workspace, &dir, &wanted, mtm);
-    wait_for_loads(workspace, ready);
 }
 
-fn wait_for_loads(workspace: WorkspaceId, ready: oneshot::Sender<bool>) {
-    let ready = HOSTS.with_borrow_mut(|hosts| match hosts.get_mut(&workspace) {
+/// Tells the workspace's container its window is the focused one.
+pub(super) fn focus(workspace: WorkspaceId) {
+    let focused = HOSTS.with_borrow_mut(|hosts| {
+        let host = hosts
+            .values_mut()
+            .find(|host| host.windows.contains_key(&workspace))?;
+        if !host.order.focus(workspace) {
+            return None;
+        }
+        let window = host.windows.get(&workspace)?.window.clone();
+        Some((host.controller.clone(), window))
+    });
+    if let Some((controller, window)) = focused {
+        // SAFETY: main thread; the host keeps the window alive.
+        unsafe { controller.didFocusWindow(Some(ProtocolObject::from_ref(&*window))) };
+    }
+}
+
+fn wait_for_loads(container: ContainerId, ready: oneshot::Sender<bool>) {
+    let ready = HOSTS.with_borrow_mut(|hosts| match hosts.get_mut(&container) {
         Some(host) if !host.loading.is_empty() => {
             host.waiters.push(ready);
             None
@@ -359,28 +386,28 @@ fn wait_for_loads(workspace: WorkspaceId, ready: oneshot::Sender<bool>) {
     }
 }
 
-/// Loads what each workspace's list adds and unloads what it drops, in every
-/// live host.
+/// Loads what each container's list adds and unloads what it drops, in
+/// every live host.
 pub(super) fn sync_all(
     dir: PathBuf,
-    wanted: HashMap<WorkspaceId, Vec<String>>,
+    wanted: HashMap<ContainerId, Vec<String>>,
     access: HashMap<String, super::grants::Access>,
 ) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
     super::grants::set(access);
-    let workspaces: Vec<WorkspaceId> = HOSTS.with_borrow(|hosts| hosts.keys().copied().collect());
-    for workspace in workspaces {
-        let list = wanted.get(&workspace).cloned().unwrap_or_default();
-        sync_host(workspace, &dir, &list, mtm);
+    let containers: Vec<ContainerId> = HOSTS.with_borrow(|hosts| hosts.keys().copied().collect());
+    for container in containers {
+        let list = wanted.get(&container).cloned().unwrap_or_default();
+        sync_host(container, &dir, &list, mtm);
     }
     LATEST.with_borrow_mut(|latest| *latest = Some(wanted));
 }
 
-fn sync_host(workspace: WorkspaceId, dir: &Path, wanted: &[String], mtm: MainThreadMarker) {
+fn sync_host(container: ContainerId, dir: &Path, wanted: &[String], mtm: MainThreadMarker) {
     let plan = HOSTS.with_borrow_mut(|hosts| {
-        let host = hosts.get_mut(&workspace)?;
+        let host = hosts.get_mut(&container)?;
         host.wanted = wanted.iter().cloned().collect();
         let dropped: Vec<String> = host
             .contexts
@@ -415,20 +442,20 @@ fn sync_host(workspace: WorkspaceId, dir: &Path, wanted: &[String], mtm: MainThr
     }
     for id in added {
         load_extension(&dir.join(&id), mtm, move |extension| {
-            finish_load(workspace, generation, id, extension);
+            finish_load(container, generation, id, extension);
         });
     }
 }
 
 fn finish_load(
-    workspace: WorkspaceId,
+    container: ContainerId,
     generation: u64,
     id: String,
     extension: Result<Retained<WKWebExtension>, String>,
 ) {
     let controller = HOSTS.with_borrow(|hosts| {
         let host = hosts
-            .get(&workspace)
+            .get(&container)
             .filter(|h| h.generation == generation)?;
         host.wanted
             .contains(&id)
@@ -444,7 +471,7 @@ fn finish_load(
 
     let waiters = HOSTS.with_borrow_mut(|hosts| {
         let host = hosts
-            .get_mut(&workspace)
+            .get_mut(&container)
             .filter(|h| h.generation == generation)?;
         host.loading.remove(&id);
         match context {
@@ -485,65 +512,14 @@ fn load_context(
     }
 }
 
-/// Reads the extension at `dir`; `done` gets it, or why it could not be read.
-pub(super) fn load_extension(
-    dir: &Path,
-    mtm: MainThreadMarker,
-    done: impl FnOnce(Result<Retained<WKWebExtension>, String>) + 'static,
+/// Tells the container's controller about a new tab's webview in the
+/// workspace's window.
+pub(super) fn open_tab(
+    container: ContainerId,
+    workspace: WorkspaceId,
+    label: String,
+    webview: *mut c_void,
 ) {
-    let done = RefCell::new(Some(done));
-    let block = RcBlock::new(move |extension: *mut WKWebExtension, error: *mut NSError| {
-        let Some(done) = done.borrow_mut().take() else {
-            return;
-        };
-        // SAFETY: WebKit hands over a live extension or error, or null.
-        let extension = unsafe { Retained::retain(extension) };
-        let error = unsafe { Retained::retain(error) };
-        done(extension.ok_or_else(|| {
-            error.map_or_else(
-                || "the extension could not be read".to_string(),
-                |e| e.localizedDescription().to_string(),
-            )
-        }));
-    });
-    let url = NSURL::fileURLWithPath_isDirectory(&NSString::from_str(&dir.to_string_lossy()), true);
-    // SAFETY: main thread; `url` is an absolute file URL to a folder.
-    unsafe { WKWebExtension::extensionWithResourceBaseURL_completionHandler(&url, &block, mtm) };
-}
-
-/// What WebKit made of an extension, for its install review.
-pub(super) struct Facts {
-    pub name: String,
-    pub version: String,
-    pub description: String,
-    pub recognised: Vec<String>,
-    pub patterns: Vec<String>,
-}
-
-pub(super) fn facts_of(extension: &WKWebExtension) -> Facts {
-    let text = |s: Option<Retained<NSString>>| s.map(|s| s.to_string()).unwrap_or_default();
-    // SAFETY: property reads on the main thread.
-    unsafe {
-        Facts {
-            name: text(extension.displayName()),
-            version: text(extension.version()),
-            description: text(extension.displayDescription()),
-            recognised: extension
-                .requestedPermissions()
-                .iter()
-                .map(|p| p.to_string())
-                .collect(),
-            patterns: extension
-                .allRequestedMatchPatterns()
-                .iter()
-                .map(|p| p.string().to_string())
-                .collect(),
-        }
-    }
-}
-
-/// Tells the workspace's controller about a new tab's webview.
-pub(super) fn open_tab(workspace: WorkspaceId, label: String, webview: *mut c_void) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
@@ -551,18 +527,20 @@ pub(super) fn open_tab(workspace: WorkspaceId, label: String, webview: *mut c_vo
     let Some(webview) = (unsafe { Retained::retain(webview.cast::<WKWebView>()) }) else {
         return;
     };
-    let tab = new_tab(workspace, label.clone(), &webview, mtm);
+    let tab = new_tab(container, workspace, label.clone(), &webview, mtm);
 
     let known = HOSTS.with_borrow_mut(|hosts| {
-        let host = hosts.get_mut(&workspace)?;
-        host.tabs.push(tab.clone());
-        let previous = if host.wanted_active.as_deref() == Some(label.as_str()) {
-            let previous = host.active.replace(label.clone());
-            Some(previous.and_then(|p| host.tabs.iter().find(|t| t.label() == p).cloned()))
+        let host = hosts.get_mut(&container)?;
+        let controller = host.controller.clone();
+        let shown = host.windows.get_mut(&workspace)?;
+        shown.tabs.push(tab.clone());
+        let previous = if shown.wanted_active.as_deref() == Some(label.as_str()) {
+            let previous = shown.active.replace(label.clone());
+            Some(previous.and_then(|p| shown.tabs.iter().find(|t| t.label() == p).cloned()))
         } else {
             None
         };
-        Some((host.controller.clone(), previous))
+        Some((controller, previous))
     });
     let Some((controller, activated)) = known else {
         return;
@@ -583,15 +561,18 @@ pub(super) fn open_tab(workspace: WorkspaceId, label: String, webview: *mut c_vo
 /// Tells the controller a tab's webview is gone.
 pub(super) fn close_tab(label: &str) {
     let found = HOSTS.with_borrow_mut(|hosts| {
-        let host = hosts
-            .values_mut()
-            .find(|host| host.tabs.iter().any(|t| t.label() == label))?;
-        let at = host.tabs.iter().position(|t| t.label() == label)?;
-        let tab = host.tabs.remove(at);
-        if host.active.as_deref() == Some(label) {
-            host.active = None;
-        }
-        Some((host.controller.clone(), tab))
+        hosts.values_mut().find_map(|host| {
+            let shown = host
+                .windows
+                .values_mut()
+                .find(|shown| shown.tabs.iter().any(|t| t.label() == label))?;
+            let at = shown.tabs.iter().position(|t| t.label() == label)?;
+            let tab = shown.tabs.remove(at);
+            if shown.active.as_deref() == Some(label) {
+                shown.active = None;
+            }
+            Some((host.controller.clone(), tab))
+        })
     });
     let Some((controller, tab)) = found else {
         return;
@@ -600,21 +581,108 @@ pub(super) fn close_tab(label: &str) {
     unsafe { controller.didCloseTab_windowIsClosing(ProtocolObject::from_ref(&*tab), false) };
 }
 
-/// Ends the workspace's host with its window: its extensions stop running.
-pub(super) fn release(workspace: WorkspaceId) {
+/// Tells WebKit a workspace's tabs closed while the host still lists their
+/// window, then that the window, by then empty, closed.
+fn notify_closed(
+    container: ContainerId,
+    workspace: WorkspaceId,
+    controller: &WKWebExtensionController,
+    window: &HostWindow,
+    tabs: &[Retained<HostTab>],
+) {
+    for tab in tabs {
+        // SAFETY: main thread; the tab is alive for the call.
+        unsafe { controller.didCloseTab_windowIsClosing(ProtocolObject::from_ref(&**tab), true) };
+    }
+    HOSTS.with_borrow_mut(|hosts| {
+        let shown = hosts.get_mut(&container)?.windows.get_mut(&workspace)?;
+        shown.tabs.clear();
+        Some(())
+    });
+    // SAFETY: main thread; the window is alive for the call.
+    unsafe { controller.didCloseWindow(ProtocolObject::from_ref(window)) };
+}
+
+/// Closes the workspace's window, as its OS window closed or the workspace
+/// was deleted.
+pub(super) fn release_workspace(workspace: WorkspaceId) {
+    if let Some(container) = container_of(workspace) {
+        release_from(container, workspace);
+    }
+}
+
+/// Closes the workspace's window in the container's host, if it has one.
+/// The host ends with its last window.
+pub(super) fn release_from(container: ContainerId, workspace: WorkspaceId) {
+    let closing = HOSTS.with_borrow(|hosts| {
+        let host = hosts.get(&container)?;
+        let shown = host.windows.get(&workspace)?;
+        Some((
+            host.controller.clone(),
+            shown.window.clone(),
+            shown.tabs.clone(),
+        ))
+    });
+    let Some((controller, window, tabs)) = closing else {
+        return;
+    };
     super::prompts::forget(workspace);
-    let host = HOSTS.with_borrow_mut(|hosts| {
-        let host = hosts.remove(&workspace);
+    notify_closed(container, workspace, &controller, &window, &tabs);
+    let ended = HOSTS.with_borrow_mut(|hosts| {
+        let host = hosts.get_mut(&container)?;
+        host.windows.remove(&workspace);
+        host.order.close(workspace);
+        let ended = host.windows.is_empty().then(|| hosts.remove(&container));
+        refresh_live(hosts);
+        ended.flatten()
+    });
+    drop(ended);
+}
+
+/// Ends the container's host, as its pages' route changed: its extensions
+/// stop running.
+pub(super) fn release_container(container: ContainerId) {
+    let closing = HOSTS.with_borrow(|hosts| {
+        let host = hosts.get(&container)?;
+        let windows: Vec<_> = host
+            .windows
+            .iter()
+            .map(|(workspace, shown)| (*workspace, shown.window.clone(), shown.tabs.clone()))
+            .collect();
+        Some((host.controller.clone(), windows))
+    });
+    let Some((controller, windows)) = closing else {
+        return;
+    };
+    for (workspace, window, tabs) in &windows {
+        super::prompts::forget(*workspace);
+        notify_closed(container, *workspace, &controller, window, tabs);
+    }
+    let ended = HOSTS.with_borrow_mut(|hosts| {
+        let host = hosts.remove(&container);
         refresh_live(hosts);
         host
     });
-    if let Some(host) = host {
-        // SAFETY: main thread; the window is alive for the call.
-        unsafe {
-            host.controller
-                .didCloseWindow(ProtocolObject::from_ref(&*host.window))
-        };
-    }
+    drop(ended);
+}
+
+/// The workspace whose window holds `tab`.
+pub(super) fn workspace_of_tab(
+    container: ContainerId,
+    tab: &ProtocolObject<dyn WKWebExtensionTab>,
+) -> Option<WorkspaceId> {
+    let tab: *const AnyObject = (tab as *const ProtocolObject<dyn WKWebExtensionTab>).cast();
+    with_host(container, |host| {
+        host.windows
+            .iter()
+            .find(|(_, shown)| {
+                shown
+                    .tabs
+                    .iter()
+                    .any(|t| std::ptr::eq(Retained::as_ptr(t).cast::<AnyObject>(), tab))
+            })
+            .map(|(workspace, _)| *workspace)
+    })
 }
 
 /// Tells the controller what changed about a tab, for `tabs.onUpdated`.
@@ -628,7 +696,10 @@ pub(super) fn tab_changed(label: &str, change: TabChange) {
     };
     let found = HOSTS.with_borrow(|hosts| {
         hosts.values().find_map(|host| {
-            let tab = host.tabs.iter().find(|t| t.label() == label)?;
+            let tab = host
+                .windows
+                .values()
+                .find_map(|shown| shown.tabs.iter().find(|t| t.label() == label))?;
             Some((host.controller.clone(), tab.clone()))
         })
     });
@@ -641,95 +712,27 @@ pub(super) fn tab_changed(label: &str, change: TabChange) {
     };
 }
 
-/// Whether a stored data record belongs to an extension no longer kept.
-fn is_stale(id: &str, size: usize, keep: &HashSet<String>) -> bool {
-    size > 0 && !keep.contains(id)
-}
-
-/// Clears the stored data of every extension not in `keep` from each listed
-/// saved container's extension storage, whether a window shows it or not.
-pub(super) fn clear_data(containers: Vec<ContainerId>, keep: HashSet<String>) {
-    let Some(mtm) = MainThreadMarker::new() else {
-        return;
-    };
-    // SAFETY: a class property, on the main thread.
-    let types = unsafe { WKWebExtensionController::allExtensionDataTypes(mtm) };
-    for container in containers {
-        let live = HOSTS.with_borrow(|hosts| {
-            hosts
-                .values()
-                .find(|host| host.container == container && !host.private)
-                .map(|host| host.controller.clone())
-        });
-        let controller = live.unwrap_or_else(|| {
-            // SAFETY: main thread; a controller on the container's storage, alive until the clearing ends.
-            unsafe {
-                WKWebExtensionController::initWithConfiguration(
-                    WKWebExtensionController::alloc(mtm),
-                    &persistent_configuration(container, mtm),
-                )
-            }
-        });
-        clear_records(controller, types.clone(), keep.clone());
-    }
-}
-
-fn clear_records(
-    controller: Retained<WKWebExtensionController>,
-    types: Retained<NSSet<WKWebExtensionDataType>>,
-    keep: HashSet<String>,
-) {
-    let held = controller.clone();
-    let removing = types.clone();
-    let fetched = RcBlock::new(move |records: NonNull<NSArray<WKWebExtensionDataRecord>>| {
-        // SAFETY: WebKit hands over a live array for the length of the call.
-        let records = unsafe { records.as_ref() };
-        let stale: Vec<Retained<WKWebExtensionDataRecord>> = records
-            .iter()
-            // SAFETY: property reads on the main thread.
-            .filter(|r| unsafe {
-                is_stale(
-                    &r.uniqueIdentifier().to_string(),
-                    r.totalSizeInBytes(),
-                    &keep,
-                )
-            })
-            .collect();
-        if stale.is_empty() {
-            return;
-        }
-
-        let stale = NSArray::from_retained_slice(&stale);
-        let until_done = held.clone();
-        let done = RcBlock::new(move || {
-            let _ = &until_done;
-        });
-        // SAFETY: main thread; the records came from this controller.
-        unsafe {
-            held.removeDataOfTypes_fromDataRecords_completionHandler(&removing, &stale, &done)
-        };
-    });
-    // SAFETY: main thread; the block keeps the controller alive until it runs.
-    unsafe { controller.fetchDataRecordsOfTypes_completionHandler(&types, &fetched) };
-}
-
 /// Records each workspace's active tab and tells its controller once that
 /// tab is registered.
 pub(super) fn set_active(actives: Vec<(WorkspaceId, Option<String>)>) {
     for (workspace, label) in actives {
         let change = HOSTS.with_borrow_mut(|hosts| {
-            let host = hosts.get_mut(&workspace)?;
-            host.wanted_active.clone_from(&label);
+            let host = hosts
+                .values_mut()
+                .find(|host| host.windows.contains_key(&workspace))?;
+            let controller = host.controller.clone();
+            let shown = host.windows.get_mut(&workspace)?;
+            shown.wanted_active.clone_from(&label);
             let label = label?;
-            let tab = host.tabs.iter().find(|t| t.label() == label).cloned()?;
-            if host.active.as_deref() == Some(label.as_str()) {
+            let tab = shown.tabs.iter().find(|t| t.label() == label).cloned()?;
+            if shown.active.as_deref() == Some(label.as_str()) {
                 return None;
             }
-            let previous = host
+            let previous = shown
                 .active
                 .replace(label)
-                .and_then(|p| host.tabs.iter().find(|t| t.label() == p).cloned());
-            Some((host.controller.clone(), tab, previous))
+                .and_then(|p| shown.tabs.iter().find(|t| t.label() == p).cloned());
+            Some((controller, tab, previous))
         });
         let Some((controller, tab, previous)) = change else {
             continue;
@@ -746,22 +749,7 @@ pub(super) fn set_active(actives: Vec<(WorkspaceId, Option<String>)>) {
 
 #[cfg(test)]
 mod tests {
-    use objc2::runtime::AnyObject;
-    use objc2::{class, sel};
-
-    use std::collections::HashSet;
-
-    use super::{is_stale, selected};
-
-    type Obj = *mut AnyObject;
-
-    #[test]
-    fn data_is_cleared_only_for_extensions_no_longer_kept() {
-        let keep: HashSet<String> = ["kept".to_string()].into();
-        assert!(is_stale("removed", 7, &keep));
-        assert!(!is_stale("kept", 7, &keep));
-        assert!(!is_stale("removed", 0, &keep));
-    }
+    use super::selected;
 
     #[test]
     fn the_wanted_tab_is_active_once_registered() {
@@ -773,14 +761,5 @@ mod tests {
         assert_eq!(selected(Some("tab-c"), &["tab-a", "tab-b"]), Some("tab-a"));
         assert_eq!(selected(None, &["tab-a"]), Some("tab-a"));
         assert_eq!(selected(Some("tab-a"), &[]), None);
-    }
-
-    /// The proxy is set through key-value coding, which the typed bindings
-    /// do not cover. A wrong message type aborts at runtime only.
-    #[test]
-    fn the_proxy_send_matches_its_method() {
-        class!(WKWebsiteDataStore)
-            .verify_sel::<(Obj, Obj), ()>(sel!(setValue:forKey:))
-            .unwrap();
     }
 }

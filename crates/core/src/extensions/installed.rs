@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use crate::extensions::access::SiteAccess;
 use crate::extensions::listing::{same_name, StoreSuggestion};
 use crate::extensions::updates::PendingUpdate;
-use crate::workspaces::workspace::Workspace;
-use crate::{WisError, WisResult, WorkspaceId};
+use crate::workspaces::container::Container;
+use crate::{ContainerId, WisError, WisResult};
 
 /// An extension copied into Wis's extensions folder.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -16,7 +16,7 @@ pub struct InstalledExtension {
     pub name: String,
     pub version: String,
     #[serde(default)]
-    pub disabled_in: Vec<WorkspaceId>,
+    pub disabled_in: Vec<ContainerId>,
     #[serde(default)]
     pub allow_private: bool,
     #[serde(default)]
@@ -238,18 +238,18 @@ pub fn without_extension(list: &[InstalledExtension], id: &str) -> Vec<Installed
     list.iter().filter(|e| e.id != id).cloned().collect()
 }
 
-pub fn runs_in(ext: &InstalledExtension, workspace: &Workspace) -> bool {
-    if workspace.ephemeral {
+pub fn runs_in(ext: &InstalledExtension, container: &Container) -> bool {
+    if container.is_private() {
         ext.allow_private
     } else {
-        !ext.disabled_in.contains(&workspace.id)
+        !ext.disabled_in.contains(&container.id)
     }
 }
 
-/// The ids of the extensions that run in `workspace`.
-pub fn wanted_in(list: &[InstalledExtension], workspace: &Workspace) -> Vec<String> {
+/// The ids of the extensions that run in `container`.
+pub fn wanted_in(list: &[InstalledExtension], container: &Container) -> Vec<String> {
     list.iter()
-        .filter(|e| is_extension_id(&e.id) && runs_in(e, workspace))
+        .filter(|e| is_extension_id(&e.id) && runs_in(e, container))
         .map(|e| e.id.clone())
         .collect()
 }
@@ -270,16 +270,16 @@ pub(crate) fn with_changed(
     Ok(next)
 }
 
-pub fn with_workspace_switch(
+pub fn with_container_switch(
     list: &[InstalledExtension],
     id: &str,
-    workspace: WorkspaceId,
+    container: ContainerId,
     on: bool,
 ) -> WisResult<Vec<InstalledExtension>> {
     with_changed(list, id, |ext| {
-        ext.disabled_in.retain(|w| *w != workspace);
+        ext.disabled_in.retain(|c| *c != container);
         if !on {
-            ext.disabled_in.push(workspace);
+            ext.disabled_in.push(container);
         }
     })
 }
@@ -440,6 +440,7 @@ pub fn default_rule_count(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::WorkspaceId;
 
     fn ext(id: &str) -> InstalledExtension {
         InstalledExtension {
@@ -450,28 +451,41 @@ mod tests {
         }
     }
 
-    fn regular() -> Workspace {
-        Workspace::new("Work".into(), Default::default())
+    fn regular() -> Container {
+        Container::own(WorkspaceId::new(), "Work", false, Default::default())
     }
 
-    fn private() -> Workspace {
-        Workspace::new_private("Private".into(), Default::default())
+    fn private() -> Container {
+        Container::own(WorkspaceId::new(), "Private", true, Default::default())
     }
 
     #[test]
-    fn an_extension_runs_in_every_regular_workspace_until_switched_off() {
-        let (work, home) = (regular(), regular());
-        let list = with_workspace_switch(&[ext(ID)], ID, work.id, false).unwrap();
+    fn an_extension_runs_in_every_saved_container_until_switched_off() {
+        let (work, global) = (regular(), Container::global());
+        let list = with_container_switch(&[ext(ID)], ID, work.id, false).unwrap();
         assert!(!runs_in(&list[0], &work));
-        assert!(runs_in(&list[0], &home));
+        assert!(runs_in(&list[0], &global));
 
-        let list = with_workspace_switch(&list, ID, work.id, true).unwrap();
+        let list = with_container_switch(&list, ID, work.id, true).unwrap();
         assert!(runs_in(&list[0], &work));
         assert!(list[0].disabled_in.is_empty());
     }
 
     #[test]
-    fn private_workspaces_run_only_what_is_allowed_there() {
+    fn a_switch_saved_for_a_workspace_holds_for_its_own_container() {
+        let workspace = WorkspaceId::new();
+        let saved = serde_json::json!({
+            "id": ID, "name": "Dark Reader", "version": "4.9.133", "disabled_in": [workspace],
+        });
+        let ext: InstalledExtension = serde_json::from_value(saved).unwrap();
+        assert!(!runs_in(
+            &ext,
+            &Container::own(workspace, "Work", false, Default::default())
+        ));
+    }
+
+    #[test]
+    fn private_containers_run_only_what_is_allowed_there() {
         let private = private();
         assert!(!runs_in(&ext(ID), &private));
         let list = with_private_allowed(&[ext(ID)], ID, true).unwrap();
@@ -488,14 +502,14 @@ mod tests {
 
     #[test]
     fn switches_refuse_an_unknown_extension() {
-        assert!(with_workspace_switch(&[ext(ID)], OTHER, regular().id, false).is_err());
+        assert!(with_container_switch(&[ext(ID)], OTHER, regular().id, false).is_err());
         assert!(with_private_allowed(&[ext(ID)], OTHER, true).is_err());
     }
 
     #[test]
     fn switching_one_extension_leaves_the_others() {
         let work = regular();
-        let list = with_workspace_switch(&[ext(ID), ext(OTHER)], ID, work.id, false).unwrap();
+        let list = with_container_switch(&[ext(ID), ext(OTHER)], ID, work.id, false).unwrap();
         assert_eq!(wanted_in(&list, &work), vec![OTHER.to_string()]);
     }
 

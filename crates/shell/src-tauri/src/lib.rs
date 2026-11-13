@@ -666,7 +666,7 @@ pub fn run() {
             extensions::extension_install,
             extensions::extension_discard,
             extensions::extension_remove,
-            extensions::extension_set_workspace,
+            extensions::extension_set_container,
             extensions::extension_set_private,
             extensions::extension_set_pinned,
             extensions::extension_actions,
@@ -759,6 +759,15 @@ pub fn run() {
             } = &event
             {
                 data::usage::window_focused(app_handle, label, *focused);
+
+                #[cfg(target_os = "macos")]
+                if let Some(workspace) = app_handle
+                    .state::<AppState>()
+                    .window_workspace(label)
+                    .filter(|_| *focused)
+                {
+                    extensions::focus(app_handle, workspace);
+                }
             }
 
             // The floating video popout must not outlive the main window

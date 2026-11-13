@@ -728,7 +728,7 @@ pub async fn create_tab_webview(
 
     #[cfg(target_os = "macos")]
     if extended {
-        crate::extensions::tab_opened(&child, workspace_id);
+        crate::extensions::tab_opened(&child, container_id, workspace_id);
     }
 
     // Restore stacking above the freshly added tab webview:

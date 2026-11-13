@@ -300,6 +300,7 @@ export function SettingsPage({ tabId }: { tabId: TabId }) {
           <ExtensionsSection
             installed={settings.extensions}
             workspace={activeWorkspace}
+            container={activeContainer}
             storeSearch={settings.extension_store_search}
             onUpdate={(patch) => update.mutate(patch)}
           />

@@ -8,6 +8,8 @@ mod actions;
 #[cfg(target_os = "macos")]
 mod adapters;
 #[cfg(target_os = "macos")]
+mod configuration;
+#[cfg(target_os = "macos")]
 mod crx;
 #[cfg(target_os = "macos")]
 mod grants;
@@ -15,12 +17,26 @@ mod grants;
 mod host;
 #[cfg(target_os = "macos")]
 mod install;
+#[cfg(any(target_os = "macos", test))]
+mod lifecycle;
 pub mod linking;
 #[cfg(target_os = "macos")]
 mod prompts;
 #[cfg(target_os = "macos")]
+mod reading;
+#[cfg(target_os = "macos")]
 mod stage;
 pub mod store;
+#[cfg(target_os = "macos")]
+mod stored;
+#[cfg(any(target_os = "macos", test))]
+mod window_order;
+
+#[cfg(target_os = "macos")]
+pub(crate) use lifecycle::{
+    changed_active_tabs, focus, leave, release, release_container, sync_active, tab_changed,
+    tab_closed, tab_opened, TabChange,
+};
 pub mod updates;
 
 use serde::Serialize;
@@ -147,21 +163,34 @@ pub async fn extension_remove(
 }
 
 #[tauri::command]
-pub async fn extension_set_workspace(
+pub async fn extension_set_container(
     app: AppHandle,
     state: State<'_, AppState>,
     id: String,
-    workspace_id: wis_core::WorkspaceId,
+    container_id: wis_core::ContainerId,
     enabled: bool,
 ) -> WisResult<()> {
     #[cfg(target_os = "macos")]
-    return install::change(app, state, move |list| {
-        wis_core::extensions::installed::with_workspace_switch(list, &id, workspace_id, enabled)
-    })
-    .await;
+    {
+        if state
+            .browser
+            .lock()
+            .await
+            .container(container_id)?
+            .is_private()
+        {
+            return Err(WisError::InvalidInput {
+                message: "a private container runs only what is allowed in private".into(),
+            });
+        }
+        install::change(app, state, move |list| {
+            wis_core::extensions::installed::with_container_switch(list, &id, container_id, enabled)
+        })
+        .await
+    }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (app, state, id, workspace_id, enabled);
+        let _ = (app, state, id, container_id, enabled);
         Err(unavailable())
     }
 }
@@ -204,8 +233,8 @@ pub async fn extension_set_private(
     }
 }
 
-/// The actions of the extensions running in the calling window's workspace,
-/// for its active tab, in installed order.
+/// The actions of the extensions running in the calling window's container,
+/// for its workspace's active tab, in installed order.
 #[tauri::command]
 pub async fn extension_actions(
     app: AppHandle,
@@ -222,12 +251,12 @@ pub async fn extension_actions(
         };
         let (ids, container) = {
             let browser = state.browser.lock().await;
-            match browser.workspaces.iter().find(|w| w.id == workspace) {
-                Some(w) => (
-                    wis_core::extensions::installed::wanted_in(&browser.settings.extensions, w),
-                    Some(w.container_id),
+            match browser.container_of(workspace) {
+                Ok(c) => (
+                    wis_core::extensions::installed::wanted_in(&browser.settings.extensions, c),
+                    Some(c.id),
                 ),
-                None => (Vec::new(), None),
+                Err(_) => (Vec::new(), None),
             }
         };
         let Some(container) = container.filter(|_| !ids.is_empty()) else {
@@ -239,7 +268,7 @@ pub async fn extension_actions(
             .await
             .map_err(WisError::from)?;
         ensure_host(&app, &state, workspace, container, proxy_port).await;
-        on_main(&window, move |_| actions::list(workspace, &ids)).await
+        on_main(&window, move |_| actions::list(container, workspace, &ids)).await
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -270,28 +299,24 @@ pub async fn extension_run(
                 message: "not an extension action".into(),
             });
         }
-        let workspace =
-            state
-                .window_workspace(window.label())
-                .ok_or_else(|| WisError::InvalidInput {
-                    message: "this window has no workspace".into(),
-                })?;
+        let (workspace, container) = window_container(&window, &state).await?;
         let dark = match state.browser.lock().await.settings.theme {
             wis_core::ThemeMode::Dark => Some(true),
             wis_core::ThemeMode::Light => Some(false),
             wis_core::ThemeMode::System => None,
         };
+        let rect = (x, y, width, height);
         let ran = on_main(&window, move |window| {
             window
                 .ns_view()
-                .is_ok_and(|view| actions::run(workspace, &id, view, (x, y, width, height), dark))
+                .is_ok_and(|view| actions::run(container, workspace, &id, view, rect, dark))
         })
         .await?;
         if ran {
             Ok(())
         } else {
             Err(WisError::InvalidInput {
-                message: "that extension is not running in this workspace".into(),
+                message: "that extension is not running in this container".into(),
             })
         }
     }
@@ -329,15 +354,10 @@ pub async fn extension_open_options(
     #[cfg(target_os = "macos")]
     {
         require_support()?;
-        let workspace =
-            state
-                .window_workspace(window.label())
-                .ok_or_else(|| WisError::InvalidInput {
-                    message: "this window has no workspace".into(),
-                })?;
-        on_main(&window, move |_| match host::context_of(workspace, &id) {
+        let (_, container) = window_container(&window, &state).await?;
+        on_main(&window, move |_| match host::context_of(container, &id) {
             Some(context) => actions::open_options(&context),
-            None => Err("turn the extension on in this workspace to open its options".into()),
+            None => Err("turn the extension on in this container to open its options".into()),
         })
         .await?
         .map_err(|message| WisError::InvalidInput { message })
@@ -347,6 +367,22 @@ pub async fn extension_open_options(
         let _ = (window, state, id);
         Err(unavailable())
     }
+}
+
+/// The workspace the window shows, and its container.
+#[cfg(target_os = "macos")]
+async fn window_container(
+    window: &tauri::Window,
+    state: &AppState,
+) -> WisResult<(wis_core::WorkspaceId, wis_core::ContainerId)> {
+    let workspace =
+        state
+            .window_workspace(window.label())
+            .ok_or_else(|| WisError::InvalidInput {
+                message: "this window has no workspace".into(),
+            })?;
+    let container = state.browser.lock().await.container_of(workspace)?.id;
+    Ok((workspace, container))
 }
 
 /// Runs `work` on the main thread with the window, and waits for its answer.
@@ -369,18 +405,18 @@ async fn on_main<T: Send + 'static>(
     })
 }
 
-/// The extensions that run in each workspace, by id.
+/// The extensions that run in each container, by id.
 #[cfg(target_os = "macos")]
-fn wanted_by_workspace(
+fn wanted_by_container(
     state: &wis_core::state::BrowserState,
-) -> std::collections::HashMap<wis_core::WorkspaceId, Vec<String>> {
+) -> std::collections::HashMap<wis_core::ContainerId, Vec<String>> {
     state
-        .workspaces
+        .containers
         .iter()
-        .map(|w| {
+        .map(|c| {
             (
-                w.id,
-                wis_core::extensions::installed::wanted_in(&state.settings.extensions, w),
+                c.id,
+                wis_core::extensions::installed::wanted_in(&state.settings.extensions, c),
             )
         })
         .collect()
@@ -395,7 +431,7 @@ type Builder = tauri::webview::WebviewBuilder<tauri::Wry>;
 pub const EXTENSIONS_CHANGED_EVENT: &str = "wis-extensions-changed";
 
 /// Tabs to rebuild when the installed extensions change: the web pages of
-/// the workspaces whose set of running extensions changed.
+/// the containers whose set of running extensions changed.
 #[cfg(any(target_os = "macos", test))]
 fn rebuild_targets(
     before: &[wis_core::extensions::installed::InstalledExtension],
@@ -403,15 +439,19 @@ fn rebuild_targets(
 ) -> Vec<wis_core::TabId> {
     use wis_core::extensions::installed::wanted_in;
     let changed: std::collections::HashSet<_> = state
-        .workspaces
+        .containers
         .iter()
-        .filter(|w| wanted_in(before, w) != wanted_in(&state.settings.extensions, w))
-        .map(|w| w.id)
+        .filter(|c| wanted_in(before, c) != wanted_in(&state.settings.extensions, c))
+        .map(|c| c.id)
         .collect();
     state
         .tabs
         .iter()
-        .filter(|t| changed.contains(&t.workspace_id))
+        .filter(|t| {
+            state
+                .container_of(t.workspace_id)
+                .is_ok_and(|c| changed.contains(&c.id))
+        })
         .filter(|t| matches!(t.url.scheme(), "http" | "https"))
         .map(|t| t.id)
         .collect()
@@ -422,8 +462,8 @@ fn tab_label(id: wis_core::TabId) -> String {
     format!("tab-{}", id.as_uuid())
 }
 
-/// Starts the extensions that run in `workspace`, unless they are running;
-/// true once they have loaded or are still loading.
+/// Starts the extensions that run in the workspace's container, unless they
+/// are running; true once they have loaded or are still loading.
 #[cfg(target_os = "macos")]
 async fn ensure_host(
     app: &AppHandle,
@@ -438,18 +478,15 @@ async fn ensure_host(
 
     let found = {
         let browser = state.browser.lock().await;
-        browser
-            .workspaces
-            .iter()
-            .find(|w| w.id == workspace)
-            .map(|w| {
-                (
-                    wis_core::extensions::installed::wanted_in(&browser.settings.extensions, w),
-                    w.ephemeral,
-                    w.active_tab_id.map(tab_label),
-                    access::access_by_extension(&browser.settings.extensions),
-                )
-            })
+        match (browser.workspace(workspace), browser.container(container)) {
+            (Ok(w), Ok(c)) => Some((
+                wis_core::extensions::installed::wanted_in(&browser.settings.extensions, c),
+                c.is_private(),
+                w.active_tab_id.map(tab_label),
+                access::access_by_extension(&browser.settings.extensions),
+            )),
+            _ => None,
+        }
     };
     let Some((wanted, private, active, grants)) = found else {
         return false;
@@ -517,7 +554,7 @@ pub(crate) async fn with_extensions(
     let (tx, rx) = tokio::sync::oneshot::channel();
     app.run_on_main_thread(move || {
         let config = objc2_06::MainThreadMarker::new()
-            .and_then(|mtm| host::tab_configuration(workspace, container, mtm));
+            .and_then(|mtm| host::tab_configuration(container, mtm));
         let _ = tx.send(match config {
             Some(config) => (builder.with_webview_configuration(config), true),
             None => (builder, false),
@@ -531,58 +568,22 @@ pub(crate) async fn with_extensions(
     })
 }
 
-/// Tells the workspace's extensions about a tab once its webview exists.
-#[cfg(target_os = "macos")]
-pub(crate) fn tab_opened(webview: &tauri::Webview, workspace: wis_core::WorkspaceId) {
-    if !host::supported() {
-        return;
-    }
-    let label = webview.label().to_string();
-    if let Err(err) = webview.with_webview(move |w| host::open_tab(workspace, label, w.inner())) {
-        log::warn!("extensions could not see a new tab: {err}");
-    }
-}
-
-/// Called on the main thread as a tab's webview is torn down.
-#[cfg(target_os = "macos")]
-pub(crate) fn tab_closed(label: &str) {
-    if host::supported() {
-        host::close_tab(label);
-    }
-}
-
-/// What changed about a tab, for the extensions watching it.
-#[cfg(target_os = "macos")]
-pub(crate) enum TabChange {
-    Title,
-    Started,
-    Finished,
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn tab_changed(app: &AppHandle, label: &str, change: TabChange) {
-    if !host::LIVE.load(std::sync::atomic::Ordering::Relaxed) {
-        return;
-    }
-    let label = label.to_string();
-    if let Err(err) = app.run_on_main_thread(move || host::tab_changed(&label, change)) {
-        log::warn!("extensions missed a tab change: {err}");
-    }
-}
-
 #[cfg(target_os = "macos")]
 static APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
 
-/// Tells the windows an extension's action changed in a workspace, such as
+/// Tells the windows an extension's action changed in a container, such as
 /// its badge, so pinned buttons can redraw.
 #[cfg(target_os = "macos")]
 pub const ACTIONS_CHANGED_EVENT: &str = "wis-extension-actions-changed";
 
 #[cfg(target_os = "macos")]
-fn notify_actions_changed(workspace: wis_core::WorkspaceId) {
+fn notify_actions_changed(container: wis_core::ContainerId) {
     use tauri::Emitter;
 
-    if let Some(app) = APP.get() {
+    let Some(app) = APP.get() else {
+        return;
+    };
+    for workspace in host::workspaces_of(container) {
         if let Err(err) = app.emit(ACTIONS_CHANGED_EVENT, workspace) {
             log::warn!("extension action change not sent: {err}");
         }
@@ -623,70 +624,18 @@ pub(crate) fn forget_container(app: &AppHandle, container: wis_core::ContainerId
         return;
     }
     let keep = std::collections::HashSet::new();
-    if let Err(err) = app.run_on_main_thread(move || host::clear_data(vec![container], keep)) {
+    if let Err(err) = app.run_on_main_thread(move || stored::clear_data(vec![container], keep)) {
         log::warn!("extension data of {container} was not cleared: {err}");
-    }
-}
-
-/// Stops a workspace's extensions with its window.
-#[cfg(target_os = "macos")]
-pub(crate) fn release(app: &AppHandle, workspace: wis_core::WorkspaceId) {
-    if !host::LIVE.load(std::sync::atomic::Ordering::Relaxed) {
-        return;
-    }
-    if let Err(err) = app.run_on_main_thread(move || host::release(workspace)) {
-        log::warn!("extensions of {workspace} were not stopped: {err}");
-    }
-}
-
-/// Each workspace's active tab, when an extension host is running and some
-/// workspace's active tab changed.
-#[cfg(target_os = "macos")]
-pub(crate) fn changed_active_tabs(
-    previous: &wis_core::state::BrowserState,
-    next: &wis_core::state::BrowserState,
-) -> Option<Vec<(wis_core::WorkspaceId, Option<String>)>> {
-    if !host::LIVE.load(std::sync::atomic::Ordering::Relaxed) {
-        return None;
-    }
-    active_tab_changes(previous, next)
-}
-
-#[cfg(any(target_os = "macos", test))]
-fn active_tab_changes(
-    previous: &wis_core::state::BrowserState,
-    next: &wis_core::state::BrowserState,
-) -> Option<Vec<(wis_core::WorkspaceId, Option<String>)>> {
-    let before = |id| {
-        previous
-            .workspaces
-            .iter()
-            .find(|w| w.id == id)
-            .map(|w| w.active_tab_id)
-    };
-    let changed: Vec<_> = next
-        .workspaces
-        .iter()
-        .filter(|w| before(w.id) != Some(w.active_tab_id))
-        .map(|w| (w.id, w.active_tab_id.map(tab_label)))
-        .collect();
-    (!changed.is_empty()).then_some(changed)
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn sync_active(app: &AppHandle, actives: Vec<(wis_core::WorkspaceId, Option<String>)>) {
-    if let Err(err) = app.run_on_main_thread(move || host::set_active(actives)) {
-        log::warn!("extensions could not follow the active tab: {err}");
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use wis_core::extensions::installed::InstalledExtension;
+    use wis_core::extensions::installed::{with_container_switch, InstalledExtension};
     use wis_core::state::BrowserState;
     use wis_core::workspaces::workspace::AccentColor;
 
-    use super::{active_tab_changes, rebuild_targets};
+    use super::rebuild_targets;
 
     #[test]
     fn only_the_web_tabs_of_changed_workspaces_are_rebuilt() {
@@ -722,17 +671,30 @@ mod tests {
     }
 
     #[test]
-    fn only_workspaces_whose_active_tab_moved_are_passed_on() {
-        let before = BrowserState::new_first_run();
-        assert_eq!(active_tab_changes(&before, &before), None);
+    fn a_container_s_switch_rebuilds_every_workspace_in_it() {
+        let state = BrowserState::new_first_run();
+        let home = state.workspaces[0].id;
+        let shared = state.container_of(home).unwrap().id;
+        let (state, work) = state.with_new_workspace("Work".into(), AccentColor::default());
+        let (state, other) = state.with_new_workspace("Other".into(), AccentColor::default());
+        let state = state.with_workspace_container(work.id, shared).unwrap();
+        let (state, at_home) = state.with_new_tab(home, "https://example.com/").unwrap();
+        let (state, at_work) = state.with_new_tab(work.id, "https://example.net/").unwrap();
+        let (state, _) = state
+            .with_new_tab(other.id, "https://example.org/")
+            .unwrap();
 
-        let mut after = before.clone();
-        let workspace = after.workspaces[0].id;
-        let tab = wis_core::TabId::new();
-        after.workspaces[0].active_tab_id = Some(tab);
-        assert_eq!(
-            active_tab_changes(&before, &after),
-            Some(vec![(workspace, Some(format!("tab-{}", tab.as_uuid())))])
-        );
+        let id = "0123456789abcdef0123456789abcdef";
+        let before = state.with_extensions(vec![InstalledExtension {
+            id: id.into(),
+            ..Default::default()
+        }]);
+        let off = with_container_switch(&before.settings.extensions, id, shared, false).unwrap();
+        let mut targets =
+            rebuild_targets(&before.settings.extensions, &before.with_extensions(off));
+        targets.sort();
+        let mut expected = vec![at_home.id, at_work.id];
+        expected.sort();
+        assert_eq!(targets, expected);
     }
 }

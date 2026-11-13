@@ -12,7 +12,7 @@ use crate::state::AppState;
 #[cfg(not(target_os = "macos"))]
 use super::unavailable;
 #[cfg(target_os = "macos")]
-use super::{host, install, store, updates};
+use super::{install, reading, store, updates};
 #[cfg(target_os = "macos")]
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
@@ -167,7 +167,7 @@ async fn listed_facts<T: Send + 'static>(
     app: &AppHandle,
     client: &reqwest::Client,
     store_id: &str,
-    judge: impl FnOnce(&host::Facts, &Path) -> WisResult<T> + Send + 'static,
+    judge: impl FnOnce(&reading::Facts, &Path) -> WisResult<T> + Send + 'static,
 ) -> WisResult<T> {
     let url = store::store_url(&[("response", "redirect")], store_id, None)?;
     let package = store::fetch(client, url).await?;

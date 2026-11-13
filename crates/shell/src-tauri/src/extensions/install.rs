@@ -12,7 +12,7 @@ use tokio::sync::oneshot;
 use wis_core::extensions::installed::{self, InstalledExtension, ReviewInput};
 use wis_core::{WisError, WisResult};
 
-use super::{host, stage, StagedExtension};
+use super::{host, reading, stage, stored, StagedExtension};
 use crate::state::AppState;
 
 const EXTENSIONS_DIR: &str = "extensions";
@@ -172,13 +172,13 @@ pub(super) async fn unpack(app: &AppHandle, source: Source) -> WisResult<(String
 }
 
 /// What WebKit makes of the extension at `root`.
-pub(super) async fn read_facts(app: &AppHandle, root: PathBuf) -> WisResult<host::Facts> {
+pub(super) async fn read_facts(app: &AppHandle, root: PathBuf) -> WisResult<reading::Facts> {
     on_main(app, READ_WAIT, move |tx| {
         let Some(mtm) = objc2_06::MainThreadMarker::new() else {
             return;
         };
-        host::load_extension(&root, mtm, move |result| {
-            let _ = tx.send(result.map(|extension| host::facts_of(&extension)));
+        reading::load_extension(&root, mtm, move |result| {
+            let _ = tx.send(result.map(|extension| reading::facts_of(&extension)));
         });
     })
     .await
@@ -321,7 +321,7 @@ pub(super) async fn replace(
     let state = app.state::<AppState>();
     let (without, access, before) = {
         let browser = state.browser.lock().await;
-        let mut wanted = super::wanted_by_workspace(&browser);
+        let mut wanted = super::wanted_by_container(&browser);
         wanted.values_mut().for_each(|ids| ids.retain(|w| w != id));
         (
             wanted,
@@ -354,7 +354,7 @@ async fn swap(
     app: &AppHandle,
     unpacked: Unpacked,
     id: &str,
-    without: std::collections::HashMap<wis_core::WorkspaceId, Vec<String>>,
+    without: std::collections::HashMap<wis_core::ContainerId, Vec<String>>,
     access: std::collections::HashMap<String, super::grants::Access>,
 ) -> WisResult<()> {
     let dir = extensions_dir(app)?;
@@ -414,7 +414,7 @@ pub(super) async fn remove(
     .await
 }
 
-/// Applies `edit` to the installed list, then brings every live workspace in
+/// Applies `edit` to the installed list, then brings every live container in
 /// line with it and has the windows rebuild the pages whose set changed.
 pub(super) async fn change(
     app: AppHandle,
@@ -448,7 +448,7 @@ async fn reload(
     let (wanted, grants, targets) = {
         let browser = state.browser.lock().await;
         (
-            super::wanted_by_workspace(&browser),
+            super::wanted_by_container(&browser),
             super::access::access_by_extension(&browser.settings.extensions),
             super::rebuild_targets(before, &browser),
         )
@@ -468,12 +468,10 @@ async fn clear_removed_data(app: &AppHandle, state: &State<'_, AppState>) {
     let (containers, keep) = {
         let browser = state.browser.lock().await;
         let containers: Vec<_> = browser
-            .workspaces
+            .containers
             .iter()
-            .filter(|w| !w.ephemeral)
-            .map(|w| w.container_id)
-            .collect::<HashSet<_>>()
-            .into_iter()
+            .filter(|c| !c.is_private())
+            .map(|c| c.id)
             .collect();
         let keep: HashSet<String> = browser
             .settings
@@ -483,7 +481,7 @@ async fn clear_removed_data(app: &AppHandle, state: &State<'_, AppState>) {
             .collect();
         (containers, keep)
     };
-    if let Err(err) = app.run_on_main_thread(move || host::clear_data(containers, keep)) {
+    if let Err(err) = app.run_on_main_thread(move || stored::clear_data(containers, keep)) {
         log::warn!("removed extensions' data was not cleared: {err}");
     }
 }

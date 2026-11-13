@@ -25,7 +25,7 @@ use objc2_foundation::{
 use objc2_web_kit::{
     WKWebExtensionAction, WKWebExtensionContext, WKWebExtensionContextPermissionStatus, WKWebView,
 };
-use wis_core::WorkspaceId;
+use wis_core::{ContainerId, WorkspaceId};
 
 use super::{grants, host, ExtensionAction, SiteState};
 
@@ -122,9 +122,13 @@ fn site_state(context: &WKWebExtensionContext, id: &str, url: &NSURL) -> Option<
     })
 }
 
-/// The actions of `ids` running in `workspace`, for its active tab.
-pub(super) fn list(workspace: WorkspaceId, ids: &[String]) -> Vec<ExtensionAction> {
-    let tab = host::selected_tab(workspace);
+/// The actions of `ids` running in `container`, for the workspace's active tab.
+pub(super) fn list(
+    container: ContainerId,
+    workspace: WorkspaceId,
+    ids: &[String],
+) -> Vec<ExtensionAction> {
+    let tab = host::selected_tab(container, workspace);
     let url = tab.as_ref().and_then(|t| t.page_url()).filter(|u| {
         u.scheme()
             .is_some_and(|s| s.to_string().starts_with("http"))
@@ -133,7 +137,7 @@ pub(super) fn list(workspace: WorkspaceId, ids: &[String]) -> Vec<ExtensionActio
     let size = NSSize::new(ICON_POINTS, ICON_POINTS);
     ids.iter()
         .filter_map(|id| {
-            let context = host::context_of(workspace, id)?;
+            let context = host::context_of(container, id)?;
             // SAFETY: property reads on the main thread.
             unsafe {
                 let extension = context.webExtension();
@@ -169,13 +173,14 @@ pub(super) fn list(workspace: WorkspaceId, ids: &[String]) -> Vec<ExtensionActio
 /// Runs an extension's action on the active tab; a popup it opens anchors to
 /// `rect` in the window whose content view is `view`.
 pub(super) fn run(
+    container: ContainerId,
     workspace: WorkspaceId,
     id: &str,
     view: *mut c_void,
     rect: Rect,
     dark: Option<bool>,
 ) -> bool {
-    let Some(context) = host::context_of(workspace, id) else {
+    let Some(context) = host::context_of(container, id) else {
         return false;
     };
     // SAFETY: tao's live content view of the calling window, on the main thread.
@@ -183,7 +188,8 @@ pub(super) fn run(
         return false;
     };
     ANCHOR.set(Some(Anchor { view, rect, dark }));
-    let tab = host::selected_tab(workspace);
+    host::focus(workspace);
+    let tab = host::selected_tab(container, workspace);
     // SAFETY: main thread; the tab is alive for the call.
     unsafe { context.performActionForTab(tab.as_deref().map(ProtocolObject::from_ref)) };
     true

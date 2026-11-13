@@ -1,4 +1,4 @@
-//! The objects WebKit asks about a workspace's tabs and window.
+//! The objects WebKit asks about a container's windows and their tabs.
 
 use block2_06::DynBlock;
 use objc2_06::rc::{Retained, Weak};
@@ -10,19 +10,25 @@ use objc2_web_kit::{
     WKWebExtensionControllerDelegate, WKWebExtensionMatchPattern, WKWebExtensionTab,
     WKWebExtensionWindow, WKWebView,
 };
-use wis_core::WorkspaceId;
+use wis_core::{ContainerId, WorkspaceId};
 
-use super::host::{selected_tab, tabs_of, window_of};
+use super::host::{selected_tab, tabs_of, window_of, windows_of, workspace_of_tab};
 use super::prompts::{ask, Asked, Done};
 
 pub(super) struct TabIvars {
+    container: ContainerId,
     workspace: WorkspaceId,
     label: String,
     webview: Weak<WKWebView>,
 }
 
-pub(super) struct WorkspaceIvars {
+pub(super) struct WindowIvars {
+    container: ContainerId,
     workspace: WorkspaceId,
+}
+
+pub(super) struct DelegateIvars {
+    container: ContainerId,
 }
 
 define_class!(
@@ -45,12 +51,15 @@ define_class!(
             &self,
             _context: &WKWebExtensionContext,
         ) -> Option<Retained<ProtocolObject<dyn WKWebExtensionWindow>>> {
-            window_of(self.ivars().workspace)
+            let ivars = self.ivars();
+            window_of(ivars.container, ivars.workspace)
         }
 
         #[unsafe(method(isSelectedForWebExtensionContext:))]
         fn is_selected(&self, _context: &WKWebExtensionContext) -> bool {
-            selected_tab(self.ivars().workspace).is_some_and(|tab| tab.label() == self.label())
+            let ivars = self.ivars();
+            selected_tab(ivars.container, ivars.workspace)
+                .is_some_and(|tab| tab.label() == self.label())
         }
 
         #[unsafe(method_id(urlForWebExtensionContext:))]
@@ -84,7 +93,7 @@ define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[name = "WisExtensionWindow"]
-    #[ivars = WorkspaceIvars]
+    #[ivars = WindowIvars]
     pub(super) struct HostWindow;
 
     unsafe impl NSObjectProtocol for HostWindow {}
@@ -95,7 +104,8 @@ define_class!(
             &self,
             _context: &WKWebExtensionContext,
         ) -> Retained<NSArray<ProtocolObject<dyn WKWebExtensionTab>>> {
-            let tabs: Vec<_> = tabs_of(self.ivars().workspace)
+            let ivars = self.ivars();
+            let tabs: Vec<_> = tabs_of(ivars.container, ivars.workspace)
                 .into_iter()
                 .map(ProtocolObject::from_retained)
                 .collect();
@@ -107,7 +117,8 @@ define_class!(
             &self,
             _context: &WKWebExtensionContext,
         ) -> Option<Retained<ProtocolObject<dyn WKWebExtensionTab>>> {
-            selected_tab(self.ivars().workspace).map(ProtocolObject::from_retained)
+            let ivars = self.ivars();
+            selected_tab(ivars.container, ivars.workspace).map(ProtocolObject::from_retained)
         }
     }
 );
@@ -116,7 +127,7 @@ define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[name = "WisExtensionControllerDelegate"]
-    #[ivars = WorkspaceIvars]
+    #[ivars = DelegateIvars]
     pub(super) struct HostDelegate;
 
     unsafe impl NSObjectProtocol for HostDelegate {}
@@ -128,8 +139,7 @@ define_class!(
             _controller: &WKWebExtensionController,
             _context: &WKWebExtensionContext,
         ) -> Retained<NSArray<ProtocolObject<dyn WKWebExtensionWindow>>> {
-            let windows: Vec<_> = window_of(self.ivars().workspace).into_iter().collect();
-            NSArray::from_retained_slice(&windows)
+            NSArray::from_retained_slice(&windows_of(self.ivars().container))
         }
 
         #[unsafe(method_id(webExtensionController:focusedWindowForExtensionContext:))]
@@ -138,7 +148,7 @@ define_class!(
             _controller: &WKWebExtensionController,
             _context: &WKWebExtensionContext,
         ) -> Option<Retained<ProtocolObject<dyn WKWebExtensionWindow>>> {
-            window_of(self.ivars().workspace)
+            windows_of(self.ivars().container).into_iter().next()
         }
 
         #[unsafe(method(webExtensionController:presentPopupForAction:forExtensionContext:completionHandler:))]
@@ -161,7 +171,7 @@ define_class!(
             _action: &WKWebExtensionAction,
             _context: &WKWebExtensionContext,
         ) {
-            super::notify_actions_changed(self.ivars().workspace);
+            super::notify_actions_changed(self.ivars().container);
         }
 
         #[unsafe(method(webExtensionController:promptForPermissions:inTab:forExtensionContext:completionHandler:))]
@@ -169,12 +179,12 @@ define_class!(
             &self,
             _controller: &WKWebExtensionController,
             permissions: &NSSet<NSString>,
-            _tab: Option<&ProtocolObject<dyn WKWebExtensionTab>>,
+            tab: Option<&ProtocolObject<dyn WKWebExtensionTab>>,
             context: &WKWebExtensionContext,
             done: &Done<NSString>,
         ) {
             let asked = Asked::Permissions(done.copy(), Retained::from(permissions));
-            ask(self.ivars().workspace, context, asked);
+            self.ask(tab, context, asked);
         }
 
         #[unsafe(method(webExtensionController:promptForPermissionMatchPatterns:inTab:forExtensionContext:completionHandler:))]
@@ -182,12 +192,12 @@ define_class!(
             &self,
             _controller: &WKWebExtensionController,
             patterns: &NSSet<WKWebExtensionMatchPattern>,
-            _tab: Option<&ProtocolObject<dyn WKWebExtensionTab>>,
+            tab: Option<&ProtocolObject<dyn WKWebExtensionTab>>,
             context: &WKWebExtensionContext,
             done: &Done<WKWebExtensionMatchPattern>,
         ) {
             let asked = Asked::Patterns(done.copy(), Retained::from(patterns));
-            ask(self.ivars().workspace, context, asked);
+            self.ask(tab, context, asked);
         }
 
         #[unsafe(method(webExtensionController:promptForPermissionToAccessURLs:inTab:forExtensionContext:completionHandler:))]
@@ -195,12 +205,12 @@ define_class!(
             &self,
             _controller: &WKWebExtensionController,
             urls: &NSSet<NSURL>,
-            _tab: Option<&ProtocolObject<dyn WKWebExtensionTab>>,
+            tab: Option<&ProtocolObject<dyn WKWebExtensionTab>>,
             context: &WKWebExtensionContext,
             done: &Done<NSURL>,
         ) {
             let asked = Asked::Urls(done.copy(), Retained::from(urls));
-            ask(self.ivars().workspace, context, asked);
+            self.ask(tab, context, asked);
         }
 
         #[unsafe(method(webExtensionController:openOptionsPageForExtensionContext:completionHandler:))]
@@ -215,6 +225,20 @@ define_class!(
     }
 );
 
+impl HostDelegate {
+    /// Asks in the asking tab's window, or the container's front one.
+    fn ask(
+        &self,
+        tab: Option<&ProtocolObject<dyn WKWebExtensionTab>>,
+        context: &WKWebExtensionContext,
+        asked: Asked,
+    ) {
+        let container = self.ivars().container;
+        let workspace = tab.and_then(|tab| workspace_of_tab(container, tab));
+        ask(container, workspace, context, asked);
+    }
+}
+
 /// Answers WebKit: no error, or one carrying `message`.
 fn answer(done: &DynBlock<dyn Fn(*mut NSError)>, result: Result<(), String>) {
     match result {
@@ -228,12 +252,14 @@ fn answer(done: &DynBlock<dyn Fn(*mut NSError)>, result: Result<(), String>) {
 }
 
 pub(super) fn new_tab(
+    container: ContainerId,
     workspace: WorkspaceId,
     label: String,
     webview: &Retained<WKWebView>,
     mtm: MainThreadMarker,
 ) -> Retained<HostTab> {
     let this = HostTab::alloc(mtm).set_ivars(TabIvars {
+        container,
         workspace,
         label,
         webview: Weak::from_retained(webview),
@@ -242,17 +268,24 @@ pub(super) fn new_tab(
     unsafe { msg_send![super(this), init] }
 }
 
-pub(super) fn new_window(workspace: WorkspaceId, mtm: MainThreadMarker) -> Retained<HostWindow> {
-    let this = HostWindow::alloc(mtm).set_ivars(WorkspaceIvars { workspace });
+pub(super) fn new_window(
+    container: ContainerId,
+    workspace: WorkspaceId,
+    mtm: MainThreadMarker,
+) -> Retained<HostWindow> {
+    let this = HostWindow::alloc(mtm).set_ivars(WindowIvars {
+        container,
+        workspace,
+    });
     // SAFETY: NSObject's init on a freshly allocated instance.
     unsafe { msg_send![super(this), init] }
 }
 
 pub(super) fn new_delegate(
-    workspace: WorkspaceId,
+    container: ContainerId,
     mtm: MainThreadMarker,
 ) -> Retained<HostDelegate> {
-    let this = HostDelegate::alloc(mtm).set_ivars(WorkspaceIvars { workspace });
+    let this = HostDelegate::alloc(mtm).set_ivars(DelegateIvars { container });
     // SAFETY: NSObject's init on a freshly allocated instance.
     unsafe { msg_send![super(this), init] }
 }

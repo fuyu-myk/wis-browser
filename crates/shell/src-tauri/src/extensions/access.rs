@@ -57,7 +57,7 @@ pub async fn extension_set_site(
 }
 
 /// Allows or stops an extension on a host from the toolbar: saved, except in a
-/// private workspace, where it lasts as long as the workspace.
+/// private container, where it lasts as long as the container.
 #[tauri::command]
 pub async fn extension_set_site_here(
     app: AppHandle,
@@ -69,12 +69,7 @@ pub async fn extension_set_site_here(
 ) -> WisResult<()> {
     #[cfg(target_os = "macos")]
     {
-        let workspace =
-            state
-                .window_workspace(window.label())
-                .ok_or_else(|| WisError::InvalidInput {
-                    message: "this window has no workspace".into(),
-                })?;
+        let (_, container) = super::window_container(&window, &state).await?;
         let host = wis_core::extensions::access::plain_host(&host).ok_or_else(|| {
             WisError::InvalidInput {
                 message: "not a site".into(),
@@ -83,10 +78,7 @@ pub async fn extension_set_site_here(
         let (private, saved) = {
             let browser = state.browser.lock().await;
             (
-                browser
-                    .workspaces
-                    .iter()
-                    .any(|w| w.id == workspace && w.ephemeral),
+                browser.container(container)?.is_private(),
                 browser
                     .settings
                     .extensions
@@ -98,9 +90,9 @@ pub async fn extension_set_site_here(
             return extension_set_site(app, state, id, host, allowed).await;
         }
 
-        on_main(&window, move |_| match host::context_of(workspace, &id) {
+        on_main(&window, move |_| match host::context_of(container, &id) {
             Some(context) => grants::set_session_site(&context, &id, &host, allowed),
-            None => log::warn!("extension {id} is not running in this workspace"),
+            None => log::warn!("extension {id} is not running in this container"),
         })
         .await
     }

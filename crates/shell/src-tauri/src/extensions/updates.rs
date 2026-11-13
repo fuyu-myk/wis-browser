@@ -20,7 +20,7 @@ use wis_core::WisResult;
 #[cfg(not(target_os = "macos"))]
 use super::unavailable;
 #[cfg(target_os = "macos")]
-use super::{host, install, linking, store};
+use super::{install, linking, reading, store};
 use crate::state::AppState;
 
 #[cfg(target_os = "macos")]
@@ -254,24 +254,24 @@ async fn check_all(app: &AppHandle) -> UpdateSummary {
     summary
 }
 
-/// The proxy to ask through: a regular workspace the extension runs in, or
-/// any regular workspace.
+/// The proxy to ask through: a saved container's the extension runs in, or
+/// any saved container's.
 #[cfg(target_os = "macos")]
 pub(super) async fn proxy_for(app: &AppHandle, ext: &InstalledExtension) -> WisResult<Option<u16>> {
     let state = app.state::<AppState>();
-    let workspace = {
+    let container = {
         let browser = state.browser.lock().await;
-        let regular = || browser.workspaces.iter().filter(|w| !w.ephemeral);
-        regular()
-            .find(|w| installed::runs_in(ext, w))
-            .or_else(|| regular().next())
-            .map(|w| w.id)
+        let saved = || browser.containers.iter().filter(|c| !c.is_private());
+        saved()
+            .find(|c| installed::runs_in(ext, c))
+            .or_else(|| saved().next())
+            .map(|c| c.id)
     };
-    let Some(workspace) = workspace else {
+    let Some(container) = container else {
         return Ok(None);
     };
     state
-        .ensure_proxy_for(workspace)
+        .ensure_container_proxy(container)
         .await
         .map(Some)
         .map_err(WisError::from)
@@ -352,7 +352,7 @@ pub(super) async fn update(
         return Ok(Outcome::Current);
     }
 
-    let reach = |facts: &host::Facts| Reach {
+    let reach = |facts: &reading::Facts| Reach {
         permissions: facts.recognised.clone(),
         patterns: facts.patterns.clone(),
     };

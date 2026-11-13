@@ -195,6 +195,9 @@ pub async fn set_active_workspace(
 
     mutate_unit(&app, &state, |s| s.with_active_workspace(id)).await?;
     state.set_window_workspace(window.label(), id);
+
+    #[cfg(target_os = "macos")]
+    crate::extensions::focus(&app, id);
     Ok(())
 }
 
@@ -296,9 +299,7 @@ pub async fn set_workspace_upstream(
     let policy = state.update_proxy_policy(container.id, true).await;
     if rehardened {
         #[cfg(target_os = "macos")]
-        for workspace in &linked {
-            crate::extensions::release(&app, *workspace);
-        }
+        crate::extensions::release_container(&app, container.id);
         crate::protection::hardening::rebuild_workspaces(&app, &state, &linked, pages);
     }
     policy.map_err(WisError::from)?;
@@ -340,8 +341,8 @@ pub async fn set_workspace_container(
         .await
         .map_err(WisError::from)?;
 
-    let (workspace, changed, pages) = mutate(&app, &state, |s| {
-        let changed = s.workspace(id)?.container_id != container;
+    let (workspace, left, pages) = mutate(&app, &state, |s| {
+        let left = Some(s.workspace(id)?.container_id).filter(|c| *c != container);
         let next = s.with_workspace_container(id, container)?;
         let mut pages = crate::protection::hardening::web_pages(&next, &[id]);
         if cfg!(windows) {
@@ -349,13 +350,17 @@ pub async fn set_workspace_container(
         }
         let workspace = next.workspace(id)?.clone();
 
-        Ok((next, (workspace, changed, pages)))
+        Ok((next, (workspace, left, pages)))
     })
     .await?;
 
-    if changed {
+    if let Some(left) = left {
         #[cfg(target_os = "macos")]
-        crate::extensions::release(&app, id);
+        crate::extensions::leave(&app, id, left);
+
+        #[cfg(not(target_os = "macos"))]
+        let _ = left;
+
         crate::protection::hardening::rebuild_workspaces(&app, &state, &[id], pages);
         log::info!("workspace {id} now in container {container}");
     }

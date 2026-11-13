@@ -13,7 +13,7 @@ use objc2_foundation::{NSDate, NSOperationQueue, NSSet, NSString, NSURL};
 use objc2_web_kit::{WKWebExtensionContext, WKWebExtensionMatchPattern};
 use serde::Serialize;
 use tauri::Emitter;
-use wis_core::WorkspaceId;
+use wis_core::{ContainerId, WorkspaceId};
 
 pub(super) type Done<T> = DynBlock<dyn Fn(NonNull<NSSet<T>>, *mut NSDate)>;
 
@@ -36,7 +36,7 @@ pub(super) enum Asked {
 struct Pending {
     request: u64,
     workspace: WorkspaceId,
-    /// A private workspace's grants last only as long as it does.
+    /// A private container's grants last only as long as it does.
     private: bool,
     id: String,
     name: String,
@@ -107,9 +107,20 @@ fn reply<T: objc2_06::Message>(done: &Done<T>, asked: &NSSet<T>, allow: bool) {
     done.call((NonNull::from(given), std::ptr::null_mut()));
 }
 
-/// Takes one of WebKit's questions, joining it to an unshown one from the
-/// same extension in the same workspace.
-pub(super) fn ask(workspace: WorkspaceId, context: &WKWebExtensionContext, asked: Asked) {
+/// Takes one of WebKit's questions, asked in `workspace`'s window or else the
+/// container's front one, joining it to an unshown one from the same
+/// extension in that window.
+pub(super) fn ask(
+    container: ContainerId,
+    workspace: Option<WorkspaceId>,
+    context: &WKWebExtensionContext,
+    asked: Asked,
+) {
+    let front = || super::host::workspaces_of(container).first().copied();
+    let Some(workspace) = workspace.or_else(front) else {
+        asked.answer(false);
+        return;
+    };
     // SAFETY: property reads on the main thread.
     let (id, name) = unsafe {
         (
@@ -130,7 +141,7 @@ pub(super) fn ask(workspace: WorkspaceId, context: &WKWebExtensionContext, asked
     });
     stale.iter().for_each(Pending::deny);
 
-    let private = super::host::is_private(workspace);
+    let private = super::host::is_private(container);
     let new = PENDING.with_borrow_mut(|pending| {
         match pending
             .iter_mut()

@@ -2,7 +2,14 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
 import { commands } from '@/bindings/commands'
-import type { InstalledExtension, SiteAccess, StagedExtension, UserSettingsPatch, Workspace } from '@/bindings/types'
+import type {
+  Container,
+  InstalledExtension,
+  SiteAccess,
+  StagedExtension,
+  UserSettingsPatch,
+  Workspace,
+} from '@/bindings/types'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { SettingsGroup } from '@/components/SettingsGroup'
 import { VaultActions, VaultRow } from '@/features/vault/components/VaultRow'
@@ -15,8 +22,9 @@ interface ExtensionsSectionProps {
   /** Whether the store listings of folder installs are looked for. */
   storeSearch: boolean
   onUpdate: (patch: UserSettingsPatch) => void
-  /** The workspace whose switch the section shows. */
   workspace: Workspace | undefined
+  /** The container whose switch the section shows. */
+  container: Container | undefined
 }
 
 export function ReviewDetails({ staged }: { staged: StagedExtension }) {
@@ -98,7 +106,13 @@ function extensionDetail(ext: InstalledExtension): string {
   return parts.join(' · ')
 }
 
-export function ExtensionsSection({ installed, workspace, storeSearch, onUpdate }: ExtensionsSectionProps) {
+export function ExtensionsSection({
+  installed,
+  workspace,
+  container,
+  storeSearch,
+  onUpdate,
+}: ExtensionsSectionProps) {
   const { data: supported } = useQuery({
     queryKey: ['extensions-supported'],
     queryFn: () => commands.extensionsSupported(),
@@ -143,7 +157,7 @@ export function ExtensionsSection({ installed, workspace, storeSearch, onUpdate 
     void run(() => commands.extensionRemove(id))
   }
 
-  const regular = workspace && !workspace.ephemeral ? workspace : undefined
+  const saved = container && container.kind !== 'private' ? container : undefined
 
   return (
     <section id="extensions" className="sec">
@@ -289,16 +303,16 @@ export function ExtensionsSection({ installed, workspace, storeSearch, onUpdate 
                       </button>
                     </div>
                   )}
-                  {regular && (
+                  {saved && (
                     <div className="row kb-ext-sub">
                       <div className="l">
-                        <span>Run in {regular.name}</span>
-                        <span>Other workspaces keep their own setting.</span>
+                        <span>Run in {saved.name}</span>
+                        <span>Workspaces in other containers keep their own setting.</span>
                       </div>
                       <Switch
-                        checked={!ext.disabled_in.includes(regular.id)}
-                        onChange={(on) => void run(() => commands.extensionSetWorkspace(ext.id, regular.id, on))}
-                        label={`Run ${ext.name} in ${regular.name}`}
+                        checked={!ext.disabled_in.includes(saved.id)}
+                        onChange={(on) => void run(() => commands.extensionSetContainer(ext.id, saved.id, on))}
+                        label={`Run ${ext.name} in ${saved.name}`}
                       />
                     </div>
                   )}
