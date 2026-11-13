@@ -59,7 +59,7 @@ ALTER TABLE workspaces ADD COLUMN pane_tree TEXT;
 
 /// Append-style browsing history, deduplicated by URL: each visit bumps
 /// `visit_count` and refreshes `visited_at`/`title`. Independent of
-/// `BrowserState` (it is never loaded into the in-memory model). Ephemeral
+/// `BrowserState` (it is never loaded into the in-memory model). Private
 /// (private) workspaces never write here.
 const M0003_HISTORY: &str = r#"
 CREATE TABLE history (
@@ -138,7 +138,7 @@ ALTER TABLE tabs ADD COLUMN zoom REAL;
 "#;
 
 /// Per-workspace bookmarks, organised into optional folders. Append-style and
-/// independent of `BrowserState`. `folder_id` NULL = unfiled. Ephemeral
+/// independent of `BrowserState`. `folder_id` NULL = unfiled. Private
 /// (private) workspaces never write here. Folders carry no foreign key; deleting
 /// a folder re-parents its bookmarks to unfiled in code.
 const M0009_BOOKMARKS: &str = r#"
@@ -174,7 +174,7 @@ ALTER TABLE bookmarks ADD COLUMN pin_position INTEGER NOT NULL DEFAULT 0;
 
 /// Persisted session cookies per workspace. Cookies are snapshotted as JSON and
 /// restored into the workspace's data store on launch. One row per workspace.
-/// Ephemeral (private) workspaces never write here.
+/// Private workspaces never write here.
 const M0011_SESSION_COOKIES: &str = r#"
 CREATE TABLE session_cookies (
     workspace_id TEXT    NOT NULL PRIMARY KEY,
@@ -203,7 +203,7 @@ ALTER TABLE tabs ADD COLUMN folder_id TEXT;
 
 /// Completed-download history (append-only, like `history`, global rather than
 /// per workspace). One row per finished download; in-flight/failed/cancelled
-/// downloads live only in memory. Private/ephemeral contexts never write here.
+/// downloads live only in memory. Private contexts never write here.
 const M0014_DOWNLOADS: &str = r#"
 CREATE TABLE downloads (
     id            TEXT    NOT NULL PRIMARY KEY,
@@ -236,7 +236,7 @@ ALTER TABLE workspaces ADD COLUMN background_drafts TEXT;
 /// Per-tab serialized WKWebView `interactionState` (back/forward history, scroll
 /// position, form state), so a tab restores its full session across a full
 /// restart, not just sleep/wake. One row per tab; independent of `BrowserState`
-/// (it is its own table, so it survives `save_state`'s `clear_all`). Ephemeral
+/// (it is its own table, so it survives `save_state`'s `clear_all`). Private
 /// (private) tabs never write here; orphaned rows (closed tabs) are purged at
 /// startup.
 const M0018_TAB_SESSIONS: &str = r#"
@@ -248,7 +248,7 @@ CREATE TABLE tab_sessions (
 "#;
 
 /// Recently-closed tabs, so "reopen closed tab" and its browsable list survive
-/// a restart. Ephemeral (private) tabs never write here, and clearing browsing
+/// a restart. Private tabs never write here, and clearing browsing
 /// history clears this too.
 const M0019_CLOSED_TABS: &str = r#"
 CREATE TABLE closed_tabs (

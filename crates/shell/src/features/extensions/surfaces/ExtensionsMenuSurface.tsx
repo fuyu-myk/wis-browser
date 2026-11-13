@@ -25,6 +25,7 @@ import { ExtensionPrompt } from '@/features/extensions/components/ExtensionPromp
 import { ExtensionStoreAdd } from '@/features/extensions/components/ExtensionStoreAdd'
 import { ExtensionStoreLink } from '@/features/extensions/components/ExtensionStoreLink'
 import { moveFocusByArrow } from '@/lib/arrowNav'
+import { isPrivate } from '@/features/workspaces/lib/containers'
 
 interface SiteLineProps {
   site: { host: string; allowed: boolean }
@@ -243,7 +244,7 @@ export function ExtensionsMenuSurface() {
             {action.site && (
               <SiteLine
                 site={action.site}
-                removable={!!workspace?.ephemeral || listed(action, action.site.host)}
+                removable={isPrivate(state, workspaceId) || listed(action, action.site.host)}
                 onChange={(allowed) => action.site && setSite(action, action.site.host, allowed)}
               />
             )}

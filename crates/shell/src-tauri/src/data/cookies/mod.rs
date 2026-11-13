@@ -161,7 +161,7 @@ fn website_data_types(kinds: &[SiteDataKind]) -> Option<Vec<&'static str>> {
 
 /// Wipe the given kinds of website data from a workspace's persistent store.
 /// `since_unix` (seconds) keeps records last changed before that instant;
-/// `None` wipes all time. Private (ephemeral) workspaces keep no persistent
+/// `None` wipes all time. Private workspaces keep no persistent
 /// data, so callers may simply skip them.
 #[tauri::command]
 pub async fn clear_site_data(

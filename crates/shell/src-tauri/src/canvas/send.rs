@@ -30,14 +30,9 @@ fn from_menu(item: Sent) -> WisResult<Sent> {
 
 async fn canvas_tab(state: &AppState, workspace: WorkspaceId) -> WisResult<CanvasTab> {
     let browser = state.browser.lock().await;
-    let found = browser
-        .workspaces
-        .iter()
-        .find(|w| w.id == workspace)
-        .ok_or(WisError::WorkspaceNotFound { id: workspace })?;
     Ok(CanvasTab {
         workspace,
-        ephemeral: found.ephemeral,
+        private: browser.is_private(workspace)?,
     })
 }
 
@@ -139,7 +134,7 @@ fn image_item(
     let (w, h) = image_dimensions(&full.bytes, format_of(full.kind))
         .ok_or_else(|| refused(UNREADABLE_IMAGE))?;
     inbox::sane_size(w, h)?;
-    let (id, held) = if tab.ephemeral {
+    let (id, held) = if tab.private {
         (images::image_id(&full.bytes), Some(Arc::new(full)))
     } else {
         (images::put_bytes(tab, full)?, None)
@@ -249,10 +244,10 @@ mod tests {
 
     const IMAGE: &str = "0123456789abcdef0123456789abcdef";
 
-    fn tab(ephemeral: bool) -> CanvasTab {
+    fn tab(private: bool) -> CanvasTab {
         CanvasTab {
             workspace: WorkspaceId::new(),
-            ephemeral,
+            private,
         }
     }
 

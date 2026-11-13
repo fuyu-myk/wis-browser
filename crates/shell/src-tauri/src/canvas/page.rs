@@ -239,7 +239,7 @@ pub fn forget(app: &AppHandle, label: &str) {
     #[cfg(any(target_os = "linux", windows))]
     seal::forget(label);
     if let Some(tab) = known {
-        if tab.ephemeral {
+        if tab.private {
             let closed = Job::Closed(tab.workspace);
             tauri::async_runtime::spawn(async move {
                 let Some(worker) = WORKER.get() else { return };
@@ -652,7 +652,7 @@ fn run(storage: &dyn Storage, label: &str, request: Request<'_>, now: i64) -> Wi
         Request::Load { canvas } => {
             let canvas = memory.load(storage, tab, canvas)?;
             memory.mark_opened(storage, tab, canvas.id);
-            if !tab.ephemeral {
+            if !tab.private {
                 crate::canvas::address::loaded(label, canvas.id, tab.workspace);
             }
             crate::canvas::inbox::shown(label, canvas.id);
@@ -669,7 +669,7 @@ fn run(storage: &dyn Storage, label: &str, request: Request<'_>, now: i64) -> Wi
         Request::Delete { canvas } => {
             memory.delete(storage, tab, canvas)?;
             crate::canvas::inbox::loaded(tab.workspace, canvas);
-            let forgot = if tab.ephemeral {
+            let forgot = if tab.private {
                 Ok(false)
             } else {
                 forget_closed_tabs(storage, canvas)
@@ -714,7 +714,7 @@ pub fn handle_request(
         let id = id.to_owned();
         tauri::async_runtime::spawn_blocking(move || {
             responder.respond(match images::shown(tab, &id, preview) {
-                Some((image, stand_in)) => image_response(image, tab.ephemeral || stand_in),
+                Some((image, stand_in)) => image_response(image, tab.private || stand_in),
                 None => status(404, "not found"),
             });
         });
@@ -1379,7 +1379,7 @@ mod tests {
             label,
             CanvasTab {
                 workspace: wis_core::WorkspaceId::new(),
-                ephemeral: false,
+                private: false,
             },
         );
         assert!(is_canvas_tab(label));
@@ -1449,7 +1449,7 @@ mod tests {
             &label,
             CanvasTab {
                 workspace: wis_core::WorkspaceId::new(),
-                ephemeral: false,
+                private: false,
             },
         );
         let created: Value = serde_json::from_str(&handle(
@@ -1508,7 +1508,7 @@ mod tests {
         let label = format!("tab-test-{}", uuid::Uuid::new_v4());
         let tab = CanvasTab {
             workspace: wis_core::WorkspaceId::new(),
-            ephemeral: true,
+            private: true,
         };
         register(&label, tab);
         let png = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\nx");
@@ -1533,7 +1533,7 @@ mod tests {
         let label = format!("tab-test-{}", uuid::Uuid::new_v4());
         let tab = CanvasTab {
             workspace: wis_core::WorkspaceId::new(),
-            ephemeral: true,
+            private: true,
         };
         register(&label, tab);
         let send = |text: String| -> Value {
@@ -1618,7 +1618,7 @@ mod tests {
         );
         let tab = CanvasTab {
             workspace: wis_core::WorkspaceId::new(),
-            ephemeral: true,
+            private: true,
         };
         register(&first, tab);
         register(&second, tab);

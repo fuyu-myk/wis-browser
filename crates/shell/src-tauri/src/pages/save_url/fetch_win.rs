@@ -100,7 +100,7 @@ async fn tab_workspace(app: &AppHandle, tab_id: TabId) -> WisResult<(WorkspaceId
     let state = app.state::<AppState>();
     let browser = state.browser.lock().await;
     let workspace_id = browser.tab(tab_id)?.workspace_id;
-    let private = browser.workspace(workspace_id)?.ephemeral;
+    let private = browser.is_private(workspace_id)?;
 
     Ok((workspace_id, private))
 }

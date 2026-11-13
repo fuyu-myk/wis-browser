@@ -265,7 +265,7 @@ pub fn run() {
                 let _ = main.set_focus();
             }
 
-            // Clear any ephemeral-workspace WebView2 data folders a previous run left behind.
+            // Clear any private-workspace WebView2 data folders a previous run left behind.
             #[cfg(windows)]
             commands::sweep_ephemeral_webview_data(app.handle());
 

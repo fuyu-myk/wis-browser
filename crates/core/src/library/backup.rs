@@ -243,18 +243,22 @@ impl BackupPayload {
 pub fn link_routes_onto(
     routes: Vec<LinkRoute>,
     imported: &[Workspace],
-    live: &[Workspace],
+    live: &BrowserState,
 ) -> Vec<LinkRoute> {
     let landed = routes
         .into_iter()
         .map(|route| {
-            if live.iter().any(|w| w.id == route.workspace_id) {
+            if live.workspaces.iter().any(|w| w.id == route.workspace_id) {
                 return route;
             }
             let namesake = imported
                 .iter()
                 .find(|w| w.id == route.workspace_id)
-                .and_then(|skipped| live.iter().find(|w| w.name == skipped.name && !w.ephemeral));
+                .and_then(|skipped| {
+                    live.workspaces.iter().find(|w| {
+                        w.name == skipped.name && matches!(live.is_private(w.id), Ok(false))
+                    })
+                });
             LinkRoute {
                 workspace_id: namesake.map_or(route.workspace_id, |w| w.id),
                 ..route
@@ -295,8 +299,6 @@ fn remint_profile(profile: &mut ProfileBackup) -> HashMap<WorkspaceId, Workspace
 
         ws.selected_folder_id = None;
         ws.pane_tree = ws.pane_tree.take().map(|node| remap_pane(node, &tab_map));
-
-        ws.ephemeral = false;
     }
 
     for tab in profile.tabs.iter_mut() {
@@ -708,7 +710,7 @@ mod tests {
                 route("gone.com", WorkspaceId::new()),
             ],
             &imported,
-            &live.workspaces,
+            &live,
         );
 
         assert_eq!(
@@ -731,7 +733,7 @@ mod tests {
                 route("github.com", here),
             ],
             &[],
-            &live.workspaces,
+            &live,
         );
 
         assert_eq!(routes, vec![route("github.com", here)]);

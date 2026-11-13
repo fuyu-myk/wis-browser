@@ -533,8 +533,8 @@ fn pane_layout_round_trips() {
 }
 
 #[test]
-fn ephemeral_workspaces_are_not_persisted() {
-    // A private (ephemeral) workspace and its tabs must never hit disk.
+fn private_workspaces_are_not_persisted() {
+    // A private workspace and its tabs must never hit disk.
     let store = fresh_store();
     let s0 = BrowserState::new_with_defaults();
     let persistent_id = s0.workspaces[0].id;
@@ -556,11 +556,11 @@ fn ephemeral_workspaces_are_not_persisted() {
         loaded.tabs.iter().all(|t| t.workspace_id == persistent_id),
         "no tabs from the private workspace may survive"
     );
-    assert!(!loaded.workspaces[0].ephemeral);
+    assert!(matches!(loaded.is_private(persistent_id), Ok(false)));
 }
 
 #[test]
-fn active_pointer_falls_back_when_active_workspace_is_ephemeral() {
+fn active_pointer_falls_back_when_active_workspace_is_private() {
     // If the live active workspace is private, hydration must fall back to a
     // persisted workspace rather than producing an invalid state.
     let store = fresh_store();

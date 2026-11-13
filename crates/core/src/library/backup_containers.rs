@@ -198,6 +198,26 @@ mod tests {
     }
 
     #[test]
+    fn a_backup_marking_a_workspace_private_restores_a_saved_one() {
+        let (profile, _) = tor_profile();
+        let mut json = serde_json::to_value(&profile).expect("json");
+        json["workspaces"][0]
+            .as_object_mut()
+            .expect("workspace")
+            .insert("ephemeral".into(), true.into());
+        let read: ProfileBackup = serde_json::from_value(json).expect("read");
+        assert!(read.containers.iter().all(|c| !c.is_private()));
+
+        let (merged, added) = crate::library::backup::merge_profile(
+            crate::state::BrowserState::new_with_defaults(),
+            &read,
+        );
+        assert_eq!(added.len(), 1);
+        assert!(matches!(merged.is_private(added[0]), Ok(false)));
+        assert!(merged.invariant_violations().is_empty());
+    }
+
+    #[test]
     fn a_reminted_workspace_takes_its_container_along() {
         let (mut profile, ws) = tor_profile();
         let fresh = WorkspaceId::new();

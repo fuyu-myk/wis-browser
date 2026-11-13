@@ -20,10 +20,16 @@ const CANVAS_THEME_OPTIONS = [
 interface AppearanceSectionProps {
   settings: UserSettings
   activeWorkspace: Workspace | undefined
+  activePrivate: boolean
   onUpdate: (patch: UserSettingsPatch) => void
 }
 
-export function AppearanceSection({ settings, activeWorkspace, onUpdate }: AppearanceSectionProps) {
+export function AppearanceSection({
+  settings,
+  activeWorkspace,
+  activePrivate,
+  onUpdate,
+}: AppearanceSectionProps) {
   return (
       <section id="appearance" className="sec">
         <h2 className="sec-h">Appearance</h2>
@@ -113,7 +119,7 @@ export function AppearanceSection({ settings, activeWorkspace, onUpdate }: Appea
               </span>
             </div>
           </div>
-          {activeWorkspace && !activeWorkspace.ephemeral && (
+          {activeWorkspace && !activePrivate && (
             <BackgroundEditor ws={activeWorkspace} />
           )}
         </SettingsGroup>

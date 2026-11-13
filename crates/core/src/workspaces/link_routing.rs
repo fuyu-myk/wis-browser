@@ -6,7 +6,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::WorkspaceId;
 use crate::state::BrowserState;
-use crate::workspaces::workspace::Workspace;
 
 pub const MAX_LINK_ROUTES: usize = 200;
 const MAX_PATTERN_LEN: usize = 512;
@@ -52,10 +51,11 @@ pub fn normalized_pattern(input: &str) -> Option<String> {
 
 /// Rules with a valid pattern for a workspace that exists and outlives a
 /// session. For a pattern given twice, the later one is kept.
-pub fn sanitized_link_routes(routes: Vec<LinkRoute>, workspaces: &[Workspace]) -> Vec<LinkRoute> {
-    let lasting: HashSet<WorkspaceId> = workspaces
+pub fn sanitized_link_routes(routes: Vec<LinkRoute>, state: &BrowserState) -> Vec<LinkRoute> {
+    let lasting: HashSet<WorkspaceId> = state
+        .workspaces
         .iter()
-        .filter(|workspace| !workspace.ephemeral)
+        .filter(|workspace| matches!(state.is_private(workspace.id), Ok(false)))
         .map(|workspace| workspace.id)
         .collect();
     let mut kept: Vec<LinkRoute> = Vec::new();
@@ -91,10 +91,7 @@ impl BrowserState {
             .link_routes
             .iter()
             .filter(|route| covers(&route.pattern, host, &path))
-            .filter(|route| {
-                self.workspace(route.workspace_id)
-                    .is_ok_and(|workspace| !workspace.ephemeral)
-            })
+            .filter(|route| matches!(self.is_private(route.workspace_id), Ok(false)))
             .max_by_key(|route| {
                 let (site, path) = split(&route.pattern);
                 (site.len(), path.len())
@@ -301,7 +298,7 @@ mod tests {
                 route("secret.com", private),
                 route("gone.com", WorkspaceId::new()),
             ],
-            &state.workspaces,
+            &state,
         );
 
         assert_eq!(kept, vec![route("figma.com", personal)]);

@@ -5,6 +5,7 @@ import { test } from 'node:test'
 
 import {
   containerOf,
+  isPrivate,
   linkableContainers,
   sharingWith,
 } from '../../src/features/workspaces/lib/containers.ts'
@@ -26,6 +27,24 @@ test('no workspace, an unknown one or a lost container gives no container', () =
   assert.equal(containerOf(state, 'nope'), undefined)
   assert.equal(containerOf(state, 'w2'), undefined)
   assert.equal(containerOf(undefined, 'w1'), undefined)
+})
+
+test('a workspace is private when its container is', () => {
+  const secret = { ...own, id: 'p1', name: 'Private', kind: 'private' }
+  const withPrivate = {
+    workspaces: [...state.workspaces, { id: 'w3', container_id: 'p1' }],
+    containers: [global, own, secret],
+  }
+  assert.equal(isPrivate(withPrivate, 'w3'), true)
+  assert.equal(isPrivate(withPrivate, 'w1'), false)
+  assert.equal(isPrivate({ ...withPrivate, workspaces: [{ id: 'w4', container_id: 'g' }] }, 'w4'), false)
+})
+
+test('an unknown workspace or a lost container is not private', () => {
+  assert.equal(isPrivate(state, 'w2'), false)
+  assert.equal(isPrivate(state, 'nope'), false)
+  assert.equal(isPrivate(state, null), false)
+  assert.equal(isPrivate(undefined, 'w1'), false)
 })
 
 test('a workspace links only to saved containers, Global first', () => {

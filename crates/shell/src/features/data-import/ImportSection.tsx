@@ -21,7 +21,7 @@ interface Kinds {
 
 interface ImportSectionProps {
   workspaceId: WorkspaceId | null
-  ephemeral: boolean
+  privateWorkspace: boolean
 }
 
 function sourceLabel(source: ImportSource, all: ReadonlyArray<ImportSource>): string {
@@ -34,7 +34,7 @@ function availableKinds(source: ImportSource): string {
   return source.bookmarks ? 'Bookmarks' : 'History'
 }
 
-export function ImportSection({ workspaceId, ephemeral }: ImportSectionProps) {
+export function ImportSection({ workspaceId, privateWorkspace }: ImportSectionProps) {
   const [kinds, setKinds] = useState<Kinds>({ bookmarks: true, history: true })
   const [busyId, setBusyId] = useState<string | null>(null)
   const [status, setStatus] = useState<Status[]>([])
@@ -45,7 +45,7 @@ export function ImportSection({ workspaceId, ephemeral }: ImportSectionProps) {
   } = useQuery({
     queryKey: ['import-sources'],
     queryFn: () => commands.listImportSources(),
-    enabled: !ephemeral,
+    enabled: !privateWorkspace,
     staleTime: 0,
   })
 
@@ -90,7 +90,7 @@ export function ImportSection({ workspaceId, ephemeral }: ImportSectionProps) {
     }
   }
 
-  const intro = ephemeral
+  const intro = privateWorkspace
     ? 'Importing is disabled in private workspaces.'
     : !isLoading && !error && sources.length === 0
       ? 'No other browsers were found on this device. You can still import an HTML ' +
@@ -107,7 +107,7 @@ export function ImportSection({ workspaceId, ephemeral }: ImportSectionProps) {
             <span>{intro}</span>
           </div>
         </div>
-        {!ephemeral && (
+        {!privateWorkspace && (
           <>
             <div className="row">
               <div className="l">
@@ -157,7 +157,7 @@ export function ImportSection({ workspaceId, ephemeral }: ImportSectionProps) {
             })}
           </>
         )}
-        {error && !ephemeral && (
+        {error && !privateWorkspace && (
           <p className="kb-backup-status is-error" role="alert">
             {errorMessage(error)}
           </p>

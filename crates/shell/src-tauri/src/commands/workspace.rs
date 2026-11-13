@@ -11,7 +11,7 @@ pub async fn create_workspace(
     mutate(&app, &state, |s| Ok(s.with_new_workspace(name, accent))).await
 }
 
-/// Create a private (ephemeral) workspace. Its tabs use a non-persistent
+/// Create a private workspace. Its tabs use a non-persistent
 /// WebView data store and the workspace is never written to disk.
 #[tauri::command]
 pub async fn create_private_workspace(
@@ -57,12 +57,7 @@ pub async fn delete_workspace(
         .unwrap_or_default();
 
     #[cfg(target_os = "macos")]
-    let ephemeral = state
-        .browser
-        .lock()
-        .await
-        .workspace(id)
-        .is_ok_and(|w| w.ephemeral);
+    let private = state.browser.lock().await.is_private(id).unwrap_or(false);
 
     let window = crate::chrome::multi_window::window_showing(&app, &state, id);
     let home = mutate_with(&app, &state, Persist::Immediate, |s| {
@@ -89,7 +84,7 @@ pub async fn delete_workspace(
     #[cfg(target_os = "macos")]
     {
         crate::extensions::release(&app, id);
-        if let Some(container) = dropped.filter(|_| !ephemeral) {
+        if let Some(container) = dropped.filter(|_| !private) {
             crate::extensions::forget_container(&app, container);
         }
     }

@@ -268,7 +268,7 @@ pub async fn import_backup(
             settings.link_routes = wis_core::library::backup::link_routes_onto(
                 std::mem::take(&mut settings.link_routes),
                 &imported,
-                &live.workspaces,
+                &live,
             );
             let (safe, patch, changes) = backup_checks::hold_settings(&live.settings, settings);
             summary.settings = Some(safe);
@@ -402,7 +402,7 @@ async fn apply_profile(
     })
 }
 
-/// Snapshot the workspace graph for export: non-ephemeral workspaces and their
+/// Snapshot the workspace graph for export: non-private workspaces and their
 /// tabs from the live state, plus each workspace's bookmarks (and history, when
 /// `include_history`) from storage.
 async fn build_profile(
@@ -415,7 +415,7 @@ async fn build_profile(
         let workspaces: Vec<Workspace> = browser
             .workspaces
             .iter()
-            .filter(|w| !w.ephemeral)
+            .filter(|w| matches!(browser.is_private(w.id), Ok(false)))
             .cloned()
             .collect();
         let ws_ids: Vec<WorkspaceId> = workspaces.iter().map(|w| w.id).collect();

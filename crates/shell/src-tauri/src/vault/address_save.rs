@@ -112,8 +112,7 @@ async fn may_save(state: &AppState, tab: TabId) -> bool {
     browser.settings.address_autofill
         && browser
             .tab(tab)
-            .and_then(|tab| browser.workspace(tab.workspace_id))
-            .is_ok_and(|workspace| !workspace.ephemeral)
+            .is_ok_and(|tab| matches!(browser.is_private(tab.workspace_id), Ok(false)))
 }
 
 /// `tab_id`'s submitted address, for a surface that opens after the event.

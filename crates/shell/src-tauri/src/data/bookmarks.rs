@@ -1,7 +1,7 @@
 //! Bookmark IPC commands.
 //!
 //! Thin wrappers over the [`wis_storage`] bookmarks store, run off the async
-//! runtime via `spawn_blocking`. Writes are rejected for ephemeral (private)
+//! runtime via `spawn_blocking`. Writes are rejected for private
 //! workspaces, which never persist. Each mutation broadcasts `bookmarks-changed`
 //! so every webview (main chrome, popup, picker; each with its own React Query
 //! cache) refetches and stays in sync.
@@ -35,14 +35,10 @@ where
         })
 }
 
-/// Reject writes to ephemeral (private) workspaces, which are never persisted.
+/// Reject writes to private workspaces, which are never persisted.
 async fn ensure_persistable(state: &AppState, workspace_id: WorkspaceId) -> WisResult<()> {
     let browser = state.browser.lock().await;
-    let ephemeral = browser
-        .workspace(workspace_id)
-        .map(|w| w.ephemeral)
-        .unwrap_or(false);
-    if ephemeral {
+    if browser.is_private(workspace_id)? {
         return Err(WisError::InvalidInput {
             message: "bookmarks are disabled in private workspaces".into(),
         });

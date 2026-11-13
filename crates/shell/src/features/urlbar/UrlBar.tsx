@@ -45,6 +45,7 @@ import { useOpenTabActions } from '@/features/urlbar/useOpenTabActions'
 import { useOverlay } from '@/hooks/useOverlay'
 import { useUrlbarSuggest } from '@/features/urlbar/useUrlbarSuggest'
 import { watchLayout } from '@/lib/layoutWatch'
+import { isPrivate } from '@/features/workspaces/lib/containers'
 
 /** Hide the http(s):// prefix in the address bar. */
 function displayUrl(url: string): string {
@@ -495,7 +496,7 @@ function useSelectAllOnChromeClick(inputRef: RefObject<HTMLInputElement>) {
  * page into the last-used folder (default: unfiled) and opens a small folder
  * picker anchored under the star to confirm/change it; the choice persists for
  * next time. Clicking again when already bookmarked removes it. Hidden for
- * chrome pages and private (ephemeral) workspaces.
+ * chrome pages and private workspaces.
  */
 function BookmarkStar({ activeTab }: { activeTab: Tab | null }) {
   const qc = useQueryClient()
@@ -504,9 +505,9 @@ function BookmarkStar({ activeTab }: { activeTab: Tab | null }) {
   const overlay = useOverlay('bmpicker')
   const btnRef = useRef<HTMLButtonElement>(null)
   const wsId = activeTab?.workspace_id ?? null
-  const ephemeral =
-    (wsId ? state?.workspaces.find((w) => w.id === wsId)?.ephemeral : false) ?? false
-  const bookmarkable = !!activeTab && !isChromeUrl(activeTab.url) && !ephemeral && wsId !== null
+  const privateWorkspace = isPrivate(state, wsId)
+  const bookmarkable =
+    !!activeTab && !isChromeUrl(activeTab.url) && !privateWorkspace && wsId !== null
 
   useEffect(() => {
     void commands.ensureOverlay('bmpicker').catch(() => undefined)

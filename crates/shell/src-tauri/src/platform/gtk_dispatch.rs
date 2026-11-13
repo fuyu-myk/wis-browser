@@ -20,7 +20,7 @@ use crate::platform::content_world::linux as content_world;
 /// received message to its feature. Runs on the GTK main thread via `with_webview`.
 pub fn install<R: tauri::Runtime>(
     webview: &tauri::webview::Webview<R>,
-    ephemeral: bool,
+    private: bool,
     cosmetic_enabled: bool,
     canvas: bool,
     keybind_script: String,
@@ -69,7 +69,7 @@ pub fn install<R: tauri::Runtime>(
             ("wisAddress", crate::vault::address_field::page_script()),
             ("wisPageMenu", &page_menu),
         ];
-        if !ephemeral {
+        if !private {
             isolated.push(("wisCapture", crate::vault::capture::capture_script()));
         }
         for (name, source) in isolated {

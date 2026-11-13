@@ -8,7 +8,7 @@
 //! launch, so a tab restores its full session across a full restart, not just
 //! sleep/wake.
 //!
-//! Privacy: ephemeral (private) tabs never persist here. A tab that has
+//! Privacy: private tabs never persist here. A tab that has
 //! closed when its capture fires has any stale blob deleted instead, and
 //! startup purges orphaned rows wholesale (see `lib.rs`).
 
@@ -100,21 +100,16 @@ impl TabSessionSaver {
 /// Read a live tab's interaction state and upsert it, or delete the row when
 /// the tab is gone or private. Best-effort: every failure path is a no-op.
 async fn capture_and_store(app: &AppHandle, state: &AppState, tab_id: TabId) {
-    let ephemeral = {
+    let private = {
         let browser = state.browser.lock().await;
         match browser.tab(tab_id) {
-            Ok(tab) => Some(
-                browser
-                    .workspace(tab.workspace_id)
-                    .map(|w| w.ephemeral)
-                    .unwrap_or(false),
-            ),
+            Ok(tab) => Some(browser.is_private(tab.workspace_id).unwrap_or(true)),
             Err(_) => None,
         }
     };
 
     let storage = state.storage.clone();
-    match ephemeral {
+    match private {
         // Closed or private: ensure no stale blob lingers on disk.
         None | Some(true) => {
             let _ = tokio::task::spawn_blocking(move || storage.delete_tab_session(tab_id)).await;
@@ -143,20 +138,17 @@ pub async fn persist_tab_session(
     tab_id: TabId,
     state_b64: String,
 ) -> WisResult<()> {
-    let ephemeral = {
+    let private = {
         let browser = state.browser.lock().await;
         match browser.tab(tab_id) {
-            Ok(tab) => browser
-                .workspace(tab.workspace_id)
-                .map(|w| w.ephemeral)
-                .unwrap_or(false),
+            Ok(tab) => browser.is_private(tab.workspace_id).unwrap_or(true),
             Err(_) => true,
         }
     };
 
     let storage = state.storage.clone();
     let _ = tokio::task::spawn_blocking(move || {
-        if ephemeral {
+        if private {
             storage.delete_tab_session(tab_id)
         } else {
             storage.save_tab_session(tab_id, &state_b64)

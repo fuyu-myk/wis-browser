@@ -92,7 +92,7 @@ pub fn put_bytes(tab: CanvasTab, full: ImageBytes) -> WisResult<String> {
 
 fn store(tab: CanvasTab, full: ImageBytes, preview: Option<ImageBytes>) -> WisResult<String> {
     let id = image_id(&full.bytes);
-    if tab.ephemeral {
+    if tab.private {
         PRIVATE.lock().expect("canvas images poisoned").put(
             tab.workspace,
             &id,
@@ -147,7 +147,7 @@ pub fn find(tab: CanvasTab, id: &str, preview: bool) -> Option<ImageBytes> {
 /// Blocking for a stored workspace: the image a path asks for, and whether it
 /// is the full image standing in for a preview not stored yet.
 pub fn shown(tab: CanvasTab, id: &str, preview: bool) -> Option<(ImageBytes, bool)> {
-    if tab.ephemeral {
+    if tab.private {
         let kept = PRIVATE
             .lock()
             .expect("canvas images poisoned")
@@ -317,14 +317,14 @@ mod tests {
     fn private_tab() -> CanvasTab {
         CanvasTab {
             workspace: WorkspaceId::new(),
-            ephemeral: true,
+            private: true,
         }
     }
 
     fn stored_tab() -> CanvasTab {
         CanvasTab {
             workspace: WorkspaceId::new(),
-            ephemeral: false,
+            private: false,
         }
     }
 

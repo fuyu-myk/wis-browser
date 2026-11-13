@@ -79,7 +79,7 @@ pub struct UserSettings {
     /// colour. Off by default; the LaunchPad omnisearch always glows.
     #[serde(default)]
     pub url_bar_focus_glow: bool,
-    /// When true, the browser opens directly into a private (ephemeral)
+    /// When true, the browser opens directly into a private
     /// workspace on launch instead of restoring the persisted session.
     #[serde(default)]
     pub always_private: bool,

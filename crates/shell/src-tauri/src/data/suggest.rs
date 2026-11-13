@@ -80,7 +80,7 @@ pub async fn get_url_suggestions(
 }
 
 /// Remember an address-bar search (skipped when `workspace_id` is a
-/// private/ephemeral workspace).
+/// private workspace).
 #[tauri::command]
 pub async fn record_search(
     state: State<'_, AppState>,
@@ -92,13 +92,8 @@ pub async fn record_search(
         return Ok(());
     }
 
-    let ephemeral = state
-        .browser
-        .lock()
-        .await
-        .workspace(workspace_id)?
-        .ephemeral;
-    if ephemeral {
+    let private = state.browser.lock().await.is_private(workspace_id)?;
+    if private {
         return Ok(());
     }
 

@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react'
 import type { UserSettingsPatch, WorkspaceId } from '@/bindings/types'
 import { useBrowserState } from '@/hooks/useBrowserState'
 import { looksLikeSite, MAX_LINK_ROUTES, withoutRoute, withRoute } from '@/features/site/lib/linkRoutes'
+import { isPrivate } from '@/features/workspaces/lib/containers'
 
 interface LinkRoutesProps {
   onUpdate: (patch: UserSettingsPatch) => void
@@ -11,8 +12,8 @@ interface LinkRoutesProps {
 export function LinkRoutes({ onUpdate }: LinkRoutesProps) {
   const { data: state } = useBrowserState()
   const workspaces = useMemo(
-    () => state?.workspaces.filter((w) => !w.ephemeral) ?? [],
-    [state?.workspaces],
+    () => state?.workspaces.filter((w) => !isPrivate(state, w.id)) ?? [],
+    [state],
   )
   const routes = useMemo(() => state?.settings.link_routes ?? [], [state?.settings.link_routes])
   const shown = useMemo(

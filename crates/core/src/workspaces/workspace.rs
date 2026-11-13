@@ -64,12 +64,6 @@ pub struct Workspace {
     /// unchanged. See [`crate::tabs::pane`].
     #[serde(default)]
     pub pane_tree: Option<PaneNode>,
-    /// When true this is a private / incognito workspace: its tabs use a
-    /// non-persistent WebView data store and the workspace (and its tabs,
-    /// essentials, history) is never written to disk. Defaults to `false` so
-    /// existing persisted state deserialises unchanged.
-    #[serde(default)]
-    pub ephemeral: bool,
     /// Custom page background (gradient or imported wallpaper). `None` uses
     /// the theme default. Serde-defaults to `None`.
     #[serde(default)]
@@ -86,15 +80,6 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn new(name: String, accent: AccentColor) -> Self {
-        Self::new_inner(name, accent, false)
-    }
-
-    /// Construct a private / incognito workspace (see [`Workspace::ephemeral`]).
-    pub fn new_private(name: String, accent: AccentColor) -> Self {
-        Self::new_inner(name, accent, true)
-    }
-
-    fn new_inner(name: String, accent: AccentColor, ephemeral: bool) -> Self {
         let id = WorkspaceId::new();
         Self {
             id,
@@ -109,7 +94,6 @@ impl Workspace {
             active_tab_id: None,
             container_id: ContainerId::of_workspace(id),
             pane_tree: None,
-            ephemeral,
             background: None,
             custom_accent: None,
             background_drafts: BackgroundDrafts::default(),
@@ -304,13 +288,6 @@ impl Workspace {
 
         Self {
             tab_folders,
-            ..self.clone()
-        }
-    }
-
-    pub fn with_ephemeral(&self, ephemeral: bool) -> Self {
-        Self {
-            ephemeral,
             ..self.clone()
         }
     }

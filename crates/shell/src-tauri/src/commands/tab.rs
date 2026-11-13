@@ -165,7 +165,7 @@ pub async fn close_tab(
             browser.tab(id).ok().and_then(|tab| {
                 let url = tab.url.to_string();
                 let workspace = browser.workspace(tab.workspace_id).ok();
-                let ephemeral = workspace.map(|w| w.ephemeral).unwrap_or(true);
+                let private = browser.is_private(tab.workspace_id).unwrap_or(true);
                 let position = workspace
                     .and_then(|w| w.tab_order.iter().position(|t| *t == id))
                     .and_then(|slot| i64::try_from(slot).ok())
@@ -173,7 +173,7 @@ pub async fn close_tab(
 
                 let recordable = wis_core::tabs::tab::reopenable_after_close(&tab.url);
 
-                (!ephemeral && recordable).then_some((
+                (!private && recordable).then_some((
                     wis_storage::ClosedTabRecord {
                         id: 0,
                         workspace_id: tab.workspace_id,
@@ -383,7 +383,10 @@ pub async fn list_closed_tabs(
 
 /// Private workspaces neither record closed tabs nor reopen them.
 async fn active_workspace_is_private(state: &State<'_, AppState>) -> bool {
-    state.browser.lock().await.active_workspace().ephemeral
+    let browser = state.browser.lock().await;
+    browser
+        .is_private(browser.active_workspace_id)
+        .unwrap_or(true)
 }
 
 /// Run a blocking storage call off the async runtime, mapping both the join
@@ -470,7 +473,7 @@ async fn reopen_entry(
 /// Detach a tab into a brand-new workspace shown in its own OS window. One workspace
 /// per window, so the tab leaves its current workspace; its live session (history/scroll/forms)
 /// is carried across via the captured interaction state and restored when the new
-/// window builds the tab's webview. A tab from a private (ephemeral) workspace detaches
+/// window builds the tab's webview. A tab from a private workspace detaches
 /// into a new *private* window, so its content is never persisted. `name`/`accent`
 /// seed the new workspace (the chrome picks the next free accent).
 #[tauri::command]
@@ -488,20 +491,17 @@ pub async fn move_tab_to_new_window(
     )
     .await;
 
-    let (url, source_ephemeral) = {
+    let (url, source_private) = {
         let browser = state.browser.lock().await;
         let tab = browser.tab(tab_id)?;
-        let ephemeral = browser
-            .workspace(tab.workspace_id)
-            .map(|w| w.ephemeral)
-            .unwrap_or(false);
+        let private = browser.is_private(tab.workspace_id)?;
 
-        (tab.url.clone(), ephemeral)
+        (tab.url.clone(), private)
     };
 
     // New workspace + the detached tab, with the source tab removed, atomically.
     let (new_ws_id, new_tab_id) = mutate(&app, &state, |s| {
-        let (s, ws) = if source_ephemeral {
+        let (s, ws) = if source_private {
             s.with_new_private_workspace(name, accent)
         } else {
             s.with_new_workspace(name, accent)
@@ -581,11 +581,8 @@ pub async fn move_tab_to_workspace(
             return Ok(());
         }
 
-        let source_ephemeral = browser
-            .workspace(tab.workspace_id)
-            .map(|w| w.ephemeral)
-            .unwrap_or(false);
-        if source_ephemeral && !browser.workspace(workspace_id)?.ephemeral {
+        let source_private = browser.is_private(tab.workspace_id)?;
+        if source_private && !browser.is_private(workspace_id)? {
             return Err(wis_core::WisError::InvalidInput {
                 message: "refusing to move a private tab into a persistent workspace".into(),
             });

@@ -126,7 +126,7 @@ impl BrowserState {
                         .pane_tree
                         .as_ref()
                         .is_some_and(|tree| tree.contains(tab.id));
-                !workspace.ephemeral
+                matches!(self.is_private(workspace.id), Ok(false))
                     && !shown
                     && !tab.pinned
                     && tab.folder_id.is_none()

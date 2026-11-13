@@ -15,6 +15,7 @@ import { useScrollMemory } from '@/hooks/useScrollMemory'
 import { ClosedTabsList } from '@/features/history/ClosedTabsList'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { moveFocusByArrow } from '@/lib/arrowNav'
+import { isPrivate } from '@/features/workspaces/lib/containers'
 
 const HISTORY_KEY = ['history'] as const
 const SEARCH_DEBOUNCE_MS = 250
@@ -62,8 +63,7 @@ export function HistoryPage({ activeTab }: HistoryPageProps) {
     refetchOnMount: 'always',
     enabled: view === 'history',
   })
-  const privateWorkspace =
-    state?.workspaces.find((w) => w.id === activeWorkspaceId)?.ephemeral ?? false
+  const privateWorkspace = isPrivate(state, activeWorkspaceId)
   const closed = useClosedTabs(view === 'closed' && !privateWorkspace)
   const closedInScope = useMemo(
     () => visibleClosedTabs(closed.entries, queryWorkspaceId, ''),

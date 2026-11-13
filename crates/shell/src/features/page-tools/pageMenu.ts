@@ -82,7 +82,7 @@ export interface PageMenuTarget {
   /** Names that stripping would remove; empty means the link is already clean. */
   cleanRemoved: string[]
   /** A private workspace saves nothing, so some rows do not apply. */
-  ephemeral: boolean
+  privateWorkspace: boolean
   /** Reader mode rewrote the document, so a capture would be Wis's markup. */
   reader: boolean
   /** The workspace's canvases, the one opened last first; null when not asked 

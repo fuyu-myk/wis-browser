@@ -14,7 +14,7 @@ use wis_storage::Storage;
 pub struct CanvasTab {
     pub workspace: WorkspaceId,
     /// A private workspace: its canvases never reach the disk.
-    pub ephemeral: bool,
+    pub private: bool,
 }
 
 const MAX_PENDING: usize = 64;
@@ -45,7 +45,7 @@ fn not_found() -> WisError {
 
 impl CanvasMemory {
     pub fn list(&self, storage: &dyn Storage, tab: CanvasTab) -> WisResult<Vec<CanvasSummary>> {
-        let mut canvases: Vec<CanvasSummary> = if tab.ephemeral {
+        let mut canvases: Vec<CanvasSummary> = if tab.private {
             self.private
                 .values()
                 .filter(|b| b.workspace_id == tab.workspace)
@@ -75,7 +75,7 @@ impl CanvasMemory {
         tab: CanvasTab,
         id: CanvasId,
     ) -> WisResult<CanvasRecord> {
-        let stored = if tab.ephemeral {
+        let stored = if tab.private {
             self.private
                 .get(&id)
                 .filter(|b| b.workspace_id == tab.workspace)
@@ -114,7 +114,7 @@ impl CanvasMemory {
             created_at: now,
             updated_at: now,
         };
-        if tab.ephemeral {
+        if tab.private {
             if self.private.len() >= MAX_PRIVATE_CANVASES {
                 return Err(WisError::InvalidInput {
                     message: "this private workspace has too many canvases".into(),
@@ -137,7 +137,7 @@ impl CanvasMemory {
         now: i64,
     ) -> WisResult<CanvasSummary> {
         let name = canvas_name(name)?;
-        if tab.ephemeral {
+        if tab.private {
             let canvas = self.private_canvas(tab, id)?;
             canvas.name = name;
             canvas.updated_at = now;
@@ -160,7 +160,7 @@ impl CanvasMemory {
     pub fn save(&mut self, tab: CanvasTab, id: CanvasId, doc: String, now: i64) -> WisResult<()> {
         self.check_open(tab.workspace)?;
         check_doc(&doc)?;
-        if tab.ephemeral {
+        if tab.private {
             let others: usize = self
                 .private
                 .values()
@@ -202,7 +202,7 @@ impl CanvasMemory {
 
     pub fn delete(&mut self, storage: &dyn Storage, tab: CanvasTab, id: CanvasId) -> WisResult<()> {
         self.pending.remove(&(tab.workspace, id));
-        if tab.ephemeral {
+        if tab.private {
             self.private_canvas(tab, id)?;
             self.private.remove(&id);
             return Ok(());
@@ -259,7 +259,7 @@ impl CanvasMemory {
     /// A stored workspace's is written through, so it outlives a restart.
     pub fn mark_opened(&mut self, storage: &dyn Storage, tab: CanvasTab, canvas: CanvasId) {
         self.opened.insert(tab.workspace, canvas);
-        if tab.ephemeral {
+        if tab.private {
             return;
         }
         if let Err(err) = storage.set_opened_canvas(tab.workspace, canvas) {
@@ -272,7 +272,7 @@ impl CanvasMemory {
         if let Some(canvas) = self.opened.get(&tab.workspace) {
             return Some(*canvas);
         }
-        if tab.ephemeral {
+        if tab.private {
             return None;
         }
         storage.opened_canvas(tab.workspace).unwrap_or_else(|err| {
@@ -330,7 +330,7 @@ mod tests {
         let storage = SqliteStorage::open_in_memory().expect("in-memory storage");
         let tab = CanvasTab {
             workspace: WorkspaceId::new(),
-            ephemeral: false,
+            private: false,
         };
         (storage, CanvasMemory::default(), tab)
     }
@@ -446,7 +446,7 @@ mod tests {
 
         let stranger = CanvasTab {
             workspace: WorkspaceId::new(),
-            ephemeral: false,
+            private: false,
         };
         assert!(memory.load(&storage, stranger, canvas.id).is_err());
         assert!(memory
@@ -500,7 +500,7 @@ mod tests {
 
         let private = CanvasTab {
             workspace: WorkspaceId::new(),
-            ephemeral: true,
+            private: true,
         };
         for _ in 0..MAX_PRIVATE_CANVASES {
             memory.create(&storage, private, None, 1).unwrap();
@@ -511,7 +511,7 @@ mod tests {
     #[test]
     fn private_canvas_documents_share_one_byte_budget() {
         let (storage, mut memory, mut tab) = setup();
-        tab.ephemeral = true;
+        tab.private = true;
         let doc = format!(r#"{{"pad":"{}"}}"#, "x".repeat(7 * 1024 * 1024));
         let canvases: Vec<CanvasSummary> = (0..5)
             .map(|_| memory.create(&storage, tab, None, 1).unwrap())
@@ -528,7 +528,7 @@ mod tests {
     #[test]
     fn private_canvases_stay_in_memory_until_their_workspace_goes() {
         let (storage, mut memory, mut tab) = setup();
-        tab.ephemeral = true;
+        tab.private = true;
         let canvas = memory.create(&storage, tab, Some("Secret"), 1).unwrap();
         memory.save(tab, canvas.id, r#"{"a":1}"#.into(), 2).unwrap();
         memory.flush(&storage).unwrap();
@@ -552,9 +552,9 @@ mod tests {
 
     #[test]
     fn a_released_workspace_takes_no_new_canvases_or_saves() {
-        for ephemeral in [false, true] {
+        for private in [false, true] {
             let (storage, mut memory, mut tab) = setup();
-            tab.ephemeral = ephemeral;
+            tab.private = private;
             let canvas = memory.create(&storage, tab, None, 1).unwrap();
             memory.release_workspace(tab.workspace);
 
@@ -571,13 +571,13 @@ mod tests {
             memory.flush(&storage).unwrap();
             assert_eq!(
                 storage.list_canvases(tab.workspace).unwrap().len(),
-                usize::from(!ephemeral),
+                usize::from(!private),
                 "only the canvas made before"
             );
 
             let other = CanvasTab {
                 workspace: WorkspaceId::new(),
-                ephemeral,
+                private,
             };
             memory.check_open(other.workspace).unwrap();
             memory.create(&storage, other, None, 4).unwrap();
@@ -586,9 +586,9 @@ mod tests {
 
     #[test]
     fn the_canvas_opened_last_outlives_a_restart_unless_private() {
-        for ephemeral in [false, true] {
+        for private in [false, true] {
             let (storage, mut memory, mut tab) = setup();
-            tab.ephemeral = ephemeral;
+            tab.private = private;
             let first = memory.create(&storage, tab, Some("First"), 1).unwrap();
             let used = memory.create(&storage, tab, Some("Used"), 2).unwrap();
             memory.mark_opened(&storage, tab, used.id);
@@ -597,7 +597,7 @@ mod tests {
             assert_eq!(memory.opened(&storage, tab), Some(used.id));
 
             let restarted = CanvasMemory::default();
-            let expected = if ephemeral { None } else { Some(used.id) };
+            let expected = if private { None } else { Some(used.id) };
             assert_eq!(restarted.opened(&storage, tab), expected);
             assert_eq!(storage.opened_canvas(tab.workspace).unwrap(), expected);
         }

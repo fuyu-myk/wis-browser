@@ -328,7 +328,7 @@ mod tests {
         let storage = SqliteStorage::open_in_memory().unwrap();
         let tab = CanvasTab {
             workspace: wis_core::WorkspaceId::new(),
-            ephemeral: false,
+            private: false,
         };
         (storage, CanvasMemory::default(), tab)
     }
@@ -535,7 +535,7 @@ mod tests {
         );
         let elsewhere = CanvasTab {
             workspace: wis_core::WorkspaceId::new(),
-            ephemeral: false,
+            private: false,
         };
         let theirs = memory.create(&storage, elsewhere, None, 5).unwrap();
         assert_eq!(

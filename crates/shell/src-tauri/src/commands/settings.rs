@@ -113,8 +113,7 @@ pub async fn update_settings(
         let mut patch = patch;
         if let Some(routes) = patch.link_routes.take() {
             patch.link_routes = Some(wis_core::workspaces::link_routing::sanitized_link_routes(
-                routes,
-                &s.workspaces,
+                routes, s,
             ));
         }
         let next = s.with_settings(patch);

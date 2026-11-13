@@ -27,6 +27,7 @@ import { focusSurface } from '@/hooks/useSurfaceFocus'
 import { menusGlass } from '@/lib/glass'
 import { moveFocusByArrow } from '@/lib/arrowNav'
 import { useTabAudio } from '@/features/tabs/hooks/useTabAudio'
+import { isPrivate } from '@/features/workspaces/lib/containers'
 
 const OPEN_EVENT = 'wis-tabmenu-open'
 const READY_EVENT = 'wis-tabmenu-ready'
@@ -97,8 +98,8 @@ export function TabContextMenuSurface() {
   // "Move to workspace" targets: other persistent workspaces. Hidden for a tab
   // in a private workspace.
   const otherWorkspaces =
-    activeWorkspace && !activeWorkspace.ephemeral
-      ? (state?.workspaces ?? []).filter((w) => w.id !== activeWorkspace.id && !w.ephemeral)
+    activeWorkspace && !isPrivate(state, activeWorkspace.id)
+      ? (state?.workspaces ?? []).filter((w) => w.id !== activeWorkspace.id && !isPrivate(state, w.id))
       : []
 
   // Fit the overlay to the measured menu, re-clamping vertically.

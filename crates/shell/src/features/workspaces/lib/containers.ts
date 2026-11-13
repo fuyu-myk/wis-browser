@@ -9,6 +9,14 @@ export function containerOf(
   return workspace && state?.containers.find((c) => c.id === workspace.container_id)
 }
 
+/** Whether a workspace runs in a private container. */
+export function isPrivate(
+  state: Pick<BrowserState, 'workspaces' | 'containers'> | undefined,
+  workspaceId: WorkspaceId | null | undefined,
+): boolean {
+  return containerOf(state, workspaceId)?.kind === 'private'
+}
+
 /** The containers a regular workspace can link to. */
 export function linkableContainers(
   state: Pick<BrowserState, 'containers'> | undefined,

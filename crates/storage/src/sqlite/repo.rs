@@ -26,7 +26,11 @@ const SETTINGS_KEY: &str = "user_settings";
 pub fn save(tx: &Transaction<'_>, state: &BrowserState) -> StorageResult<()> {
     clear_all(tx)?;
 
-    let persisted: Vec<&Workspace> = state.workspaces.iter().filter(|w| !w.ephemeral).collect();
+    let persisted: Vec<&Workspace> = state
+        .workspaces
+        .iter()
+        .filter(|w| !matches!(state.is_private(w.id), Ok(true)))
+        .collect();
 
     let saved = state.containers.iter().filter(|c| !c.is_private());
     for (position, container) in saved.enumerate() {
@@ -483,7 +487,6 @@ fn load_workspaces(conn: &Connection) -> StorageResult<Vec<(Workspace, Container
             tab_folders,
             selected_folder_id: None,
             essentials: Vec::new(),
-            ephemeral: false,
             background,
             custom_accent: row.get(10)?,
             background_drafts,

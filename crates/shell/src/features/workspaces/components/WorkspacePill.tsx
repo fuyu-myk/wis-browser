@@ -23,7 +23,7 @@ import { PlusIcon, XIcon } from '@/lib/icons'
 import { ColorPicker } from '@/components/controls'
 import { IconPicker } from '@/features/workspaces/components/IconPicker'
 import { renderIconRef } from '@/features/workspaces/lib/iconGlyphs'
-import { linkableContainers } from '@/features/workspaces/lib/containers'
+import { isPrivate, linkableContainers } from '@/features/workspaces/lib/containers'
 import { WisMark } from '@/components/WisMark'
 import { BROWSER_STATE_KEY } from '@/hooks/useBrowserState'
 import { usePendingRename } from '@/features/workspaces/hooks/usePendingRename'
@@ -61,6 +61,7 @@ export function WorkspacePill({ state, onOpenChange }: WorkspacePillProps) {
   const { pendingRenameWorkspaceId, clearRename } = usePendingRename()
 
   const active = state.workspaces.find((w) => w.id === state.active_workspace_id)
+  const activePrivate = isPrivate(state, state.active_workspace_id)
 
   useEffect(() => {
     onOpenChange?.(open)
@@ -179,12 +180,12 @@ export function WorkspacePill({ state, onOpenChange }: WorkspacePillProps) {
       <button
         ref={anchorRef}
         type="button"
-        className={cx('kb-ws-pill', { 'is-private': active?.ephemeral })}
+        className={cx('kb-ws-pill', { 'is-private': activePrivate })}
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
-        {active?.ephemeral ? (
+        {activePrivate ? (
           <span className="kb-ws-private-badge" aria-hidden="true">
             <WisMark variant="solid-closed" size={16} />
           </span>
@@ -213,6 +214,9 @@ export function WorkspacePill({ state, onOpenChange }: WorkspacePillProps) {
             style={{ ...style, visibility: placed ? 'visible' : 'hidden' }}
             placed={placed}
             workspaces={state.workspaces}
+            privateIds={
+              new Set(state.workspaces.filter((w) => isPrivate(state, w.id)).map((w) => w.id))
+            }
             containers={linkableContainers(state)}
             palette={state.settings.custom_accent_palette}
             activeId={state.active_workspace_id}
@@ -228,6 +232,7 @@ export function WorkspacePill({ state, onOpenChange }: WorkspacePillProps) {
 
 interface WorkspacePopoverProps {
   workspaces: Workspace[]
+  privateIds: ReadonlySet<WorkspaceId>
   containers: Container[]
   /** Position resolved; the enter animation waits for this. */
   placed: boolean
@@ -245,6 +250,7 @@ interface WorkspacePopoverProps {
 
 function WorkspacePopover({
   workspaces,
+  privateIds,
   containers,
   placed,
   palette,
@@ -380,6 +386,7 @@ function WorkspacePopover({
           <WorkspaceRow
             key={w.id}
             ws={w}
+            privateRow={privateIds.has(w.id)}
             isActive={w.id === activeId}
             isEditing={editingId === w.id}
             isRecoloring={recoloringId === w.id}
@@ -432,6 +439,7 @@ function WorkspacePopover({
 
 interface WorkspaceRowProps {
   ws: Workspace
+  privateRow: boolean
   isActive: boolean
   isEditing: boolean
   isRecoloring: boolean
@@ -453,6 +461,7 @@ interface WorkspaceRowProps {
 
 function WorkspaceRow({
   ws,
+  privateRow,
   isActive,
   isEditing,
   isRecoloring,
@@ -489,9 +498,9 @@ function WorkspaceRow({
   }
 
   return (
-    <li className={cx('kb-ws-row', { active: isActive, 'is-private': ws.ephemeral })}>
+    <li className={cx('kb-ws-row', { active: isActive, 'is-private': privateRow })}>
       <div className="kb-ws-row-main">
-        {ws.ephemeral ? (
+        {privateRow ? (
           <span className="kb-ws-row-private" role="img" aria-label="Private workspace" title="Private workspace">
             <WisMark variant="solid-closed" size={15} />
           </span>
@@ -634,8 +643,8 @@ function WorkspaceRow({
             </span>
           )}
         </div>
-        {!ws.ephemeral && <IconPicker value={ws.icon} onPick={onIcon} />}
-        {!ws.ephemeral && (
+        {!privateRow && <IconPicker value={ws.icon} onPick={onIcon} />}
+        {!privateRow && (
           <label className="kb-ws-container" onClick={(e) => e.stopPropagation()}>
             <span className="kb-ws-container-label">Container</span>
             <span className="kb-select">

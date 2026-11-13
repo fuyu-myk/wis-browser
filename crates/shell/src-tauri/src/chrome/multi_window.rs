@@ -314,7 +314,7 @@ pub async fn new_window(
 /// its first tab are created in one transition. A window that fails to build
 /// will be removed by the rollback.
 ///
-/// `private` makes the workspace ephemeral; a link from a private workspace
+/// `private` makes the workspace private; a link from a private workspace
 /// should pass `true` so it does not escape into a persisted one.
 #[tauri::command]
 pub async fn open_url_in_new_window(
@@ -357,7 +357,7 @@ pub async fn open_url_in_new_window(
 /// for each persisted workspace that had one, minus whatever a window already
 /// shows (the main window's own, primarily). Runs **once per process** (guarded
 /// by `session_restored`) so a chrome reload never re-spawns; the main window
-/// calls it on boot. Ephemeral/private and deleted workspaces resolve to nothing
+/// calls it on boot. Private and deleted workspaces resolve to nothing
 /// and are skipped.
 #[tauri::command]
 pub async fn restore_session_windows(app: AppHandle, state: State<'_, AppState>) -> WisResult<()> {
@@ -380,7 +380,7 @@ pub async fn restore_session_windows(app: AppHandle, state: State<'_, AppState>)
 
         let exists = {
             let browser = state.browser.lock().await;
-            browser.workspace(id).map(|w| !w.ephemeral).unwrap_or(false)
+            matches!(browser.is_private(id), Ok(false))
         };
         if !exists {
             continue;
@@ -396,7 +396,7 @@ pub async fn restore_session_windows(app: AppHandle, state: State<'_, AppState>)
 
 /// Persistent workspaces that no window is currently showing, for the New Window
 /// picker (one workspace per window, so an occupied workspace is excluded; the
-/// calling window's own workspace is occupied too). Ephemeral/private workspaces
+/// calling window's own workspace is occupied too). Private workspaces
 /// are never offered.
 #[tauri::command]
 pub async fn free_workspaces(state: State<'_, AppState>) -> WisResult<Vec<wis_core::Workspace>> {
@@ -405,7 +405,7 @@ pub async fn free_workspaces(state: State<'_, AppState>) -> WisResult<Vec<wis_co
     Ok(browser
         .workspaces
         .iter()
-        .filter(|w| !w.ephemeral && !occupied.contains(&w.id))
+        .filter(|w| matches!(browser.is_private(w.id), Ok(false)) && !occupied.contains(&w.id))
         .cloned()
         .collect())
 }
@@ -418,7 +418,9 @@ pub(crate) fn rehome_target(
     after: &wis_core::BrowserState,
     occupied: &HashSet<WorkspaceId>,
 ) -> Option<WorkspaceId> {
-    let free = |w: &&wis_core::Workspace| !w.ephemeral && !occupied.contains(&w.id);
+    let free = |w: &&wis_core::Workspace| {
+        matches!(after.is_private(w.id), Ok(false)) && !occupied.contains(&w.id)
+    };
     after
         .workspaces
         .iter()
@@ -457,7 +459,7 @@ pub(crate) fn removal(
     has_window: bool,
     occupied: &HashSet<WorkspaceId>,
 ) -> WisResult<(wis_core::BrowserState, Option<WorkspaceId>)> {
-    let private = s.workspace(id).is_ok_and(|w| w.ephemeral);
+    let private = matches!(s.is_private(id), Ok(true));
     let next = s.with_workspace_removed(id)?;
     if !has_window {
         return Ok((next, None));
@@ -572,7 +574,7 @@ mod tests {
         let occupied = HashSet::from([first, second, third]);
         let (next, home) = rehome(after, false, &occupied).unwrap();
         let workspace = next.workspace(home).unwrap();
-        assert!(!workspace.ephemeral);
+        assert!(!next.is_private(home).unwrap());
         assert_eq!(workspace.tab_order.len(), 1);
         assert_eq!(next.workspaces.len(), 3);
     }
@@ -583,7 +585,7 @@ mod tests {
         let after = state.with_workspace_removed(second).unwrap();
         let occupied = HashSet::from([first, second, third]);
         let (next, home) = rehome(after, true, &occupied).unwrap();
-        assert!(next.workspace(home).unwrap().ephemeral);
+        assert!(next.is_private(home).unwrap());
     }
 
     #[test]

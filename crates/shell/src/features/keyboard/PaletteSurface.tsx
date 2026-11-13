@@ -45,6 +45,7 @@ import { useBrowserState } from '@/hooks/useBrowserState'
 import { useBrowserStateEvents } from '@/hooks/useBrowserStateEvents'
 import { useThemeApply } from '@/hooks/useThemeApply'
 import { menusGlass } from '@/lib/glass'
+import { isPrivate } from '@/features/workspaces/lib/containers'
 
 const KEYACTION_EVENT = 'wis-keyaction'
 const PALETTE_FOCUS_EVENT = 'wis-overlay-palette-focus'
@@ -167,8 +168,7 @@ export function PaletteSurface() {
   const settledQuery = useSettled(query.trim(), HISTORY_SETTLE_MS)
 
   // A private window does not record or reopen closed tabs.
-  const workspacePrivate =
-    state?.workspaces.find((ws) => ws.id === state.active_workspace_id)?.ephemeral ?? false
+  const workspacePrivate = isPrivate(state, state?.active_workspace_id)
 
   // Refetched each time the palette opens.
   const { data: closedTabs } = useQuery({

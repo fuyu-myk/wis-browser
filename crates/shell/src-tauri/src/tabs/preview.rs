@@ -64,16 +64,13 @@ pub fn purge_except(dir: &std::path::Path, keep: &[TabId]) {
 }
 
 /// Whether a tab may mirror its preview to disk: never for tabs in
-/// ephemeral (private) workspaces, whose page content must not leave
+/// private workspaces, whose page content must not leave
 /// memory. Unknown tabs default to not persisting.
 async fn may_persist(state: &AppState, id: TabId) -> bool {
     let browser = state.browser.lock().await;
     browser
         .tab(id)
-        .ok()
-        .and_then(|tab| browser.workspace(tab.workspace_id).ok())
-        .map(|ws| !ws.ephemeral)
-        .unwrap_or(false)
+        .is_ok_and(|tab| matches!(browser.is_private(tab.workspace_id), Ok(false)))
 }
 
 fn store(app: &AppHandle, state: &AppState, id: TabId, png: Vec<u8>, persist: bool) {
@@ -191,10 +188,7 @@ pub async fn capture_tab_preview(
             let is_active = browser.active_workspace().active_tab_id == Some(id);
             let persist = browser
                 .tab(id)
-                .ok()
-                .and_then(|tab| browser.workspace(tab.workspace_id).ok())
-                .map(|ws| !ws.ephemeral)
-                .unwrap_or(false);
+                .is_ok_and(|tab| matches!(browser.is_private(tab.workspace_id), Ok(false)));
             (is_active, persist)
         };
 

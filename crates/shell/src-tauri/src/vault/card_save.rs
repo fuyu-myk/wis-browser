@@ -126,8 +126,7 @@ async fn may_save(state: &AppState, tab: TabId) -> bool {
     browser.settings.card_autofill
         && browser
             .tab(tab)
-            .and_then(|tab| browser.workspace(tab.workspace_id))
-            .is_ok_and(|workspace| !workspace.ephemeral)
+            .is_ok_and(|tab| matches!(browser.is_private(tab.workspace_id), Ok(false)))
 }
 
 /// `tab_id`'s submitted card, without its number, for the prompt.

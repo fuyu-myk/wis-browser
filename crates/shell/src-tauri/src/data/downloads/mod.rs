@@ -82,7 +82,7 @@ pub struct DownloadItem {
     /// Drives the determinate pie in the chrome.
     pub total_bytes: Option<u64>,
     pub status: DownloadStatus,
-    /// Requested from an ephemeral (private) context: still saved to disk at
+    /// Requested from a private context: still saved to disk at
     /// the user's request, but never recorded in persistent history.
     pub private: bool,
     pub started_at_ms: u64,
@@ -95,7 +95,7 @@ pub struct DownloadItem {
 }
 
 /// Wire download handling onto a remote webview builder. `private` marks
-/// downloads from ephemeral contexts (private workspaces, Peek).
+/// downloads from private contexts (private workspaces, Peek).
 pub fn attach_download_handler(builder: WebviewBuilder<Wry>, private: bool) -> WebviewBuilder<Wry> {
     builder.on_download(move |webview, event| match event {
         DownloadEvent::Requested { url, destination } => {

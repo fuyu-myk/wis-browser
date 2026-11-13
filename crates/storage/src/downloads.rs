@@ -5,7 +5,7 @@
 //! download; in-flight, failed, and cancelled downloads live only in the
 //! shell's in-memory tracking. Global rather than per workspace (the files
 //! all land in the same downloads directory). Downloads from private
-//! (ephemeral) contexts are never written here.
+//! contexts are never written here.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};

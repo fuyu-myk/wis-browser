@@ -41,6 +41,7 @@ import { TopTabsRail } from '@/components/TopTabsRail'
 import { FloatingUrlBar } from '@/features/urlbar/UrlBar'
 import { prefetchWidgetFavicons } from '@/features/widgets/WidgetFavicon'
 import { WindowControls } from '@/components/WindowControls'
+import { isPrivate } from '@/features/workspaces/lib/containers'
 
 interface WindowProps {
   state: BrowserState
@@ -105,8 +106,7 @@ export function Window({ state, settings }: WindowProps) {
     setUsageOpen(false)
   }
 
-  const isPrivate = activeWorkspace?.ephemeral ?? false
-  useDockIcon(isPrivate)
+  useDockIcon(isPrivate(state, state.active_workspace_id))
   useSwipeAccentSync(settings)
 
   const aiAvailable = useAiAvailable(settings.ai)

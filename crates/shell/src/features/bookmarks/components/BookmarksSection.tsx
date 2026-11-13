@@ -15,10 +15,10 @@ interface Status {
 
 interface BookmarksSectionProps {
   workspaceId: WorkspaceId | null
-  ephemeral: boolean
+  privateWorkspace: boolean
 }
 
-export function BookmarksSection({ workspaceId, ephemeral }: BookmarksSectionProps) {
+export function BookmarksSection({ workspaceId, privateWorkspace }: BookmarksSectionProps) {
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState<Status | null>(null)
   useAnnounce(status?.kind === 'ok' && status.text)
@@ -63,7 +63,7 @@ export function BookmarksSection({ workspaceId, ephemeral }: BookmarksSectionPro
           <div className="l">
             <span>Import from HTML</span>
             <span>
-              {ephemeral
+              {privateWorkspace
                 ? 'Bookmarks are disabled in private workspaces.'
                 : 'Bring bookmarks from another browser: export them there as an HTML ' +
                   'file, then pick it here. Nested folders are combined into one level; ' +
@@ -74,7 +74,7 @@ export function BookmarksSection({ workspaceId, ephemeral }: BookmarksSectionPro
             type="button"
             className="kb-btn"
             onClick={() => void importHtml()}
-            disabled={busy || ephemeral || !workspaceId}
+            disabled={busy || privateWorkspace || !workspaceId}
           >
             Import…
           </button>

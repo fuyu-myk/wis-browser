@@ -7,7 +7,7 @@
 //! frontend keeps the pool small (LRU cap + tab-sleep idle destroy).
 //!
 //! A panel shares the active workspace's data store (so logins persist like a
-//! tab's would) and routes through the workspace proxy; an ephemeral (private)
+//! tab's would) and routes through the workspace proxy; a private
 //! workspace gets an incognito panel instead. Like tab webviews it holds no
 //! Tauri capability, so the page can never call a command. The chrome owns
 //! open / bounds / close; dismissal-on-outside-interaction is wired
@@ -350,7 +350,7 @@ pub async fn open_widget_panel(
 
     let (
         container_id,
-        ephemeral,
+        private,
         privacy_mode,
         local_off,
         proxied,
@@ -365,7 +365,6 @@ pub async fn open_widget_panel(
         let ws_id = state
             .window_workspace(window.label())
             .unwrap_or(browser.active_workspace_id);
-        let ephemeral = browser.workspace(ws_id).is_ok_and(|w| w.ephemeral);
         let container = browser.container_of(ws_id)?;
         let user_agent = wis_core::ua_for_host(
             wis_core::sites::domain::site_url(&parsed)
@@ -379,7 +378,7 @@ pub async fn open_widget_panel(
 
         (
             container.id,
-            ephemeral,
+            container.is_private(),
             container.privacy_mode,
             crate::protection::local_block::applies(container),
             container.upstream_proxy.is_some(),
@@ -413,11 +412,11 @@ pub async fn open_widget_panel(
     #[cfg(windows)]
     {
         let token = crate::platform::win_dispatch::token(&label);
-        let private =
+        let privately =
             |source: &str| crate::platform::win_dispatch::private_script(&token, source, &[]);
         builder = builder
-            .initialization_script(private(crate::pages::link_open::page_script()))
-            .initialization_script(private(crate::pages::link_open::panel_page_script()));
+            .initialization_script(privately(crate::pages::link_open::page_script()))
+            .initialization_script(privately(crate::pages::link_open::panel_page_script()));
     }
     builder = builder.initialization_script_for_all_frames(crate::protection::gpc::page_script(
         global_privacy_control,
@@ -466,7 +465,7 @@ pub async fn open_widget_panel(
     if let Some(ua) = &user_agent {
         builder = builder.user_agent(ua);
     }
-    if ephemeral {
+    if private {
         #[cfg(target_os = "macos")]
         {
             builder =
@@ -495,7 +494,7 @@ pub async fn open_widget_panel(
         }
     }
     // File downloads from widget sites go through the same sanitised-download pipeline as tabs.
-    builder = crate::data::downloads::attach_download_handler(builder, ephemeral);
+    builder = crate::data::downloads::attach_download_handler(builder, private);
     builder = builder.on_new_window({
         let app = app.clone();
         move |url, features| {
@@ -553,7 +552,7 @@ pub async fn open_widget_panel(
         })?;
 
     #[cfg(target_os = "linux")]
-    if ephemeral {
+    if private {
         crate::protection::private_store::remember(&child, container_id);
     }
 

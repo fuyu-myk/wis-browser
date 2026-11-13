@@ -66,7 +66,7 @@ pub async fn create_tab_webview(
 
     let (
         container_id,
-        ephemeral,
+        private,
         user_agent,
         fraud_warning,
         media_extensions,
@@ -76,10 +76,6 @@ pub async fn create_tab_webview(
         proxied,
     ) = {
         let browser = state.browser.lock().await;
-        let ephemeral = browser
-            .workspace(workspace_id)
-            .map(|w| w.ephemeral)
-            .unwrap_or(false);
         let container = browser.container_of(workspace_id)?;
         let user_agent = wis_core::ua_for_host(
             wis_core::sites::domain::site_url(&parsed)
@@ -93,7 +89,7 @@ pub async fn create_tab_webview(
 
         (
             container.id,
-            ephemeral,
+            container.is_private(),
             user_agent,
             browser.settings.fraud_warning_enabled,
             browser.settings.media_extensions_enabled,
@@ -124,7 +120,7 @@ pub async fn create_tab_webview(
 
     let mut builder = WebviewBuilder::new(label, WebviewUrl::External(initial_url))
         .initialization_script(tauri_runtime_wry::SKIP_TAURI_SCRIPTS)
-        .devtools(!ephemeral)
+        .devtools(!private)
         .focused(false)
         .proxy_url(proxy_url)
         .accept_first_mouse(true)
@@ -150,17 +146,17 @@ pub async fn create_tab_webview(
     let token = crate::platform::win_dispatch::token(&label_ident);
     #[cfg(windows)]
     {
-        let private =
+        let privately =
             |source: &str| crate::platform::win_dispatch::private_script(&token, source, &[]);
         builder = builder
-            .initialization_script(private(crate::video_popout::page_script()))
-            .initialization_script(private(crate::chrome::peek::page_script()))
-            .initialization_script(private(crate::pages::link_open::page_script()))
-            .initialization_script(private(&crate::pages::context_menu::page_script(
+            .initialization_script(privately(crate::video_popout::page_script()))
+            .initialization_script(privately(crate::chrome::peek::page_script()))
+            .initialization_script(privately(crate::pages::link_open::page_script()))
+            .initialization_script(privately(&crate::pages::context_menu::page_script(
                 &crate::pages::selection_color::selection_css(),
             )))
-            .initialization_script(private(crate::vault::signup::page_script()))
-            .initialization_script(private(crate::vault::address_field::page_script()));
+            .initialization_script(privately(crate::vault::signup::page_script()))
+            .initialization_script(privately(crate::vault::address_field::page_script()));
     }
 
     // The scroll-phase monitor.
@@ -194,7 +190,7 @@ pub async fn create_tab_webview(
             .initialization_script(crate::platform::win_dispatch::SHIM_SCRIPT)
             .initialization_script(crate::protection::permissions::gate_script())
             .initialization_script(crate::video_popout::pip_flag_script());
-        if !ephemeral {
+        if !private {
             builder = builder.initialization_script(crate::platform::win_dispatch::private_script(
                 &token,
                 crate::vault::capture::capture_script(),
@@ -313,13 +309,13 @@ pub async fn create_tab_webview(
         }
         #[cfg(windows)]
         {
-            builder = builder.incognito(true).data_directory(if ephemeral {
+            builder = builder.incognito(true).data_directory(if private {
                 ephemeral_webview_data_dir(&app, container_id, proxied)
             } else {
                 container_webview_data_dir(&app, container_id, proxied)
             });
         }
-    } else if ephemeral {
+    } else if private {
         #[cfg(target_os = "macos")]
         {
             builder =
@@ -593,7 +589,7 @@ pub async fn create_tab_webview(
                 // Snapshot session cookies after each load so a fresh login
                 // (e.g. the redirect that completes an SSO sign-in) is saved
                 // promptly, before any quit. Skipped for private workspaces.
-                if !ephemeral {
+                if !private {
                     let app_for_cookies = app.clone();
                     tauri::async_runtime::spawn(async move {
                         crate::data::cookies::persist_session_cookies(
@@ -664,12 +660,12 @@ pub async fn create_tab_webview(
 
     // Downloads land in ~/Downloads with sanitised names; private-workspace
     // downloads are flagged so they never reach persistent history.
-    builder = crate::data::downloads::attach_download_handler(builder, ephemeral);
+    builder = crate::data::downloads::attach_download_handler(builder, private);
 
     // Restore the container's saved session cookies into its data store before
     // the first page loads, so logins survive a restart. Once per container per
     // run; never for private containers or canvas tabs.
-    if !ephemeral && !canvas_tab {
+    if !private && !canvas_tab {
         state
             .restored_cookies
             .once(container_id, || {
@@ -697,7 +693,7 @@ pub async fn create_tab_webview(
             &label_ident,
             crate::canvas::store::CanvasTab {
                 workspace: workspace_id,
-                ephemeral,
+                private,
             },
         );
         let script = crate::canvas::page::page_script(&state.browser.lock().await.settings);
@@ -745,7 +741,7 @@ pub async fn create_tab_webview(
     crate::chrome::pane_container::wrap(&child);
 
     #[cfg(target_os = "linux")]
-    if ephemeral && !canvas_tab {
+    if private && !canvas_tab {
         crate::protection::private_store::remember(&child, container_id);
     }
 
@@ -820,7 +816,7 @@ pub async fn create_tab_webview(
     }
 
     // "Save password?" capture.
-    if !ephemeral {
+    if !private {
         crate::vault::capture::install(&child);
     }
 
@@ -883,13 +879,13 @@ pub async fn create_tab_webview(
     crate::protection::navguard::install(&child);
 
     // Windows: one receiver multiplexes every page->chrome channel registered
-    // above (those per-feature installs are macOS no-ops there). `ephemeral`
+    // above (those per-feature installs are macOS no-ops there). `private`
     // gates the save-password channel off and the privacy flag gates cosmetic/zap,
     // matching macOS not installing those handlers in those cases.
     #[cfg(windows)]
     crate::platform::win_dispatch::install(
         &child,
-        ephemeral,
+        private,
         privacy_mode != wis_core::PrivacyMode::Permissive && !canvas_tab,
         canvas_tab,
     );
@@ -899,7 +895,7 @@ pub async fn create_tab_webview(
     #[cfg(target_os = "linux")]
     crate::platform::gtk_dispatch::install(
         &child,
-        ephemeral,
+        private,
         privacy_mode != wis_core::PrivacyMode::Permissive && !canvas_tab,
         canvas_tab,
         keybind_script,

@@ -152,7 +152,7 @@ pub async fn open_peek(
 
     let (
         container_id,
-        ephemeral,
+        private,
         local_off,
         rule_specs,
         proxied,
@@ -167,10 +167,6 @@ pub async fn open_peek(
         let active_ws = state
             .window_workspace(window.label())
             .unwrap_or(browser.active_workspace_id);
-        let ephemeral = browser
-            .workspace(active_ws)
-            .map(|w| w.ephemeral)
-            .unwrap_or(false);
         let container = browser.container_of(active_ws)?;
         let user_agent = wis_core::ua_for_host(
             wis_core::sites::domain::site_url(&parsed)
@@ -183,7 +179,7 @@ pub async fn open_peek(
         );
         (
             container.id,
-            ephemeral,
+            container.is_private(),
             crate::protection::local_block::applies(container),
             state.container_rule_specs(container),
             container.upstream_proxy.is_some(),
@@ -194,7 +190,7 @@ pub async fn open_peek(
         )
     };
     #[cfg(not(windows))]
-    let _ = (ephemeral, proxied);
+    let _ = (private, proxied);
     let proxy_port = state
         .ensure_container_proxy(container_id)
         .await
@@ -285,7 +281,7 @@ pub async fn open_peek(
 
     #[cfg(windows)]
     {
-        let dir = if ephemeral {
+        let dir = if private {
             crate::commands::ephemeral_webview_data_dir(app, container_id, proxied)
         } else {
             crate::commands::container_webview_data_dir(app, container_id, proxied)

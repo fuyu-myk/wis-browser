@@ -30,6 +30,7 @@ import { useThemeApply } from '@/hooks/useThemeApply'
 import { focusSurface } from '@/hooks/useSurfaceFocus'
 import { menusGlass } from '@/lib/glass'
 import { moveFocusByArrow } from '@/lib/arrowNav'
+import { isPrivate } from '@/features/workspaces/lib/containers'
 
 type Scope = 'workspace' | 'all'
 
@@ -106,7 +107,7 @@ export function ClearDataSurface() {
         ? activeWorkspaceId
           ? [activeWorkspaceId]
           : []
-        : (state?.workspaces ?? []).filter((w) => !w.ephemeral).map((w) => w.id)
+        : (state?.workspaces ?? []).filter((w) => !isPrivate(state, w.id)).map((w) => w.id)
 
     const since = clearSince(range)
     if (withHistory) {
@@ -127,7 +128,7 @@ export function ClearDataSurface() {
       return
     }
     await close()
-  }, [scope, range, activeWorkspaceId, state?.workspaces, withHistory, siteKinds, close])
+  }, [scope, range, activeWorkspaceId, state, withHistory, siteKinds, close])
 
   const toggleKind = (kind: SiteDataKind) =>
     setSiteKinds((kinds) =>

@@ -65,7 +65,7 @@ pub trait Storage: Send + Sync {
     /// Record a visit to `url` with `title` in `workspace_id`. Deduplicated by
     /// `(workspace_id, url)`: a repeat visit bumps `visit_count` and refreshes
     /// `visited_at`; a non-empty `title` replaces the stored one. Callers must
-    /// skip private/ephemeral workspaces and non-recordable URLs (chrome pages,
+    /// skip private workspaces and non-recordable URLs (chrome pages,
     /// non-http(s)).
     fn record_visit(&self, workspace_id: WorkspaceId, url: &str, title: &str) -> StorageResult<()>;
 
@@ -313,7 +313,7 @@ pub trait Storage: Send + Sync {
     // -- recently-closed tabs (see `crate::closed_tabs`) -------------------
 
     /// Record a closed tab and return its row id. Callers must skip private
-    /// (ephemeral) workspaces; `record.id` is ignored.
+    /// private workspaces; `record.id` is ignored.
     fn record_closed_tab(&self, record: &ClosedTabRecord) -> StorageResult<i64>;
 
     /// [`Storage::record_closed_tab`] for several, in one transaction.
@@ -345,7 +345,7 @@ pub trait Storage: Send + Sync {
     // -- downloads (append-only completed-download history; see `crate::downloads`)
 
     /// Record a completed download. Idempotent per id. Callers must skip
-    /// downloads from private/ephemeral contexts.
+    /// downloads from private contexts.
     fn record_download(&self, record: &DownloadRecord) -> StorageResult<()>;
 
     /// Completed downloads, newest first, capped at `limit`.
@@ -385,7 +385,7 @@ pub trait Storage: Send + Sync {
 
     /// Persist a tab's serialized WKWebView `interactionState` (base64), so its
     /// back/forward history + scroll restore across a full restart. Replaces any
-    /// prior blob for the tab. Callers must skip ephemeral (private) tabs.
+    /// prior blob for the tab. Callers must skip private tabs.
     /// Default no-op for non-persisting storages.
     fn save_tab_session(&self, _tab_id: TabId, _data: &str) -> StorageResult<()> {
         Ok(())

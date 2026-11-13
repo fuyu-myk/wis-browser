@@ -54,7 +54,7 @@ pub async fn tab_set_site_protection(
     let (stored, private) = {
         let browser = state.browser.lock().await;
         let tab = browser.tab(id)?;
-        let private = browser.workspace(tab.workspace_id)?.ephemeral;
+        let private = browser.is_private(tab.workspace_id)?;
         (tab.url.clone(), private)
     };
     let url = live.clone().unwrap_or(stored);

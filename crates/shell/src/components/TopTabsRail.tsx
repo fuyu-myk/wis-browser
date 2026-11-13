@@ -10,7 +10,7 @@ import { DownloadsButton } from '@/features/downloads/DownloadsButton'
 import { VpnToggle } from '@/features/network/VpnToggle'
 import { WidgetDock } from '@/features/widgets/WidgetDock'
 import { WorkspacePill } from '@/features/workspaces/components/WorkspacePill'
-import { containerOf, sharingWith } from '@/features/workspaces/lib/containers'
+import { containerOf, isPrivate, sharingWith } from '@/features/workspaces/lib/containers'
 
 interface TopTabsRailProps {
   state: BrowserState
@@ -73,7 +73,7 @@ export function TopTabsRail({
       <WidgetDock widgets={state.settings.sidebar_widgets} variant="rail" />
       <div className="kb-rail-controls">
         <DownloadsButton />
-        {!activeWorkspace?.ephemeral && <BookmarksButton />}
+        {!isPrivate(state, state.active_workspace_id) && <BookmarksButton />}
         <VpnToggle
           workspace={activeWorkspace}
           container={containerOf(state, activeWorkspace?.id) ?? null}

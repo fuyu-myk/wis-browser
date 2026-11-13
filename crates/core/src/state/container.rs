@@ -17,6 +17,12 @@ impl BrowserState {
         self.container(self.workspace(workspace)?.container_id)
     }
 
+    /// Whether the workspace runs in a private container. Errors when the
+    /// workspace or its container is missing.
+    pub fn is_private(&self, workspace: WorkspaceId) -> WisResult<bool> {
+        Ok(self.container_of(workspace)?.is_private())
+    }
+
     pub fn workspaces_in(&self, container: ContainerId) -> impl Iterator<Item = &Workspace> {
         self.workspaces
             .iter()
@@ -30,9 +36,9 @@ impl BrowserState {
         workspace: WorkspaceId,
         container: ContainerId,
     ) -> WisResult<Self> {
-        let linked = self.workspace(workspace)?;
+        let linked = self.container_of(workspace)?;
         let target = self.container(container)?;
-        if linked.ephemeral {
+        if linked.is_private() {
             return Err(WisError::InvalidInput {
                 message: "a private workspace keeps its own container".to_owned(),
             });
@@ -88,24 +94,25 @@ impl BrowserState {
         self.map_container_of(workspace, |c| c.with_lockdown(lockdown))
     }
 
-    /// Each workspace's container exists and is private exactly when the
-    /// workspace is; container ids are unique; Global is there, once, as Global.
+    /// Each workspace's container exists; a private container holds exactly
+    /// one workspace; container ids are unique; Global is there, once, as Global.
     pub(super) fn container_violations(&self) -> Vec<String> {
         let mut errors = Vec::new();
         for ws in &self.workspaces {
-            match self.containers.iter().find(|c| c.id == ws.container_id) {
-                None => errors.push(format!(
+            if !self.containers.iter().any(|c| c.id == ws.container_id) {
+                errors.push(format!(
                     "workspace {} links to missing container {}",
                     ws.id, ws.container_id
-                )),
-                Some(c) if c.is_private() != ws.ephemeral => errors.push(format!(
-                    "workspace {} (private: {}) runs in container {} (private: {})",
-                    ws.id,
-                    ws.ephemeral,
-                    c.id,
-                    c.is_private()
-                )),
-                Some(_) => {}
+                ));
+            }
+        }
+        for c in self.containers.iter().filter(|c| c.is_private()) {
+            let linked = self.workspaces_in(c.id).count();
+            if linked != 1 {
+                errors.push(format!(
+                    "private container {} holds {linked} workspaces",
+                    c.id
+                ));
             }
         }
 
@@ -187,6 +194,28 @@ mod tests {
     }
 
     #[test]
+    fn a_workspace_is_private_when_its_container_is() {
+        let (state, private) = BrowserState::new_with_defaults()
+            .with_new_private_workspace("Private".into(), AccentColor::Mint);
+        assert!(matches!(state.is_private(private.id), Ok(true)));
+        assert!(matches!(
+            state.is_private(state.workspaces[0].id),
+            Ok(false)
+        ));
+        assert!(matches!(
+            state.is_private(WorkspaceId::new()),
+            Err(WisError::WorkspaceNotFound { .. })
+        ));
+
+        let mut lost = state.clone();
+        lost.containers.retain(|c| c.id != private.container_id);
+        assert!(matches!(
+            lost.is_private(private.id),
+            Err(WisError::ContainerNotFound { .. })
+        ));
+    }
+
+    #[test]
     fn a_workspace_s_protection_is_its_container_s() {
         let state = BrowserState::new_with_defaults();
         let id = state.workspaces[0].id;
@@ -253,33 +282,37 @@ mod tests {
     }
 
     #[test]
-    fn a_private_workspace_and_only_a_private_one_runs_in_a_private_container() {
+    fn a_private_container_holds_exactly_one_workspace() {
         let (state, private) = BrowserState::new_with_defaults()
             .with_new_private_workspace("Private".into(), AccentColor::Mint);
         let regular = state.workspaces[0].id;
 
-        let mut leaks = state.clone();
-        leaks.workspaces.iter_mut().for_each(|w| {
+        let mut left = state.clone();
+        left.workspaces.iter_mut().for_each(|w| {
             if w.id == private.id {
                 w.container_id = GLOBAL_CONTAINER_ID;
             }
         });
         assert_eq!(
-            leaks.invariant_violations().len(),
-            1,
-            "private in a saved container"
+            left.invariant_violations(),
+            [format!(
+                "private container {} holds 0 workspaces",
+                private.container_id
+            )]
         );
 
-        let mut dangles = state.clone();
-        dangles.workspaces.iter_mut().for_each(|w| {
+        let mut shared = state.clone();
+        shared.workspaces.iter_mut().for_each(|w| {
             if w.id == regular {
                 w.container_id = private.container_id;
             }
         });
         assert_eq!(
-            dangles.invariant_violations().len(),
-            1,
-            "a saved workspace in a private container"
+            shared.invariant_violations(),
+            [format!(
+                "private container {} holds 2 workspaces",
+                private.container_id
+            )]
         );
     }
 

@@ -2,7 +2,7 @@
 //!
 //! An independent table like browsing history, never folded into
 //! [`wis_core::BrowserState`]. One row per closed tab, newest first, capped by
-//! the caller. Tabs closed in a private (ephemeral) workspace are never
+//! the caller. Tabs closed in a private workspace are never
 //! written here, and clearing browsing history clears these too.
 //!
 //! The live session blob a tab carries at close (WebKit's `interactionState`)

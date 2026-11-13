@@ -171,12 +171,12 @@ struct Envelope {
 
 /// Install the single web-message receiver on a tab webview. The shim
 /// ([`SHIM_SCRIPT`]) rides the builder as an init script; this registers the one
-/// event that routes every forwarded message to its feature. `ephemeral` gates
+/// event that routes every forwarded message to its feature. `private` gates
 /// the save-password channel off, matching macOS not installing it on private
 /// tabs.
 pub fn install<R: tauri::Runtime>(
     webview: &tauri::webview::Webview<R>,
-    ephemeral: bool,
+    private: bool,
     cosmetic_enabled: bool,
     canvas: bool,
 ) {
@@ -196,7 +196,7 @@ pub fn install<R: tauri::Runtime>(
                         dispatch(
                             &label,
                             &token,
-                            ephemeral,
+                            private,
                             cosmetic_enabled,
                             canvas,
                             top_frame,
@@ -374,7 +374,7 @@ fn is_top_frame(
 fn dispatch(
     label: &str,
     token: &str,
-    ephemeral: bool,
+    private: bool,
     cosmetic_enabled: bool,
     canvas: bool,
     top_frame: bool,
@@ -438,7 +438,7 @@ fn dispatch(
             );
         }
         "wisCapture" if top_frame => {
-            if !ephemeral {
+            if !private {
                 crate::vault::capture::dispatch_message(
                     label,
                     str_field("username"),

@@ -38,6 +38,7 @@ import {
 } from '@/features/page-tools/selectionPaint'
 import { isWebUrl } from '@/lib/url'
 import { isWindowFocused } from '@/lib/windowFocus'
+import { isPrivate } from '@/features/workspaces/lib/containers'
 
 /** The page reports a right-click in a tab webview. */
 const PAGE_MENU_REPORT_EVENT = 'wis-page-menu'
@@ -200,7 +201,7 @@ export function usePageMenu(): void {
         canGoForward: tab.can_go_forward,
         cleanLink: clean.url,
         cleanRemoved: clean.removed,
-        ephemeral: workspace?.ephemeral ?? false,
+        privateWorkspace: isPrivate(browser, workspace?.id),
         canvases,
       }
 
@@ -320,7 +321,7 @@ export function usePageMenu(): void {
           canGoForward: false,
           cleanLink: clean.url,
           cleanRemoved: clean.removed,
-          ephemeral: workspace.ephemeral,
+          privateWorkspace: isPrivate(browser, workspace.id),
           canvases: null,
         }),
       )

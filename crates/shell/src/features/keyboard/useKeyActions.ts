@@ -37,6 +37,7 @@ import { openCanvases } from '@/features/canvas/hooks/openCanvases'
 import { useQueryClient } from '@tanstack/react-query'
 import { WINDOW_PICKER_OPEN_EVENT } from '@/features/workspaces/hooks/useWindowPickerOverlay'
 import { currentArea, focusArea, nextArea } from '@/features/keyboard/lib/focusAreas'
+import { isPrivate } from '@/features/workspaces/lib/containers'
 
 const KEYACTION_EVENT = 'wis-keyaction'
 
@@ -66,7 +67,9 @@ export function useKeyActions(): void {
   const newWorkspaceInFlight = useRef(false)
   // Where toggle_private_workspace returns to from a private workspace.
   const lastRegularWorkspace = useRef<WorkspaceId | null>(null)
-  if (activeWorkspace && !activeWorkspace.ephemeral) lastRegularWorkspace.current = activeWorkspace.id
+  if (activeWorkspace && !isPrivate(state, activeWorkspace.id)) {
+    lastRegularWorkspace.current = activeWorkspace.id
+  }
 
   // Track the *previous* active tab (lib/tabMru) so Switch-to-last-tab jumps
   // ping-pong style and closing the active tab returns to it (tabClose.ts).
@@ -310,7 +313,7 @@ async function handle(action: KeyAction, ctx: DispatchContext): Promise<void> {
       window.dispatchEvent(new CustomEvent(COMMAND_PALETTE_OPEN_EVENT))
       return
     case 'new_private_window': {
-      // A new private window is always a fresh ephemeral workspace in its own
+      // A new private window is always a fresh private workspace in its own
       // OS window.
       if (!ctx.state) return
       if (ctx.newWorkspaceInFlight.current) return
@@ -383,7 +386,7 @@ async function handle(action: KeyAction, ctx: DispatchContext): Promise<void> {
     }
     case 'toggle_bookmarks': {
       // Private workspaces have no bookmarks; the glyph is hidden there too.
-      if (ctx.activeWorkspace?.ephemeral) return
+      if (isPrivate(ctx.state, ctx.activeWorkspace?.id)) return
       window.dispatchEvent(new CustomEvent(BOOKMARKS_OPEN_EVENT))
       return
     }
@@ -466,15 +469,15 @@ async function handle(action: KeyAction, ctx: DispatchContext): Promise<void> {
     case 'toggle_private_workspace': {
       const st = ctx.state
       if (!st || !ctx.activeWorkspace) return
-      if (ctx.activeWorkspace.ephemeral) {
+      if (isPrivate(st, ctx.activeWorkspace.id)) {
         const back =
-          st.workspaces.find((w) => w.id === ctx.lastRegularWorkspace && !w.ephemeral) ??
-          st.workspaces.find((w) => !w.ephemeral)
+          st.workspaces.find((w) => w.id === ctx.lastRegularWorkspace && !isPrivate(st, w.id)) ??
+          st.workspaces.find((w) => !isPrivate(st, w.id))
         if (back) await commands.setActiveWorkspace(back.id)
         ctx.invalidate()
         return
       }
-      const existing = [...st.workspaces].reverse().find((w) => w.ephemeral)
+      const existing = [...st.workspaces].reverse().find((w) => isPrivate(st, w.id))
       if (existing) {
         await commands.setActiveWorkspace(existing.id)
         ctx.invalidate()

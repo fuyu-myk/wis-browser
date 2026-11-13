@@ -49,7 +49,7 @@ import { SettingsSearch } from '@/features/settings/components/SettingsSearch'
 import { scrollBehavior } from '@/lib/motion'
 import { firstStop } from '@/lib/tabFocus'
 import { usePinnedTitle } from '@/features/settings/hooks/usePinnedTitle'
-import { containerOf, sharingWith } from '@/features/workspaces/lib/containers'
+import { containerOf, isPrivate, sharingWith } from '@/features/workspaces/lib/containers'
 
 interface NavSection {
   id: string
@@ -93,6 +93,7 @@ export function SettingsPage({ tabId }: { tabId: TabId }) {
   const { data: state } = useBrowserState()
   const update = useUpdateSettings()
   const activeWorkspace = state?.workspaces.find((w) => w.id === state.active_workspace_id)
+  const activePrivate = isPrivate(state, state?.active_workspace_id)
   const activeContainer = containerOf(state, activeWorkspace?.id)
   const vaultOpen = useVaultStatus().data?.unlocked ?? false
 
@@ -257,6 +258,7 @@ export function SettingsPage({ tabId }: { tabId: TabId }) {
           <AppearanceSection
             settings={settings}
             activeWorkspace={activeWorkspace}
+            activePrivate={activePrivate}
             onUpdate={(patch) => update.mutate(patch)}
           />
           <DesignSection settings={settings} onUpdate={(patch) => update.mutate(patch)} />
@@ -292,11 +294,11 @@ export function SettingsPage({ tabId }: { tabId: TabId }) {
           />
           <BookmarksSection
             workspaceId={activeWorkspace?.id ?? null}
-            ephemeral={activeWorkspace?.ephemeral ?? false}
+            privateWorkspace={activePrivate}
           />
           <ImportSection
             workspaceId={activeWorkspace?.id ?? null}
-            ephemeral={activeWorkspace?.ephemeral ?? false}
+            privateWorkspace={activePrivate}
           />
           <ExtensionsSection
             installed={settings.extensions}

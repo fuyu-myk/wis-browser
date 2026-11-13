@@ -102,13 +102,7 @@ pub async fn import_browser_history(
 }
 
 async fn ensure_not_private(state: &AppState, workspace_id: WorkspaceId) -> WisResult<()> {
-    if state
-        .browser
-        .lock()
-        .await
-        .workspace(workspace_id)?
-        .ephemeral
-    {
+    if state.browser.lock().await.is_private(workspace_id)? {
         return Err(WisError::InvalidInput {
             message: "importing is disabled in private workspaces".to_string(),
         });

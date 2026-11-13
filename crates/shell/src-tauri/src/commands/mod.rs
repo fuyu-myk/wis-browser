@@ -207,7 +207,7 @@ pub const HISTORY_CHANGED_EVENT: &str = "history-changed";
 
 /// Record a finished page load in browsing history, unless the visit isn't
 /// recordable: only `http(s)` pages are stored, and never from a private
-/// (ephemeral) workspace. The visit is keyed to the *tab's own* workspace (read
+/// private workspace. The visit is keyed to the *tab's own* workspace (read
 /// from state) rather than the id captured when the webview was built, so it
 /// lands in the right per-workspace bucket regardless of when the webview was
 /// created. The title is read from current state (set by the document-title
@@ -223,25 +223,22 @@ pub(crate) async fn record_history_visit(
     }
 
     let state = app.state::<AppState>();
-    let (workspace_id, ephemeral, title) = {
+    let (workspace_id, private, title) = {
         let browser = state.browser.lock().await;
         let workspace_id = browser
             .tab(tab_id)
             .map(|t| t.workspace_id)
             .unwrap_or(fallback_workspace_id);
-        let ephemeral = browser
-            .workspace(workspace_id)
-            .map(|w| w.ephemeral)
-            .unwrap_or(true);
+        let private = browser.is_private(workspace_id).unwrap_or(true);
         let title = browser
             .tab(tab_id)
             .map(|t| t.title.clone())
             .unwrap_or_default();
 
-        (workspace_id, ephemeral, title)
+        (workspace_id, private, title)
     };
 
-    if ephemeral {
+    if private {
         return;
     }
 
@@ -279,25 +276,22 @@ pub(crate) async fn note_in_page_navigation(
     }
 
     let state = app.state::<AppState>();
-    let (workspace_id, ephemeral, changed) = {
+    let (workspace_id, private, changed) = {
         let browser = state.browser.lock().await;
         let workspace_id = browser
             .tab(tab_id)
             .map(|t| t.workspace_id)
             .unwrap_or(fallback_workspace_id);
-        let ephemeral = browser
-            .workspace(workspace_id)
-            .map(|w| w.ephemeral)
-            .unwrap_or(true);
+        let private = browser.is_private(workspace_id).unwrap_or(true);
         let changed = browser
             .tab(tab_id)
             .map(|t| t.url != live_url && !t.loading)
             .unwrap_or(false);
 
-        (workspace_id, ephemeral, changed)
+        (workspace_id, private, changed)
     };
 
-    if ephemeral {
+    if private {
         return;
     }
 

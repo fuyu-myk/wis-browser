@@ -386,8 +386,6 @@ export interface Workspace {
   container_id: ContainerId
   /** In-window split layout; null = single pane (active tab). */
   pane_tree: PaneNode | null
-  /** Private/incognito workspace: non-persistent data store, never saved. */
-  ephemeral: boolean
   /** Custom page background; null = theme default. */
   background: Background | null
   /** Custom flat dot colour overriding the accent preset; null = preset. */
@@ -729,7 +727,7 @@ export interface UserSettings {
   builtin_search_keywords: Partial<Record<SearchEngine, string>>
   filter_list_auto_update: boolean
   url_bar_focus_glow: boolean
-  /** Launch directly into a private (ephemeral) workspace. */
+  /** Launch directly into a private workspace. */
   always_private: boolean
   /** Discard background tab webviews after they idle. */
   tab_sleep_enabled: boolean

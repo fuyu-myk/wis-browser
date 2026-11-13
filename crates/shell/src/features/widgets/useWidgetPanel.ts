@@ -17,6 +17,7 @@ import {
   type WPanelNavPayload,
 } from '@/features/widgets/widgetResize'
 import { motionStill } from '@/lib/motion'
+import { isPrivate } from '@/features/workspaces/lib/containers'
 
 /** Native event fired when a click lands inside any tab webview. */
 const PANE_FOCUS_EVENT = 'wis-pane-focus'
@@ -167,7 +168,7 @@ export function useWidgetPanel(): {
   sideRef.current = side
 
   const wsId = state?.active_workspace_id ?? null
-  const ephemeral = state?.workspaces.find((w) => w.id === wsId)?.ephemeral ?? false
+  const privateWorkspace = isPrivate(state, wsId)
   const keepLoaded = state?.settings.widget_keep_loaded ?? true
   const sleepMinutes = state?.settings.widget_sleep_minutes ?? 5
   const sleepRef = useRef({ keepLoaded, minutes: sleepMinutes })
@@ -357,7 +358,7 @@ export function useWidgetPanel(): {
   const dismiss = useCallback(() => {
     const visible = visibleRef.current
     if (visible === null) return
-    if (ephemeral) {
+    if (privateWorkspace) {
       destroyOne(visible)
       return
     }
@@ -367,7 +368,7 @@ export function useWidgetPanel(): {
     setPanelRect(null)
     hideGrip()
     hideOne(visible)
-  }, [cancelPanelAnim, ephemeral, destroyOne, hideGrip, hideOne])
+  }, [cancelPanelAnim, privateWorkspace, destroyOne, hideGrip, hideOne])
 
   /**
    * Evict least-recently-used hidden panels until at most `target` remain.

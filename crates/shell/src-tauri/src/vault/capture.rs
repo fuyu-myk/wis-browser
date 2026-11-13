@@ -15,7 +15,7 @@
 //!   one per tab, and never crosses back out to any webview: the consent event
 //!   carries just `{tab, host, username}`. Saving happens entirely
 //!   backend-side via [`capture_save`]. Secrets are never logged.
-//! - Private/ephemeral tabs never install the handler (see
+//! - Private tabs never install the handler (see
 //!   `create_tab_webview`), so nothing is captured while browsing privately.
 
 use std::sync::OnceLock;
@@ -75,7 +75,7 @@ pub fn set_app_handle(app: AppHandle) {
 /// Windows dispatcher's entry; macOS reaches `intake` through its `wisCapture`
 /// script-message handler). The **host is read from the webview's own URL**,
 /// never the page, so a page can only ever offer to save a login for its own
-/// origin. The dispatcher gates this to non-ephemeral tabs.
+/// origin. The dispatcher gates this to non-private tabs.
 #[cfg(any(windows, target_os = "linux"))]
 pub(crate) fn dispatch_message(label: &str, username: String, password: String, changed: bool) {
     let password = Zeroizing::new(password);
@@ -631,7 +631,7 @@ mod imp {
     }
 }
 
-/// Install the capture channel on a (non-ephemeral) tab webview. No-op off macOS.
+/// Install the capture channel on a (non-private) tab webview. No-op off macOS.
 pub fn install<R: tauri::Runtime>(webview: &tauri::webview::Webview<R>) {
     #[cfg(target_os = "macos")]
     imp::install(webview);

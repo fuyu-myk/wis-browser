@@ -347,7 +347,7 @@ function useRows(
             }),
           ),
         },
-        ...(target.ephemeral
+        ...(target.privateWorkspace
           ? []
           : [
               {
@@ -388,7 +388,7 @@ function useRows(
               },
             ]
           : []),
-        ...(target.ephemeral
+        ...(target.privateWorkspace
           ? []
           : [
               {
@@ -600,7 +600,7 @@ function useRows(
         ),
       },
       // Private tabs are built without devtools, so this is a no-op.
-      ...(target.ephemeral
+      ...(target.privateWorkspace
         ? []
         : [
             {

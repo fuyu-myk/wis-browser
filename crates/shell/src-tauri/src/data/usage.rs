@@ -249,7 +249,7 @@ fn focused_site(
     let ws = browser
         .workspace(workspace)
         .ok()
-        .filter(|ws| !ws.ephemeral)?;
+        .filter(|ws| matches!(browser.is_private(ws.id), Ok(false)))?;
     tab_site(browser, workspace, ws.active_tab_id?, audible)
 }
 
@@ -262,7 +262,7 @@ fn playing_site(
     let ws = browser
         .workspace(workspace)
         .ok()
-        .filter(|ws| !ws.ephemeral)?;
+        .filter(|ws| matches!(browser.is_private(ws.id), Ok(false)))?;
     ws.displayed_tab_ids()
         .into_iter()
         .filter_map(|tab| tab_site(browser, workspace, tab, audible))

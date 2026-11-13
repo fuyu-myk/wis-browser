@@ -121,7 +121,7 @@ export function PrivacySection({
           <div className="row">
             <div className="l">
               <span>Always launch private</span>
-              <span>Open into a private (ephemeral) workspace on startup. Nothing is saved to disk.</span>
+              <span>Open into a private workspace on startup. Nothing is saved to disk.</span>
             </div>
             <Switch
               checked={settings.always_private}

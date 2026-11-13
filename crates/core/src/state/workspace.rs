@@ -2,27 +2,26 @@ use super::*;
 
 impl BrowserState {
     pub fn with_new_workspace(&self, name: String, accent: AccentColor) -> (Self, Workspace) {
-        self.with_appended_workspace(Workspace::new(name, accent))
+        self.with_appended_workspace(Workspace::new(name, accent), false)
     }
 
-    /// Append a private (ephemeral) workspace. Its tabs use a non-persistent
-    /// data store and it is excluded from disk persistence (see the storage
-    /// layer). Returns the new state and the created workspace.
+    /// Append a private workspace, in a private container of its own: its
+    /// tabs use an in-memory data store, and neither is ever saved.
     pub fn with_new_private_workspace(
         &self,
         name: String,
         accent: AccentColor,
     ) -> (Self, Workspace) {
-        self.with_appended_workspace(Workspace::new_private(name, accent))
+        self.with_appended_workspace(Workspace::new(name, accent), true)
     }
 
-    fn with_appended_workspace(&self, workspace: Workspace) -> (Self, Workspace) {
+    fn with_appended_workspace(&self, workspace: Workspace, private: bool) -> (Self, Workspace) {
         let own = Container {
             id: workspace.container_id,
             ..Container::own(
                 workspace.id,
                 &workspace.name,
-                workspace.ephemeral,
+                private,
                 self.settings.default_privacy_mode,
             )
         };

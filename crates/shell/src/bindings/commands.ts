@@ -458,7 +458,7 @@ export const commands = {
   },
 
   /**
-   * Create a private (ephemeral) workspace. Its tabs use a non-persistent data
+   * Create a private workspace. Its tabs use a non-persistent data
    * store and the workspace is never written to disk.
    */
   async createPrivateWorkspace(name: string, accent: AccentColor): Promise<Workspace> {
@@ -1501,7 +1501,7 @@ export const commands = {
 
   /**
    * Open `url` in a new window of its own workspace, created with its first
-   * tab in one step. `private` makes that workspace ephemeral.
+   * tab in one step. `private` makes that workspace private.
    */
   async openUrlInNewWindow(
     url: string,
