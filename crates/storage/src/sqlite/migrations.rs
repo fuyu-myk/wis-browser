@@ -596,7 +596,7 @@ mod tests {
         let (state, shared) = state.with_new_container_for(id).expect("new");
         let state = state
             .with_workspace_container(work.id, shared.id)
-            .and_then(|s| s.with_workspace_lockdown(id, true))
+            .and_then(|s| s.with_container_lockdown(shared.id, true))
             .expect("shared, locked");
         let tx = conn.transaction().expect("tx");
         crate::sqlite::repo::save(&tx, &state).expect("save");
@@ -625,7 +625,10 @@ mod tests {
         let state = wis_core::BrowserState::new_with_defaults();
         let id = state.workspaces[0].id;
         let state = state
-            .with_workspace_upstream_proxy(id, Some(wis_core::UpstreamProxy::Tor))
+            .with_container_upstream_proxy(
+                wis_core::GLOBAL_CONTAINER_ID,
+                Some(wis_core::UpstreamProxy::Tor),
+            )
             .expect("tor");
         let tx = conn.transaction().expect("tx");
         crate::sqlite::repo::save(&tx, &state).expect("save");

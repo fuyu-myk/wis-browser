@@ -4,17 +4,14 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { commands } from '@/bindings/commands'
 import type {
   Container,
-  PrivacyMode,
   UserSettings,
   UserSettingsPatch,
   WeekStart,
   Workspace,
-  WorkspaceId,
 } from '@/bindings/types'
 import { Segmented, Switch } from '@/components/controls'
 import { currentPlatform, isMacOS } from '@/lib/platform'
 import { firstWeekday } from '@/features/usage/lib/usage'
-import { BROWSER_STATE_KEY } from '@/hooks/useBrowserState'
 import { useFilterRefreshProgress } from '@/features/privacy/hooks/useFilterRefreshProgress'
 import { refreshProgressLine } from '@/features/privacy/lib/filterRefresh'
 import { AutoplayRows } from '@/features/site/components/AutoplayRows'
@@ -25,6 +22,7 @@ import { SitePermissionsSection } from '@/features/page-prompts/SitePermissionsS
 import { SiteProtectionSection } from '@/features/site/components/SiteProtectionSection'
 import { OPEN_CLEAR_DATA_EVENT } from '@/features/privacy/hooks/useClearDataOverlay'
 import { SettingsGroup } from '@/components/SettingsGroup'
+import { ContainerPointer } from '@/features/workspaces/components/ContainerPointer'
 
 const USAGE_IDLE_OPTIONS = [
   { value: '60' as const, label: '1 min' },
@@ -41,39 +39,17 @@ const WEEK_START_OPTIONS = [
 ] satisfies ReadonlyArray<{ value: WeekStart; label: string }>
 const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
-const PRIVACY_OPTIONS = [
-  { value: 'strict' as const, label: 'Strict' },
-  { value: 'balanced' as const, label: 'Balanced' },
-  { value: 'permissive' as const, label: 'Permissive' },
-] satisfies ReadonlyArray<{ value: PrivacyMode; label: string }>
-
-const PRIVACY_DESCRIPTIONS: Record<PrivacyMode, string> = {
-  strict: 'HTTPS-only, all third-party and trackers blocked, DoH required',
-  balanced: 'HTTPS-first, third-party cookies and trackers blocked',
-  permissive: 'Minimal automatic blocking: site-by-site control',
-}
-
 interface PrivacySectionProps {
   settings: UserSettings
-  activeWorkspace: Workspace | undefined
   activeContainer: Container | undefined
+  sharing: Workspace[]
   onUpdate: (patch: UserSettingsPatch) => void
 }
 
-export function PrivacySection({
-  settings,
-  activeWorkspace,
-  activeContainer,
-  onUpdate,
-}: PrivacySectionProps) {
+export function PrivacySection({ settings, activeContainer, sharing, onUpdate }: PrivacySectionProps) {
   const qc = useQueryClient()
   const [refreshStatus, setRefreshStatus] = useState<string | null>(null)
   const refreshProgress = useFilterRefreshProgress()
-  const setWorkspaceMode = useMutation({
-    mutationFn: ({ id, mode }: { id: WorkspaceId; mode: PrivacyMode }) =>
-      commands.setWorkspacePrivacyMode(id, mode),
-    onSuccess: () => qc.invalidateQueries({ queryKey: BROWSER_STATE_KEY }),
-  })
   const refreshLists = useMutation({
     mutationFn: () => commands.refreshFilterLists(),
     onSuccess: (summary) => {
@@ -88,34 +64,9 @@ export function PrivacySection({
       <section id="privacy" className="sec">
         <h2 className="sec-h">Privacy</h2>
         <SettingsGroup caption="Protection">
-          {activeWorkspace && activeContainer ? (
-            <div className="row">
-              <div className="l">
-                <span>This workspace ({activeWorkspace.name})</span>
-                <span>{PRIVACY_DESCRIPTIONS[activeContainer.privacy_mode]}</span>
-              </div>
-              <Segmented
-                value={activeContainer.privacy_mode}
-                onChange={(mode) =>
-                  setWorkspaceMode.mutate({ id: activeWorkspace.id, mode })
-                }
-                options={PRIVACY_OPTIONS}
-                ariaLabel="Workspace privacy mode"
-              />
-            </div>
-          ) : null}
-          <div className="row">
-            <div className="l">
-              <span>Default for new containers</span>
-              <span>{PRIVACY_DESCRIPTIONS[settings.default_privacy_mode]}</span>
-            </div>
-            <Segmented
-              value={settings.default_privacy_mode}
-              onChange={(default_privacy_mode) => onUpdate({ default_privacy_mode })}
-              options={PRIVACY_OPTIONS}
-              ariaLabel="Default privacy mode"
-            />
-          </div>
+          {activeContainer && (
+            <ContainerPointer container={activeContainer} sharing={sharing} aspect="protection" />
+          )}
         </SettingsGroup>
         <SettingsGroup caption="Private browsing">
           <div className="row">

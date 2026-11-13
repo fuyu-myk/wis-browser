@@ -6,6 +6,7 @@
  */
 
 import type { UpstreamProxy, Workspace } from '@/bindings/types'
+import { routePhrase } from '@/features/workspaces/lib/containers'
 
 /** How a workspace reaches the network. */
 export type UpstreamMode = 'off' | 'tor' | 'socks5'
@@ -65,8 +66,7 @@ export function routeAsk(
 ): RouteAsk | null {
   if (others.length === 0) return null
   const mode = upstreamMode(next)
-  const how =
-    mode === 'tor' ? 'through Tor' : mode === 'socks5' ? 'through a SOCKS5 proxy' : 'directly'
+  const how = routePhrase(next)
   const names = new Intl.ListFormat('en-GB', { type: 'conjunction' }).format(
     others.map((w) => `\u201c${w.name}\u201d`),
   )

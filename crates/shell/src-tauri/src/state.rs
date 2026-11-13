@@ -771,6 +771,10 @@ impl AppState {
                 Err(_) => return Ok(()),
             }
         };
+        if !self.proxies.lock().await.contains_key(&container_id) {
+            return Ok(());
+        }
+
         let upstream = match self.resolve_upstream(upstream_setting.clone()).await {
             Ok(up) => up,
             Err(err) => {
@@ -1043,10 +1047,13 @@ mod tests {
         let state = app_state_for_test();
         {
             let mut guard = state.browser.lock().await;
-            let active_id = guard.active_workspace_id;
+            let active = guard
+                .container_of(guard.active_workspace_id)
+                .expect("active")
+                .id;
             *guard = guard
-                .with_workspace_privacy_mode(active_id, PrivacyMode::Strict)
-                .expect("active workspace");
+                .with_container_privacy_mode(active, PrivacyMode::Strict)
+                .expect("active container");
         }
         let policy = state.request_policy_for_active_workspace().await;
         assert_eq!(policy.privacy_mode(), PrivacyMode::Strict);

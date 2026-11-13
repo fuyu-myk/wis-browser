@@ -1,7 +1,7 @@
 use super::*;
 use crate::ids::ContainerId;
 use crate::privacy::policy::PrivacyMode;
-use crate::workspaces::container::{Container, ContainerKind};
+use crate::workspaces::container::{clean_container_name, Container, ContainerKind};
 use crate::workspaces::proxy::UpstreamProxy;
 
 impl BrowserState {
@@ -24,8 +24,10 @@ impl BrowserState {
     }
 
     /// Adds a saved container in the default privacy mode, linked to nothing,
-    /// named `name` or, when that is taken, `name 2`, `name 3` and so on.
+    /// named `name` (cleaned, "New container" when empty) or, when that is
+    /// taken, `name 2`, `name 3` and so on.
     pub fn with_new_container(&self, name: &str) -> (Self, Container) {
+        let name = clean_container_name(name).unwrap_or_else(|| "New container".to_owned());
         let taken = |candidate: &str| self.containers.iter().any(|c| c.name == candidate);
         let name = (1..)
             .map(|n| match n {
@@ -110,28 +112,53 @@ impl BrowserState {
         })
     }
 
-    pub fn with_workspace_privacy_mode(
+    pub fn with_container_privacy_mode(
         &self,
-        workspace: WorkspaceId,
+        container: ContainerId,
         mode: PrivacyMode,
     ) -> WisResult<Self> {
-        self.map_container_of(workspace, |c| c.with_privacy_mode(mode))
+        self.map_container(container, |c| c.with_privacy_mode(mode))
     }
 
-    pub fn with_workspace_upstream_proxy(
+    pub fn with_container_upstream_proxy(
         &self,
-        workspace: WorkspaceId,
+        container: ContainerId,
         upstream: Option<UpstreamProxy>,
     ) -> WisResult<Self> {
-        self.map_container_of(workspace, |c| c.with_upstream_proxy(upstream.clone()))
+        self.map_container(container, |c| c.with_upstream_proxy(upstream.clone()))
     }
 
-    pub fn with_workspace_lockdown(
+    pub fn with_container_lockdown(
         &self,
-        workspace: WorkspaceId,
+        container: ContainerId,
         lockdown: bool,
     ) -> WisResult<Self> {
-        self.map_container_of(workspace, |c| c.with_lockdown(lockdown))
+        self.map_container(container, |c| c.with_lockdown(lockdown))
+    }
+
+    /// Renames a container to a cleaned name no other container has. Global
+    /// keeps its name.
+    pub fn with_renamed_container(&self, container: ContainerId, name: &str) -> WisResult<Self> {
+        if self.container(container)?.kind == ContainerKind::Global {
+            return Err(WisError::InvalidInput {
+                message: "Global keeps its name".to_owned(),
+            });
+        }
+        let Some(name) = clean_container_name(name) else {
+            return Err(WisError::InvalidInput {
+                message: "a container needs a name".to_owned(),
+            });
+        };
+        if self
+            .containers
+            .iter()
+            .any(|c| c.id != container && c.name == name)
+        {
+            return Err(WisError::InvalidInput {
+                message: "another container is called that".to_owned(),
+            });
+        }
+        self.map_container(container, |c| c.with_name(&name))
     }
 
     /// Each workspace's container exists; a private container holds exactly
@@ -173,12 +200,12 @@ impl BrowserState {
         errors
     }
 
-    fn map_container_of(
+    fn map_container(
         &self,
-        workspace: WorkspaceId,
+        id: ContainerId,
         change: impl Fn(&Container) -> Container,
     ) -> WisResult<Self> {
-        let id = self.container_of(workspace)?.id;
+        self.container(id)?;
         let containers = self
             .containers
             .iter()
@@ -196,6 +223,7 @@ impl BrowserState {
 mod tests {
     use super::*;
     use crate::settings::user_settings::UserSettingsPatch;
+    use crate::workspaces::container::MAX_CONTAINER_NAME_CHARS;
 
     fn kinds(state: &BrowserState) -> Vec<ContainerKind> {
         state.containers.iter().map(|c| c.kind).collect()
@@ -318,6 +346,176 @@ mod tests {
     }
 
     #[test]
+    fn a_container_changes_for_every_workspace_in_it() {
+        let (state, work) =
+            BrowserState::new_with_defaults().with_new_workspace("Work".into(), AccentColor::Mint);
+        let home = state.workspaces[0].id;
+        let state = state
+            .with_container_privacy_mode(GLOBAL_CONTAINER_ID, PrivacyMode::Strict)
+            .and_then(|s| {
+                s.with_container_upstream_proxy(GLOBAL_CONTAINER_ID, Some(UpstreamProxy::Tor))
+            })
+            .and_then(|s| s.with_container_lockdown(GLOBAL_CONTAINER_ID, true))
+            .expect("changed");
+        for id in [home, work.id] {
+            let container = state.container_of(id).expect("global");
+            assert_eq!(container.privacy_mode, PrivacyMode::Strict);
+            assert_eq!(container.upstream_proxy, Some(UpstreamProxy::Tor));
+            assert!(container.lockdown);
+        }
+        assert!(matches!(
+            state.with_container_lockdown(ContainerId::new(), true),
+            Err(WisError::ContainerNotFound { .. })
+        ));
+        assert!(state.invariant_violations().is_empty());
+    }
+
+    #[test]
+    fn a_container_is_renamed_to_a_trimmed_name_and_global_keeps_its_own() {
+        let (state, banking) = BrowserState::new_with_defaults().with_new_container("Banking");
+        let state = state
+            .with_renamed_container(banking.id, "  Money  ")
+            .expect("renamed");
+        assert_eq!(state.container(banking.id).expect("there").name, "Money");
+
+        let long = "x".repeat(MAX_CONTAINER_NAME_CHARS + 5);
+        let state = state
+            .with_renamed_container(banking.id, &long)
+            .expect("cut");
+        assert_eq!(
+            state
+                .container(banking.id)
+                .expect("there")
+                .name
+                .chars()
+                .count(),
+            MAX_CONTAINER_NAME_CHARS
+        );
+
+        assert!(matches!(
+            state.with_renamed_container(banking.id, "   "),
+            Err(WisError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            state.with_renamed_container(GLOBAL_CONTAINER_ID, "Everything"),
+            Err(WisError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            state.with_renamed_container(ContainerId::new(), "Gone"),
+            Err(WisError::ContainerNotFound { .. })
+        ));
+    }
+
+    #[test]
+    fn a_rename_counts_characters_and_trims_after_the_cut() {
+        let (state, banking) = BrowserState::new_with_defaults().with_new_container("Banking");
+        let accents = "é".repeat(MAX_CONTAINER_NAME_CHARS + 10);
+        let state = state
+            .with_renamed_container(banking.id, &accents)
+            .expect("cut");
+        assert_eq!(
+            state.container(banking.id).expect("there").name,
+            "é".repeat(MAX_CONTAINER_NAME_CHARS)
+        );
+
+        let spaced = format!("{}  y", "x".repeat(MAX_CONTAINER_NAME_CHARS - 1));
+        let state = state
+            .with_renamed_container(banking.id, &spaced)
+            .expect("cut");
+        assert_eq!(
+            state.container(banking.id).expect("there").name,
+            "x".repeat(MAX_CONTAINER_NAME_CHARS - 1)
+        );
+        assert!(state.invariant_violations().is_empty());
+    }
+
+    #[test]
+    fn a_rename_never_takes_another_container_s_name_or_touches_the_rest() {
+        let state = BrowserState::new_with_defaults();
+        let (state, banking) = state.with_new_container("Banking");
+        let (state, work) = state.with_new_container("Work");
+        assert!(matches!(
+            state.with_renamed_container(banking.id, "Work"),
+            Err(WisError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            state.with_renamed_container(banking.id, "Global"),
+            Err(WisError::InvalidInput { .. })
+        ));
+
+        let renamed = state
+            .with_renamed_container(banking.id, "Banking")
+            .expect("its own name is not taken");
+        assert_eq!(renamed, state);
+        let renamed = state
+            .with_renamed_container(banking.id, "Money")
+            .expect("renamed");
+        assert_eq!(
+            renamed.container(work.id).ok(),
+            state.container(work.id).ok()
+        );
+        assert_eq!(renamed.workspaces, state.workspaces);
+    }
+
+    #[test]
+    fn a_workspace_s_own_container_takes_its_name_by_the_same_rule() {
+        let (state, private) = BrowserState::new_with_defaults()
+            .with_new_private_workspace("Private".into(), AccentColor::Ink);
+        let state = state
+            .with_renamed_container(private.container_id, "Errands")
+            .expect("renamed in Settings");
+        let long = format!("  {}  ", "x".repeat(MAX_CONTAINER_NAME_CHARS + 5));
+        let state = state
+            .with_renamed_workspace(private.id, long)
+            .expect("renamed");
+        assert_eq!(
+            state.container(private.container_id).expect("own").name,
+            "x".repeat(MAX_CONTAINER_NAME_CHARS)
+        );
+        let kept = state
+            .with_renamed_workspace(private.id, "   ".into())
+            .expect("renamed");
+        assert_eq!(
+            kept.container(private.container_id).expect("own").name,
+            "x".repeat(MAX_CONTAINER_NAME_CHARS),
+            "an empty name leaves the container's"
+        );
+        let clash = state
+            .with_renamed_workspace(private.id, "Global".into())
+            .expect("renamed");
+        assert_eq!(
+            clash.container(private.container_id).expect("own").name,
+            "x".repeat(MAX_CONTAINER_NAME_CHARS),
+            "so does another container's name"
+        );
+
+        let (state, work) =
+            state.with_new_workspace(format!("  {}", "w".repeat(200)), AccentColor::Mint);
+        let (_, own) = state.with_new_container_for(work.id).expect("own");
+        assert_eq!(own.name, "w".repeat(MAX_CONTAINER_NAME_CHARS));
+    }
+
+    #[test]
+    fn a_private_container_takes_mode_route_and_lockdown() {
+        let (state, private) = BrowserState::new_with_defaults()
+            .with_new_private_workspace("Private".into(), AccentColor::Ink);
+        let state = state
+            .with_container_privacy_mode(private.container_id, PrivacyMode::Strict)
+            .and_then(|s| {
+                s.with_container_upstream_proxy(private.container_id, Some(UpstreamProxy::Tor))
+            })
+            .and_then(|s| s.with_container_lockdown(private.container_id, true))
+            .expect("changed");
+        let own = state.container(private.container_id).expect("own");
+        assert_eq!(
+            (own.privacy_mode, own.upstream_proxy.clone(), own.lockdown),
+            (PrivacyMode::Strict, Some(UpstreamProxy::Tor), true)
+        );
+        assert!(own.is_private());
+        assert!(state.invariant_violations().is_empty());
+    }
+
+    #[test]
     fn a_new_container_stands_alone_until_linked() {
         let state = BrowserState::new_with_defaults();
         let (state, banking) = state.with_new_container("Banking");
@@ -352,11 +550,11 @@ mod tests {
     fn a_workspace_s_protection_is_its_container_s() {
         let state = BrowserState::new_with_defaults();
         let id = state.workspaces[0].id;
-        let (state, _) = state.with_new_container_for(id).expect("own");
+        let (state, own) = state.with_new_container_for(id).expect("own");
         let state = state
-            .with_workspace_privacy_mode(id, PrivacyMode::Permissive)
-            .and_then(|s| s.with_workspace_upstream_proxy(id, Some(UpstreamProxy::Tor)))
-            .and_then(|s| s.with_workspace_lockdown(id, true))
+            .with_container_privacy_mode(own.id, PrivacyMode::Permissive)
+            .and_then(|s| s.with_container_upstream_proxy(own.id, Some(UpstreamProxy::Tor)))
+            .and_then(|s| s.with_container_lockdown(own.id, true))
             .expect("changes");
         let own = state.container_of(id).expect("own");
         assert_eq!(own.privacy_mode, PrivacyMode::Permissive);
@@ -367,12 +565,6 @@ mod tests {
             global.upstream_proxy, None,
             "only its own container changed"
         );
-
-        let missing = WorkspaceId::new();
-        assert!(matches!(
-            state.with_workspace_lockdown(missing, true),
-            Err(WisError::WorkspaceNotFound { .. })
-        ));
     }
 
     #[test]
@@ -484,7 +676,7 @@ mod tests {
         assert_eq!(linked, [home, work.id]);
 
         let state = state
-            .with_workspace_privacy_mode(home, PrivacyMode::Strict)
+            .with_container_privacy_mode(GLOBAL_CONTAINER_ID, PrivacyMode::Strict)
             .expect("mode");
         assert_eq!(
             state.container_of(work.id).expect("work").privacy_mode,

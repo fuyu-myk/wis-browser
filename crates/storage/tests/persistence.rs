@@ -60,8 +60,8 @@ fn upstream_proxy_survives_round_trip() {
     let s0 = BrowserState::new_with_defaults();
     let id = s0.workspaces[0].id;
     let state = s0
-        .with_workspace_upstream_proxy(
-            id,
+        .with_container_upstream_proxy(
+            wis_core::GLOBAL_CONTAINER_ID,
             Some(UpstreamProxy::Socks5 {
                 host: "127.0.0.1".into(),
                 port: 9050,
@@ -177,7 +177,9 @@ fn a_workspace_s_lockdown_switch_survives_round_trip() {
     let store = fresh_store();
     let s0 = BrowserState::new_with_defaults();
     let id = s0.workspaces[0].id;
-    let state = s0.with_workspace_lockdown(id, true).unwrap();
+    let state = s0
+        .with_container_lockdown(wis_core::GLOBAL_CONTAINER_ID, true)
+        .unwrap();
 
     store.save_state(&state).expect("save");
     let loaded = store.load_state().expect("load").unwrap();
@@ -189,10 +191,10 @@ fn containers_survive_round_trip_and_private_ones_never_reach_disk() {
     let store = fresh_store();
     let s0 = BrowserState::new_with_defaults();
     let id = s0.workspaces[0].id;
-    let (s0, _) = s0.with_new_container_for(id).unwrap();
+    let (s0, own) = s0.with_new_container_for(id).unwrap();
     let (s1, private_ws) = s0.with_new_private_workspace("Private".into(), AccentColor::Ink);
     let state = s1
-        .with_workspace_privacy_mode(id, PrivacyMode::Strict)
+        .with_container_privacy_mode(own.id, PrivacyMode::Strict)
         .unwrap();
 
     store.save_state(&state).expect("save");
@@ -218,7 +220,7 @@ fn a_workspace_linked_to_another_container_stays_linked() {
     let id = s0.workspaces[0].id;
     let (s0, own) = s0.with_new_container_for(id).unwrap();
     let state = s0
-        .with_workspace_privacy_mode(id, PrivacyMode::Strict)
+        .with_container_privacy_mode(own.id, PrivacyMode::Strict)
         .and_then(|s| s.with_workspace_container(id, wis_core::GLOBAL_CONTAINER_ID))
         .unwrap();
     assert!(

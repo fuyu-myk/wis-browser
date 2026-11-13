@@ -4,10 +4,15 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import {
+  containerEntries,
+  containerMarks,
   containerOf,
+  containerPointer,
   isPrivate,
   linkableContainers,
+  routePhrase,
   sharingWith,
+  usersLine,
 } from '../../src/features/workspaces/lib/containers.ts'
 
 const global = { id: 'g', name: 'Global', kind: 'global', privacy_mode: 'balanced', upstream_proxy: null, lockdown: false }
@@ -65,4 +70,65 @@ test('the workspaces sharing a container are the others linked to it', () => {
   assert.deepEqual(sharingWith(linked, 'w3'), [])
   assert.deepEqual(sharingWith(linked, 'nope'), [])
   assert.deepEqual(sharingWith(undefined, 'w1'), [])
+})
+
+test('Settings lists Global, then saved containers in order, then private ones, with who uses each', () => {
+  const secret = { ...own, id: 'p1', name: 'Private', kind: 'private' }
+  const later = { ...own, id: 'c2', name: 'Banking' }
+  const entries = containerEntries({
+    workspaces: [
+      { id: 'w1', name: 'Home', container_id: 'g' },
+      { id: 'w2', name: 'Work', container_id: 'g' },
+      { id: 'w3', name: 'Secret', container_id: 'p1' },
+    ],
+    containers: [secret, global, own, later],
+  })
+  assert.deepEqual(
+    entries.map((e) => [e.container.id, e.users.map((w) => w.name)]),
+    [
+      ['g', ['Home', 'Work']],
+      ['c1', []],
+      ['c2', []],
+      ['p1', ['Secret']],
+    ],
+  )
+  assert.deepEqual(containerEntries(undefined), [])
+})
+
+test('a container row says which workspaces use it', () => {
+  assert.equal(usersLine([]), 'No workspace uses it')
+  assert.equal(usersLine([{ name: 'Home' }]), 'Used by Home')
+  assert.equal(usersLine([{ name: 'Home' }, { name: 'Work' }, { name: 'News' }]), 'Used by Home, Work and News')
+})
+
+test('a route is named the way the copy needs it', () => {
+  assert.equal(routePhrase(null), 'directly')
+  assert.equal(routePhrase({ kind: 'tor' }), 'through Tor')
+  assert.equal(routePhrase({ kind: 'socks5', host: '127.0.0.1', port: 9050 }), 'through a SOCKS5 proxy')
+})
+
+test('the pointer rows name the container, who shares it and what it sets', () => {
+  const shared = { ...global, privacy_mode: 'strict', upstream_proxy: { kind: 'tor' }, lockdown: true }
+  assert.equal(
+    containerPointer(shared, [{ name: 'Work' }], 'protection'),
+    'Global, shared with Work. Strict protection.',
+  )
+  assert.equal(
+    containerPointer(shared, [{ name: 'Work' }, { name: 'News' }], 'network'),
+    'Global, shared with Work and News. Routes through Tor, with Lockdown Mode on.',
+  )
+  assert.equal(containerPointer(global, [], 'network'), 'Global. Routes directly.')
+  assert.equal(containerPointer(global, [], 'protection'), 'Global. Balanced protection.')
+})
+
+test('a closed container row marks what sets it apart', () => {
+  assert.deepEqual(containerMarks(global), [])
+  assert.deepEqual(
+    containerMarks({ ...own, kind: 'private', upstream_proxy: { kind: 'tor' }, lockdown: true }),
+    ['Private', 'Tor', 'Lockdown'],
+  )
+  assert.deepEqual(
+    containerMarks({ ...global, upstream_proxy: { kind: 'socks5', host: '127.0.0.1', port: 9050 } }),
+    ['SOCKS5'],
+  )
 })

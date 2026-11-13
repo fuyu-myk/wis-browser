@@ -8,6 +8,17 @@ use crate::ids::{ContainerId, WorkspaceId};
 use crate::privacy::policy::PrivacyMode;
 use crate::workspaces::proxy::UpstreamProxy;
 
+/// The longest a container's name may be.
+pub const MAX_CONTAINER_NAME_CHARS: usize = 120;
+
+/// A container name trimmed and cut to [`MAX_CONTAINER_NAME_CHARS`], or
+/// `None` when nothing is left.
+pub fn clean_container_name(name: &str) -> Option<String> {
+    let cut: String = name.trim().chars().take(MAX_CONTAINER_NAME_CHARS).collect();
+    let cut = cut.trim_end();
+    (!cut.is_empty()).then(|| cut.to_owned())
+}
+
 /// The built-in container every profile has.
 pub const GLOBAL_CONTAINER_ID: ContainerId =
     ContainerId::from_uuid(Uuid::from_u128(0x4cb5fe05_8715_4617_877b_8487639a5b16));

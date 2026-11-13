@@ -13,14 +13,15 @@ interface VaultRowProps {
   onToggle: () => void
   /** The open row's content: its fields and actions, or an edit form. */
   children: ReactNode
+  rowId?: string
 }
 
 /** A saved password, address or card that opens in place on click. */
-export function VaultRow({ title, detail, badge, open, onToggle, children }: VaultRowProps) {
+export function VaultRow({ title, detail, badge, open, onToggle, children, rowId }: VaultRowProps) {
   const bodyId = useId()
   const reveal = useRevealWhole<HTMLLIElement>()
   return (
-    <li className="kb-vault-row" ref={open ? reveal : undefined}>
+    <li className="kb-vault-row" id={rowId} ref={open ? reveal : undefined}>
       <button
         type="button"
         className="kb-vault-head"

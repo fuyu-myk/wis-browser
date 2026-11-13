@@ -1,5 +1,5 @@
 use super::*;
-use wis_core::Container;
+use wis_core::{Container, ContainerId};
 
 #[tauri::command]
 pub async fn create_workspace(
@@ -212,21 +212,21 @@ pub async fn set_active_workspace(
     Ok(())
 }
 
-/// Change the privacy mode of a workspace's container. The container's proxy
-/// takes the new policy in place, and the engine-level rule list on every
-/// open tab of its workspaces is re-applied. Crossing Permissive rebuilds
+/// Change a container's privacy mode. Its proxy takes the new policy in
+/// place, and the engine-level rule list on every open tab of its
+/// workspaces is re-applied. Crossing Permissive rebuilds
 /// them, as fingerprinting protection only takes effect in new webviews.
 #[tauri::command]
-pub async fn set_workspace_privacy_mode(
+pub async fn set_container_privacy_mode(
     app: AppHandle,
     state: State<'_, AppState>,
-    id: WorkspaceId,
+    id: ContainerId,
     mode: PrivacyMode,
 ) -> WisResult<Container> {
     let (container, rehardened, linked, pages) = mutate(&app, &state, |s| {
-        let before = crate::protection::hardening::Hardening::of(s.container_of(id)?);
-        let next = s.with_workspace_privacy_mode(id, mode)?;
-        let updated = next.container_of(id)?.clone();
+        let before = crate::protection::hardening::Hardening::of(s.container(id)?);
+        let next = s.with_container_privacy_mode(id, mode)?;
+        let updated = next.container(id)?.clone();
         let rehardened = crate::protection::hardening::Hardening::of(&updated) != before;
         let linked = crate::protection::hardening::linked(&next, updated.id);
         let pages = crate::protection::hardening::web_pages(&next, &linked);
@@ -261,17 +261,17 @@ pub async fn set_workspace_privacy_mode(
     Ok(container)
 }
 
-/// Set (or clear) the upstream proxy of a workspace's container. The running
+/// Set (or clear) a container's upstream proxy. The running
 /// proxy's policy is updated in place so open tabs route through the new
 /// upstream on their next request without losing their connection. Gaining
 /// or losing an upstream rebuilds the container's workspaces on macOS, as
 /// their pages lose or regain WebRTC, and on Windows, whose webviews move to
 /// the route's own folder.
 #[tauri::command]
-pub async fn set_workspace_upstream(
+pub async fn set_container_upstream(
     app: AppHandle,
     state: State<'_, AppState>,
-    id: WorkspaceId,
+    id: ContainerId,
     upstream: Option<UpstreamProxy>,
 ) -> WisResult<Container> {
     let upstream = match upstream {
@@ -283,17 +283,18 @@ pub async fn set_workspace_upstream(
         None => None,
     };
 
+    state.browser.lock().await.container(id)?;
     state
         .resolve_upstream(upstream.clone())
         .await
         .map_err(WisError::from)?;
 
     let (container, rehardened, linked, pages) = mutate(&app, &state, |s| {
-        let previous = s.container_of(id)?;
+        let previous = s.container(id)?;
         let before = crate::protection::hardening::Hardening::of(previous);
         let was_proxied = previous.upstream_proxy.is_some();
-        let next = s.with_workspace_upstream_proxy(id, upstream.clone())?;
-        let updated = next.container_of(id)?.clone();
+        let next = s.with_container_upstream_proxy(id, upstream.clone())?;
+        let updated = next.container(id)?.clone();
         let moves_folder = cfg!(windows) && updated.upstream_proxy.is_some() != was_proxied;
         let rehardened =
             crate::protection::hardening::Hardening::of(&updated) != before || moves_folder;
@@ -352,6 +353,29 @@ pub async fn create_workspace_container(
     id: WorkspaceId,
 ) -> WisResult<Workspace> {
     relink(&app, &state, id, None).await
+}
+
+/// Adds a container with a default name, in the default privacy mode
+/// and linked to no workspace.
+#[tauri::command]
+pub async fn create_container(app: AppHandle, state: State<'_, AppState>) -> WisResult<Container> {
+    mutate(&app, &state, |s| Ok(s.with_new_container("New container"))).await
+}
+
+/// Renames a container; Global cannot be renamed.
+#[tauri::command]
+pub async fn rename_container(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: ContainerId,
+    name: String,
+) -> WisResult<Container> {
+    mutate(&app, &state, |s| {
+        let next = s.with_renamed_container(id, &name)?;
+        let renamed = next.container(id)?.clone();
+        Ok((next, renamed))
+    })
+    .await
 }
 
 /// Links the workspace to `container`, or to a new one when `None`.

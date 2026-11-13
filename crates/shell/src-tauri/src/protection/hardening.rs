@@ -125,13 +125,17 @@ pub fn web_pages(state: &BrowserState, workspaces: &[WorkspaceId]) -> Vec<TabId>
 
 /// Closes the workspaces' Peek and widget panels, which reopen under the new
 /// hardening, and every engine popup, which cannot be traced to a workspace,
-/// and rebuilds their open pages.
+/// and rebuilds their open pages. A container no workspace uses has none.
 pub fn rebuild_workspaces(
     app: &AppHandle,
     state: &AppState,
     workspaces: &[WorkspaceId],
     pages: Vec<TabId>,
 ) {
+    if workspaces.is_empty() {
+        return;
+    }
+
     crate::chrome::popup::close_all(app);
     let windows: Vec<String> = state
         .window_workspaces
@@ -161,13 +165,13 @@ pub fn rebuild_workspaces(
     }
 }
 
-/// Switches the workspace's container and rebuilds its workspaces under the
-/// new mode.
+/// Switches a container's Lockdown Mode and rebuilds its workspaces under
+/// the new mode.
 #[tauri::command]
-pub async fn set_workspace_lockdown(
+pub async fn set_container_lockdown(
     app: AppHandle,
     state: State<'_, AppState>,
-    id: WorkspaceId,
+    id: ContainerId,
     enabled: bool,
 ) -> WisResult<Container> {
     if !cfg!(target_os = "macos") {
@@ -177,9 +181,9 @@ pub async fn set_workspace_lockdown(
     }
 
     let (container, changed, linked, pages) = crate::commands::mutate(&app, &state, |s| {
-        let changed = s.container_of(id)?.lockdown != enabled;
-        let next = s.with_workspace_lockdown(id, enabled)?;
-        let container = next.container_of(id)?.clone();
+        let changed = s.container(id)?.lockdown != enabled;
+        let next = s.with_container_lockdown(id, enabled)?;
+        let container = next.container(id)?.clone();
         let linked = linked(&next, container.id);
         let pages = web_pages(&next, &linked);
         Ok((next, (container, changed, linked, pages)))
@@ -248,6 +252,14 @@ mod tests {
         };
         let ids: Vec<TabId> = pages.iter().map(|t| t.id).collect();
         assert_eq!(web_pages(&state, &[ws]), ids);
+    }
+
+    #[test]
+    fn a_container_no_workspace_uses_has_nothing_to_rebuild() {
+        let (state, alone) = BrowserState::new_with_defaults().with_new_container("Alone");
+        let workspaces = linked(&state, alone.id);
+        assert!(workspaces.is_empty());
+        assert!(web_pages(&state, &workspaces).is_empty());
     }
 
     #[test]

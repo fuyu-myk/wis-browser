@@ -11,6 +11,7 @@ import { useQueryClient } from '@tanstack/react-query'
 
 import { commands } from '@/bindings/commands'
 import type {
+  BrowserState,
   CustomTheme,
   Held,
   ImportSummary,
@@ -28,6 +29,7 @@ import { BackupHeld } from '@/features/settings/components/BackupHeld'
 import { BROWSER_STATE_KEY } from '@/hooks/useBrowserState'
 import { useAnnounce } from '@/hooks/useAnnounce'
 import { SettingsGroup } from '@/components/SettingsGroup'
+import { containerOf } from '@/features/workspaces/lib/containers'
 
 interface BackupSectionProps {
   settings: UserSettings
@@ -44,15 +46,24 @@ function sameTheme(a: CustomTheme, b: CustomTheme): boolean {
   return a.name === b.name && JSON.stringify(a.tokens) === JSON.stringify(b.tokens)
 }
 
-/** Applies each held workspace proxy and protection, counting the ones that fail. */
+/** Applies each held workspace proxy and protection to the workspace's
+ *  container, counting the ones that fail. */
 async function restoreWorkspaces(held: Held): Promise<{ missed: number; failure: unknown }> {
   let missed = 0
   let failure: unknown = null
+  let restored: BrowserState
+  try {
+    restored = await commands.getBrowserState()
+  } catch (error: unknown) {
+    return { missed: held.workspaces.length, failure: error }
+  }
   for (const workspace of held.workspaces) {
     try {
-      if (workspace.upstream) await commands.setWorkspaceUpstream(workspace.id, workspace.upstream)
+      const container = containerOf(restored, workspace.id)
+      if (!container) throw new Error('This workspace is no longer here.')
+      if (workspace.upstream) await commands.setContainerUpstream(container.id, workspace.upstream)
       if (workspace.privacy_mode) {
-        await commands.setWorkspacePrivacyMode(workspace.id, workspace.privacy_mode)
+        await commands.setContainerPrivacyMode(container.id, workspace.privacy_mode)
       }
     } catch (error: unknown) {
       missed += 1

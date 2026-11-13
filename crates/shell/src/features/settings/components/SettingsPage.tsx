@@ -8,6 +8,7 @@ import { DownloadIcon, GlobeIcon, LockIcon, MonitorIcon, PanelTopIcon, PlusIcon,
 import {
   BookmarkIcon,
   CardIcon,
+  BoxIcon,
   DatabaseIcon,
   GridIcon,
   ImportIcon,
@@ -50,6 +51,7 @@ import { scrollBehavior } from '@/lib/motion'
 import { firstStop } from '@/lib/tabFocus'
 import { usePinnedTitle } from '@/features/settings/hooks/usePinnedTitle'
 import { containerOf, isPrivate, sharingWith } from '@/features/workspaces/lib/containers'
+import { ContainersSection } from '@/features/containers/ContainersSection'
 
 interface NavSection {
   id: string
@@ -67,6 +69,7 @@ const NAV_SECTIONS: ReadonlyArray<NavSection> = [
   { id: 'performance', label: 'Performance', icon: <MonitorIcon /> },
   { id: 'downloads', label: 'Downloads', icon: <DownloadIcon /> },
   { id: 'privacy', label: 'Privacy', icon: <ShieldIcon /> },
+  { id: 'containers', label: 'Containers', icon: <BoxIcon /> },
   { id: 'network', label: 'Network', icon: <WifiIcon /> },
   { id: 'compatibility', label: 'Compatibility', icon: <GlobeIcon /> },
   { id: 'sitedata', label: 'Site data', icon: <DatabaseIcon /> },
@@ -95,6 +98,7 @@ export function SettingsPage({ tabId }: { tabId: TabId }) {
   const activeWorkspace = state?.workspaces.find((w) => w.id === state.active_workspace_id)
   const activePrivate = isPrivate(state, state?.active_workspace_id)
   const activeContainer = containerOf(state, activeWorkspace?.id)
+  const activeSharing = sharingWith(state, activeWorkspace?.id)
   const vaultOpen = useVaultStatus().data?.unlocked ?? false
 
   const mainRef = useRef<HTMLDivElement | null>(null)
@@ -273,16 +277,16 @@ export function SettingsPage({ tabId }: { tabId: TabId }) {
           <DownloadsSection settings={settings} onUpdate={(patch) => update.mutate(patch)} />
           <PrivacySection
             settings={settings}
-            activeWorkspace={activeWorkspace}
             activeContainer={activeContainer}
+            sharing={activeSharing}
             onUpdate={(patch) => update.mutate(patch)}
           />
-          <NetworkSection
-            workspace={activeWorkspace}
-            container={activeContainer}
-            sharing={sharingWith(state, activeWorkspace?.id)}
+          <ContainersSection
+            state={state}
             settings={settings}
+            onUpdate={(patch) => update.mutate(patch)}
           />
+          <NetworkSection container={activeContainer} sharing={activeSharing} settings={settings} />
           <CompatibilitySection
             profile={settings.user_agent_profile}
             overrides={settings.ua_site_overrides}

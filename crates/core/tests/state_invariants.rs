@@ -269,16 +269,18 @@ fn a_workspace_s_lockdown_switch_is_its_own() {
     let locked = |s: &BrowserState, id| s.container_of(id).unwrap().lockdown;
     assert!(!locked(&s1, first));
 
-    let s2 = s1.with_workspace_lockdown(first, true).unwrap();
+    let s2 = s1
+        .with_container_lockdown(wis_core::GLOBAL_CONTAINER_ID, true)
+        .unwrap();
     assert!(locked(&s2, first));
     assert!(!locked(&s2, other.id));
     assert!(!locked(&s1, first));
     assert_clean(&s2);
 
-    let ghost = Workspace::new("ghost".into(), AccentColor::Primary);
     assert!(matches!(
-        s2.with_workspace_lockdown(ghost.id, true).unwrap_err(),
-        WisError::WorkspaceNotFound { .. }
+        s2.with_container_lockdown(wis_core::ContainerId::new(), true)
+            .unwrap_err(),
+        WisError::ContainerNotFound { .. }
     ));
 }
 
@@ -492,9 +494,9 @@ fn switching_active_tab_touches_its_last_active_timestamp() {
 fn setting_a_workspaces_privacy_mode_is_isolated_to_that_workspace() {
     let s0 = BrowserState::new_with_defaults();
     let (s1, ws_b) = s0.with_new_workspace("B".into(), AccentColor::Sun);
-    let (s1, _) = s1.with_new_container_for(ws_b.id).unwrap();
+    let (s1, own) = s1.with_new_container_for(ws_b.id).unwrap();
     let s2 = s1
-        .with_workspace_privacy_mode(ws_b.id, PrivacyMode::Strict)
+        .with_container_privacy_mode(own.id, PrivacyMode::Strict)
         .unwrap();
     let mode = |id| s2.container_of(id).unwrap().privacy_mode;
     assert_eq!(mode(ws_b.id), PrivacyMode::Strict);

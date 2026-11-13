@@ -75,7 +75,7 @@ export function VpnToggle({ workspace, container, sharing }: VpnToggleProps) {
     if (latestKeyRef.current !== upstreamKey) return
     setPhase(enabled ? 'idle' : 'connecting') // optimistic; the effect reconfirms
     void commands
-      .setWorkspaceUpstream(workspace.id, next)
+      .setContainerUpstream(container.id, next)
       .catch(() => setPhase('error'))
       .finally(() => qc.invalidateQueries({ queryKey: BROWSER_STATE_KEY }))
   }
@@ -96,6 +96,7 @@ export function VpnToggle({ workspace, container, sharing }: VpnToggleProps) {
             ? 'VPN couldn’t connect — click to turn off'
             : 'VPN off — click to connect'
 
+  const titled = `${label} (${container.name} container)`
   const stateClasses = { 'is-on': connected, 'is-connecting': connecting, 'is-error': errored }
   const className = cx('kb-circle-btn', 'kb-rail-vpn', stateClasses)
 
@@ -103,9 +104,9 @@ export function VpnToggle({ workspace, container, sharing }: VpnToggleProps) {
     <button
       type="button"
       className={className}
-      aria-label={label}
+      aria-label={titled}
       aria-pressed={connected}
-      title={label}
+      title={titled}
       disabled={connecting || manual || !torAvailable}
       onClick={() => void onClick()}
     >

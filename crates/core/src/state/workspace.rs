@@ -67,11 +67,15 @@ impl BrowserState {
         )
     }
 
-    /// Renames a workspace, and the container it had before containers while
-    /// it still uses it.
+    /// Renames a workspace, and its own container (a private one, or the one
+    /// it had before containers) while it still uses it, by the container name
+    /// rule.
     pub fn with_renamed_workspace(&self, id: WorkspaceId, name: String) -> WisResult<Self> {
         let own = crate::ids::ContainerId::of_workspace(id);
-        let renames_own = self.workspace(id)?.container_id == own;
+        let own_name = (self.workspace(id)?.container_id == own)
+            .then(|| crate::workspaces::container::clean_container_name(&name))
+            .flatten()
+            .filter(|n| !self.containers.iter().any(|c| c.id != own && &c.name == n));
 
         let workspaces = self
             .workspaces
@@ -87,12 +91,9 @@ impl BrowserState {
         let containers = self
             .containers
             .iter()
-            .map(|c| {
-                if renames_own && c.id == own {
-                    c.with_name(&name)
-                } else {
-                    c.clone()
-                }
+            .map(|c| match &own_name {
+                Some(own_name) if c.id == own => c.with_name(own_name),
+                _ => c.clone(),
             })
             .collect();
 

@@ -518,26 +518,31 @@ export const commands = {
   },
 
   /**
-   * Change a specific workspace's privacy mode. The server rebuilds the proxy
-   * and re-applies the engine content filter to open tabs in the workspace.
+   * Change a container's privacy mode. The server updates its proxy and
+   * re-applies the engine content filter to its workspaces' open tabs.
    */
-  async setWorkspacePrivacyMode(id: WorkspaceId, mode: PrivacyMode): Promise<Container> {
-    return invoke('set_workspace_privacy_mode', { id, mode })
+  async setContainerPrivacyMode(id: ContainerId, mode: PrivacyMode): Promise<Container> {
+    return invoke('set_container_privacy_mode', { id, mode })
   },
 
-  /**
-   * Set (or clear, with `null`) a workspace's upstream proxy.
-   */
-  async setWorkspaceUpstream(
-    id: WorkspaceId,
-    upstream: UpstreamProxy | null,
-  ): Promise<Container> {
-    return invoke('set_workspace_upstream', { id, upstream })
+  /** Set (or clear, with `null`) a container's upstream proxy. */
+  async setContainerUpstream(id: ContainerId, upstream: UpstreamProxy | null): Promise<Container> {
+    return invoke('set_container_upstream', { id, upstream })
   },
 
-  /** Switch the workspace's Lockdown Mode; its open web pages rebuild. */
-  async setWorkspaceLockdown(id: WorkspaceId, enabled: boolean): Promise<Container> {
-    return invoke('set_workspace_lockdown', { id, enabled })
+  /** Switch a container's Lockdown Mode; its workspaces' open web pages rebuild. */
+  async setContainerLockdown(id: ContainerId, enabled: boolean): Promise<Container> {
+    return invoke('set_container_lockdown', { id, enabled })
+  },
+
+  /** Add a container named "New container" (numbered when taken), linked to nothing. */
+  async createContainer(): Promise<Container> {
+    return invoke('create_container')
+  },
+
+  /** Rename a container; Global keeps its name. */
+  async renameContainer(id: ContainerId, name: string): Promise<Container> {
+    return invoke('rename_container', { id, name })
   },
 
   /** Link a workspace to another saved container; its pages reopen there. */

@@ -3666,6 +3666,16 @@ body.glass-chrome .kb-content {
 .kb-ext-actions { display: flex; flex: none; gap: 6px; }
 .kb-settings-page .row.kb-ext-sub { padding: 4px 0 4px 16px; }
 .kb-vault-body > .row.kb-ext-sub { padding: 4px 0; }
+.kb-vault-body > .row.kb-ctr-row { padding: 4px 0; }
+.kb-ctr-badges { display: flex; gap: 4px; flex-shrink: 0; }
+.kb-ctr-badge {
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-tertiary);
+  font-size: 10.5px;
+}
+.kb-ctr-error { margin: 0; font-size: 12px; color: var(--danger); }
 .kb-modal-actions { margin-top: 18px; display: flex; justify-content: flex-end; gap: 8px; }
 .kb-modal-btn {
   padding: 8px 16px;
