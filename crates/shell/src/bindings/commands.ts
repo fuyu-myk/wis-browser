@@ -161,26 +161,26 @@ export const commands = {
   },
 
   /**
-   * Wipe the given kinds of site data from a workspace's persistent data
-   * store. `sinceUnix` (seconds) keeps records last changed before that
-   * instant (null = all time). Rejects an empty `kinds`.
+   * Wipe the given kinds of site data from a container's store. `sinceUnix`
+   * (seconds) keeps records last changed before that instant (null = all
+   * time). Rejects an empty `kinds`.
    */
   async clearSiteData(
-    workspaceId: WorkspaceId,
+    containerId: ContainerId,
     kinds: ReadonlyArray<SiteDataKind>,
     sinceUnix: number | null = null,
   ): Promise<void> {
-    return invoke('clear_site_data', { workspaceId, kinds, sinceUnix })
+    return invoke('clear_site_data', { containerId, kinds, sinceUnix })
   },
 
-  /** List the domains with stored site data in a workspace, sorted. */
-  async listSiteData(workspaceId: WorkspaceId): Promise<SiteDataEntry[]> {
-    return invoke('list_site_data', { workspaceId })
+  /** List the domains with stored site data in a container, sorted. */
+  async listSiteData(containerId: ContainerId): Promise<SiteDataEntry[]> {
+    return invoke('list_site_data', { containerId })
   },
 
-  /** Remove all stored site data for one `domain` in a workspace. */
-  async deleteSiteData(workspaceId: WorkspaceId, domain: string): Promise<void> {
-    return invoke('delete_site_data', { workspaceId, domain })
+  /** Remove all stored site data for one `domain` in a container. */
+  async deleteSiteData(containerId: ContainerId, domain: string): Promise<void> {
+    return invoke('delete_site_data', { containerId, domain })
   },
 
   // -- password vault -------------------------------------------------------

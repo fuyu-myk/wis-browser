@@ -3,10 +3,11 @@
  * floats above the page webviews. The chrome sizes this webview to fill the window;
  * the dimmed backdrop captures click-outside and the dialog is a centered floating card.
  *
- * It wipes history and/or the chosen kinds of site data (cookies, cache,
- * storage) for the current workspace or all of them, reaching back over the
- * chosen time range, then emits `history-changed` so an open history page
- * refreshes, and closes itself.
+ * It wipes history (of the current workspace or all of them) and/or the
+ * chosen kinds of site data (cookies, cache, storage; from that workspace's
+ * container or every container), reaching back over the chosen time range,
+ * then emits `history-changed` so an open history page refreshes, and closes
+ * itself.
  */
 
 import { useCallback, useEffect, useState } from 'react'
@@ -19,7 +20,10 @@ import {
   CLEAR_RANGES,
   SITE_DATA_KIND_ROWS,
   clearSince,
+  siteDataNote,
+  siteDataTargets,
   type ClearRange,
+  type ClearScope,
 } from '@/features/privacy/lib/clearData'
 import { cx } from '@/lib/cx'
 import { errorMessage } from '@/lib/errors'
@@ -30,9 +34,6 @@ import { useThemeApply } from '@/hooks/useThemeApply'
 import { focusSurface } from '@/hooks/useSurfaceFocus'
 import { menusGlass } from '@/lib/glass'
 import { moveFocusByArrow } from '@/lib/arrowNav'
-import { isPrivate } from '@/features/workspaces/lib/containers'
-
-type Scope = 'workspace' | 'all'
 
 const FOCUS_EVENT = 'wis-overlay-cleardata-focus'
 const CLOSED_EVENT = 'wis-overlay-cleardata-closed'
@@ -46,7 +47,7 @@ export function ClearDataSurface() {
   useBrowserStateEvents()
   useThemeApply(state?.settings)
 
-  const [scope, setScope] = useState<Scope>('workspace')
+  const [scope, setScope] = useState<ClearScope>('workspace')
   const [range, setRange] = useState<ClearRange>('all')
   const [withHistory, setWithHistory] = useState(true)
   const [siteKinds, setSiteKinds] = useState<ReadonlyArray<SiteDataKind>>(DEFAULT_KINDS)
@@ -102,12 +103,7 @@ export function ClearDataSurface() {
       failures.add(errorMessage(e))
     }
 
-    const siteTargets =
-      scope === 'workspace'
-        ? activeWorkspaceId
-          ? [activeWorkspaceId]
-          : []
-        : (state?.workspaces ?? []).filter((w) => !isPrivate(state, w.id)).map((w) => w.id)
+    const siteTargets = siteDataTargets(state, scope, activeWorkspaceId)
 
     const since = clearSince(range)
     if (withHistory) {
@@ -136,6 +132,10 @@ export function ClearDataSurface() {
     )
 
   const nothingSelected = !withHistory && siteKinds.length === 0
+  const siteNote =
+    SITE_DATA_UNAVAILABLE || siteKinds.length === 0
+      ? null
+      : siteDataNote(state, scope, activeWorkspaceId)
 
   return (
     <div
@@ -214,6 +214,12 @@ export function ClearDataSurface() {
             onToggle={() => toggleKind(row.kind)}
           />
         ))}
+
+        {siteNote !== null && (
+          <p className="kb-cbd-note" aria-live="polite">
+            {siteNote}
+          </p>
+        )}
 
         {error !== null && (
           <p className="kb-cbd-error" role="alert">

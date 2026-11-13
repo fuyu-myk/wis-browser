@@ -292,10 +292,7 @@ export function SettingsPage({ tabId }: { tabId: TabId }) {
             overrides={settings.ua_site_overrides}
             onUpdate={(patch) => update.mutate(patch)}
           />
-          <SiteDataSection
-            workspaceId={activeWorkspace?.id ?? null}
-            workspaceName={activeWorkspace?.name ?? 'workspace'}
-          />
+          <SiteDataSection state={state} workspaceId={activeWorkspace?.id ?? null} />
           <BookmarksSection
             workspaceId={activeWorkspace?.id ?? null}
             privateWorkspace={activePrivate}

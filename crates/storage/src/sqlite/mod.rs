@@ -663,6 +663,20 @@ impl Storage for SqliteStorage {
         Ok(())
     }
 
+    fn delete_session_cookies_saved_since(
+        &self,
+        container: wis_core::ContainerId,
+        since: chrono::DateTime<chrono::Utc>,
+    ) -> StorageResult<()> {
+        let conn = self.conn.lock().expect("storage mutex poisoned");
+        conn.execute(
+            "DELETE FROM session_cookies WHERE workspace_id = ?1 AND updated_at >= ?2",
+            rusqlite::params![container.as_uuid().to_string(), since],
+        )?;
+
+        Ok(())
+    }
+
     fn save_tab_session(&self, tab_id: wis_core::TabId, data: &str) -> StorageResult<()> {
         let conn = self.conn.lock().expect("storage mutex poisoned");
         let id = tab_id.as_uuid().to_string();

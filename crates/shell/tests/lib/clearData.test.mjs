@@ -8,6 +8,8 @@ import {
   CLEAR_RANGES,
   SITE_DATA_KIND_ROWS,
   clearSince,
+  siteDataNote,
+  siteDataTargets,
 } from '../../src/features/privacy/lib/clearData.ts'
 import { readSource } from '../support/l3-harness.mjs'
 
@@ -57,5 +59,59 @@ describe('the slices of site data', () => {
     assert.ok(rust.slice(0, at).trimEnd().endsWith('#[serde(rename_all = "snake_case")]'))
     const variants = [...body.matchAll(/^\s*([A-Z]\w*),?\s*$/gm)].map((m) => m[1].toLowerCase())
     assert.deepEqual([...ALL_SITE_DATA_KINDS].sort(), variants.sort())
+  })
+})
+
+describe('the containers a clear reaches', () => {
+  const global = { id: 'g', name: 'Global', kind: 'global' }
+  const banking = { id: 'b', name: 'Banking', kind: 'regular' }
+  const secret = { id: 'p', name: 'Research', kind: 'private' }
+  const state = {
+    workspaces: [
+      { id: 'home', name: 'Home', container_id: 'g' },
+      { id: 'work', name: 'Work', container_id: 'g' },
+      { id: 'news', name: 'News', container_id: 'g' },
+      { id: 'bank', name: 'Bank', container_id: 'b' },
+      { id: 'research', name: 'Research', container_id: 'p' },
+    ],
+    containers: [global, banking, secret],
+  }
+
+  test('this workspace clears its container; all workspaces clear every container', () => {
+    assert.deepEqual(siteDataTargets(state, 'workspace', 'bank'), ['b'])
+    assert.deepEqual(siteDataTargets(state, 'workspace', 'home'), ['g'])
+    assert.deepEqual(siteDataTargets(state, 'all', 'home'), ['g', 'b', 'p'])
+  })
+
+  test('no workspace or no state reaches nothing', () => {
+    assert.deepEqual(siteDataTargets(state, 'workspace', null), [])
+    assert.deepEqual(siteDataTargets(state, 'workspace', 'nope'), [])
+    assert.deepEqual(siteDataTargets(undefined, 'all', 'home'), [])
+  })
+
+  test('the note names the container and who else uses it', () => {
+    assert.equal(
+      siteDataNote(state, 'workspace', 'home'),
+      'Site data is cleared from the Global container, which Work and News also use.',
+    )
+    assert.equal(
+      siteDataNote(state, 'workspace', 'bank'),
+      'Site data is cleared from the Banking container.',
+    )
+    const pair = { ...state, workspaces: state.workspaces.filter((w) => w.id !== 'news') }
+    assert.equal(
+      siteDataNote(pair, 'workspace', 'home'),
+      'Site data is cleared from the Global container, which Work also uses.',
+    )
+  })
+
+  test('the note covers a private workspace, every container and an unknown workspace', () => {
+    assert.equal(
+      siteDataNote(state, 'workspace', 'research'),
+      'Site data is cleared from this private workspace.',
+    )
+    assert.equal(siteDataNote(state, 'all', 'home'), 'Site data is cleared from every container.')
+    assert.equal(siteDataNote(state, 'workspace', 'nope'), null)
+    assert.equal(siteDataNote(undefined, 'workspace', 'home'), null)
   })
 })

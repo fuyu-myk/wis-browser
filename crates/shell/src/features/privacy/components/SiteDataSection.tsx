@@ -1,9 +1,16 @@
-import { useMemo, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { commands } from '@/bindings/commands'
 import { ALL_SITE_DATA_KINDS } from '@/features/privacy/lib/clearData'
-import type { WorkspaceId } from '@/bindings/types'
+import {
+  containerEntries,
+  containerOf,
+  containerOption,
+  usersLine,
+  type ContainerEntry,
+} from '@/features/workspaces/lib/containers'
+import type { BrowserState, ContainerId, WorkspaceId } from '@/bindings/types'
 import { cx } from '@/lib/cx'
 import { currentPlatform } from '@/lib/platform'
 import { SearchIcon, XIcon } from '@/lib/icons'
@@ -13,26 +20,37 @@ import { SettingsGroup } from '@/components/SettingsGroup'
 const SITE_DATA_KEY = ['site-data'] as const
 
 interface SiteDataSectionProps {
+  state: BrowserState | undefined
   workspaceId: WorkspaceId | null
-  workspaceName: string
 }
 
 /**
  * Settings → Site data: the domains that have stored cookies/cache/local
- * storage in the active workspace, with per-domain delete and a confirmed
- * clear-all.
+ * storage in a container (the active workspace's unless another is picked),
+ * with per-domain delete and a confirmed clear-all.
  */
-export function SiteDataSection({ workspaceId, workspaceName }: SiteDataSectionProps) {
+export function SiteDataSection({ state, workspaceId }: SiteDataSectionProps) {
   const qc = useQueryClient()
+  const [picked, setPicked] = useState<ContainerId | null>(null)
   const [search, setSearch] = useState('')
-  const [confirmClear, setConfirmClear] = useState(false)
+  const [confirming, setConfirming] = useState<ContainerEntry | null>(null)
   const [hovered, setHovered] = useState<string | null>(null)
   const [hoveredDel, setHoveredDel] = useState<string | null>(null)
 
+  const containers = containerEntries(state)
+  const current = containerOf(state, workspaceId)?.id
+  const chosen =
+    containers.find((e) => e.container.id === picked) ??
+    containers.find((e) => e.container.id === current) ??
+    containers[0]
+  const containerId = chosen?.container.id ?? null
+  const labelId = useId()
+  const usersId = useId()
+
   const { data: entries = [], isLoading } = useQuery({
-    queryKey: [...SITE_DATA_KEY, workspaceId],
-    queryFn: () => (workspaceId ? commands.listSiteData(workspaceId) : Promise.resolve([])),
-    enabled: workspaceId != null,
+    queryKey: [...SITE_DATA_KEY, containerId],
+    queryFn: () => (containerId ? commands.listSiteData(containerId) : Promise.resolve([])),
+    enabled: containerId != null,
     staleTime: 0,
     refetchOnMount: 'always',
   })
@@ -41,12 +59,11 @@ export function SiteDataSection({ workspaceId, workspaceName }: SiteDataSectionP
 
   const deleteOne = useMutation({
     mutationFn: (domain: string) =>
-      workspaceId ? commands.deleteSiteData(workspaceId, domain) : Promise.resolve(),
+      containerId ? commands.deleteSiteData(containerId, domain) : Promise.resolve(),
     onSuccess: refresh,
   })
   const clearAll = useMutation({
-    mutationFn: () =>
-      workspaceId ? commands.clearSiteData(workspaceId, ALL_SITE_DATA_KINDS) : Promise.resolve(),
+    mutationFn: (id: ContainerId) => commands.clearSiteData(id, ALL_SITE_DATA_KINDS),
     onSuccess: refresh,
   })
 
@@ -73,14 +90,38 @@ export function SiteDataSection({ workspaceId, workspaceName }: SiteDataSectionP
       <SettingsGroup>
         <div className="row">
           <div className="l">
-            <span>Stored data ({workspaceName})</span>
-            <span>Cookies, cache and local storage kept by sites in this workspace.</span>
+            <span id={labelId}>Container</span>
+            <span id={usersId}>{chosen ? usersLine(chosen.users) : ''}</span>
+          </div>
+          <span className="kb-select">
+            <select
+              value={containerId ?? ''}
+              onChange={(e) => {
+                setPicked(e.currentTarget.value as ContainerId)
+                setSearch('')
+              }}
+              disabled={containers.length === 0}
+              aria-labelledby={labelId}
+              aria-describedby={usersId}
+            >
+              {containers.map(({ container }) => (
+                <option key={container.id} value={container.id}>
+                  {containerOption(container)}
+                </option>
+              ))}
+            </select>
+          </span>
+        </div>
+        <div className="row">
+          <div className="l">
+            <span>Stored data</span>
+            <span>Cookies, cache and local storage kept by sites in this container.</span>
           </div>
           <button
             type="button"
             className="kb-btn is-danger"
-            onClick={() => setConfirmClear(true)}
-            disabled={!workspaceId || entries.length === 0 || clearAll.isPending}
+            onClick={() => setConfirming(chosen ?? null)}
+            disabled={!containerId || entries.length === 0 || clearAll.isPending}
           >
             Clear all
           </button>
@@ -143,16 +184,19 @@ export function SiteDataSection({ workspaceId, workspaceName }: SiteDataSectionP
         </div>
 
         <ConfirmDialog
-          open={confirmClear}
-          title={`Clear all site data in ${workspaceName}?`}
-          message="This removes cookies, cache and local storage for every site in this workspace and can't be undone."
+          open={confirming !== null}
+          title={confirming ? `Clear all site data in ${confirming.container.name}?` : ''}
+          message={
+            'This removes cookies, cache and local storage for every site in this container ' +
+            'and can’t be undone.'
+          }
           confirmLabel="Clear all"
           danger
           onConfirm={() => {
-            clearAll.mutate()
-            setConfirmClear(false)
+            if (confirming) clearAll.mutate(confirming.container.id)
+            setConfirming(null)
           }}
-          onCancel={() => setConfirmClear(false)}
+          onCancel={() => setConfirming(null)}
         />
       </SettingsGroup>
     </section>

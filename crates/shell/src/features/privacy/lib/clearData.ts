@@ -3,7 +3,11 @@
  * slices of site data it takes.
  */
 
-import type { SiteDataKind } from '@/bindings/types'
+import type { BrowserState, ContainerId, SiteDataKind, WorkspaceId } from '@/bindings/types'
+import { containerOf, sharingWith, workspaceNames } from '@/features/workspaces/lib/containers'
+
+/** History is per workspace; site data is per container. */
+export type ClearScope = 'workspace' | 'all'
 
 export type ClearRange = 'hour' | 'day' | 'week' | 'all'
 
@@ -37,3 +41,34 @@ export const SITE_DATA_KIND_ROWS: ReadonlyArray<{
   { kind: 'cache', label: 'Cached files', hint: 'Pages and images kept for faster loading' },
   { kind: 'storage', label: 'Site storage', hint: 'Local storage, databases and service workers' },
 ]
+
+type Linked = Pick<BrowserState, 'workspaces' | 'containers'> | undefined
+
+/** The containers whose site data a clear of `scope` reaches. */
+export function siteDataTargets(
+  state: Linked,
+  scope: ClearScope,
+  workspaceId: WorkspaceId | null | undefined,
+): ContainerId[] {
+  if (!state) return []
+  if (scope === 'all') return state.containers.map((c) => c.id)
+  const container = containerOf(state, workspaceId)
+  return container ? [container.id] : []
+}
+
+/** Names the container a clear of `scope` takes site data from. */
+export function siteDataNote(
+  state: Linked,
+  scope: ClearScope,
+  workspaceId: WorkspaceId | null | undefined,
+): string | null {
+  if (scope === 'all') return 'Site data is cleared from every container.'
+  const container = containerOf(state, workspaceId)
+  if (!container) return null
+  if (container.kind === 'private') return 'Site data is cleared from this private workspace.'
+  const named = `Site data is cleared from the ${container.name} container`
+  const others = sharingWith(state, workspaceId)
+  if (others.length === 0) return `${named}.`
+  const verb = others.length === 1 ? 'uses' : 'use'
+  return `${named}, which ${workspaceNames(others)} also ${verb}.`
+}

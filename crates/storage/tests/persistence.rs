@@ -353,6 +353,47 @@ fn session_cookies_round_trip_overwrite_and_ttl() {
 }
 
 #[test]
+fn a_snapshot_saved_within_a_cleared_range_goes_and_an_older_one_stays() {
+    use wis_core::ContainerId;
+    let store = fresh_store();
+    let container = ContainerId::new();
+    let ttl = 14;
+    let now = chrono::Utc::now();
+
+    store.save_session_cookies(container, "blob").expect("save");
+    store
+        .delete_session_cookies_saved_since(container, now + chrono::Duration::hours(1))
+        .expect("later range");
+    assert_eq!(
+        store
+            .load_session_cookies(container, ttl)
+            .expect("kept")
+            .as_deref(),
+        Some("blob"),
+        "saved before the range"
+    );
+
+    let other = ContainerId::new();
+    store
+        .save_session_cookies(other, "other")
+        .expect("save other");
+    store
+        .delete_session_cookies_saved_since(container, now - chrono::Duration::hours(1))
+        .expect("range");
+    assert_eq!(
+        store.load_session_cookies(container, ttl).expect("gone"),
+        None
+    );
+    assert_eq!(
+        store
+            .load_session_cookies(other, ttl)
+            .expect("other kept")
+            .as_deref(),
+        Some("other")
+    );
+}
+
+#[test]
 fn loading_an_empty_store_returns_none() {
     let store = fresh_store();
     let loaded = store.load_state().expect("load_state");

@@ -384,6 +384,14 @@ pub trait Storage: Send + Sync {
     /// Delete a deleted container's session-cookie snapshot.
     fn delete_session_cookies(&self, container: ContainerId) -> StorageResult<()>;
 
+    /// Delete a container's session-cookie snapshot if it was last saved at or
+    /// after `since`.
+    fn delete_session_cookies_saved_since(
+        &self,
+        container: ContainerId,
+        since: DateTime<Utc>,
+    ) -> StorageResult<()>;
+
     // -- per-tab session restore (interactionState; see migration M0018) ----
 
     /// Persist a tab's serialized WKWebView `interactionState` (base64), so its

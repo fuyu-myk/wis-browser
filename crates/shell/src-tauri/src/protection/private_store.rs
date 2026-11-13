@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use wis_core::ContainerId;
 
 #[cfg(target_os = "macos")]
-pub use imp::{release, store_for, with_container_store};
+pub use imp::{existing, release, store_for, with_container_store};
 
 #[cfg(target_os = "linux")]
 pub use gtk_store::{release, remember};
@@ -40,6 +40,10 @@ impl<T: Clone> Registry<T> {
 
     fn get_or_create(&mut self, id: ContainerId, create: impl FnOnce() -> T) -> T {
         self.stores.entry(id).or_insert_with(create).clone()
+    }
+
+    fn get(&self, id: ContainerId) -> Option<T> {
+        self.stores.get(&id).cloned()
     }
 
     fn release(&mut self, id: ContainerId) -> bool {
@@ -110,6 +114,14 @@ mod imp {
         })
     }
 
+    /// The container's in-memory store, if it has one.
+    pub fn existing(
+        container: ContainerId,
+        _mtm: MainThreadMarker,
+    ) -> Option<Retained<WKWebsiteDataStore>> {
+        STORES.with_borrow(|stores| stores.get(container))
+    }
+
     /// Forget the container's store. Webviews still on it keep it alive; it
     /// and its data go with the last of them.
     pub fn release(app: &AppHandle, container: ContainerId) {
@@ -178,6 +190,18 @@ mod tests {
 
         let fresh = registry.get_or_create(id, counted(&made));
         assert!(!Rc::ptr_eq(&old, &fresh));
+    }
+
+    #[test]
+    fn a_store_is_looked_up_without_making_one() {
+        let made = Cell::new(0);
+        let mut registry = Registry::new();
+        let id = ContainerId::new();
+
+        assert!(registry.get(id).is_none());
+        let store = registry.get_or_create(id, counted(&made));
+        assert!(Rc::ptr_eq(&registry.get(id).expect("made"), &store));
+        assert_eq!(made.get(), 1);
     }
 
     #[test]

@@ -196,13 +196,7 @@ async fn remove_and_unqueue(app: &AppHandle, container: ContainerId) -> bool {
         return true;
     }
 
-    let storage = state.storage.clone();
-    let cookies = tokio::task::spawn_blocking(move || storage.delete_session_cookies(container));
-    match cookies.await {
-        Ok(Ok(())) => {}
-        Ok(Err(err)) => log::warn!("container {container}'s session cookies stay: {err}"),
-        Err(err) => log::warn!("deleting container {container}'s session cookies panicked: {err}"),
-    }
+    crate::data::cookies::snapshots::forget_snapshot(app, container).await;
     if let Err(err) = remove(app, container).await {
         log::warn!("container {container}'s data was not removed yet: {err}");
         return false;

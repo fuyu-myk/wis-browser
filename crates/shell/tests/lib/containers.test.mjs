@@ -7,6 +7,7 @@ import {
   containerEntries,
   containerMarks,
   containerOf,
+  containerOption,
   containerPointer,
   isPrivate,
   removalMessage,
@@ -148,4 +149,10 @@ test('removing a container says where its workspaces go and what is lost', () =>
     removalMessage([{ name: 'Home' }, { name: 'Work' }, { name: 'News' }]),
     'Home, Work and News move to Global. The container’s logins and site data are deleted.',
   )
+})
+
+test('a picker names a private container as private', () => {
+  assert.equal(containerOption(global), 'Global')
+  assert.equal(containerOption(own), 'Work')
+  assert.equal(containerOption({ ...own, name: 'Research', kind: 'private' }), 'Research (private)')
 })

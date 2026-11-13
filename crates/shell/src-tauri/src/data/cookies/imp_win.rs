@@ -1,6 +1,6 @@
-use super::{AppState, SiteDataKind};
+use super::{AppState, Jar, SiteDataKind};
 
-use std::sync::mpsc;
+use std::sync::{mpsc, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tauri::{AppHandle, Manager};
@@ -14,27 +14,69 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 };
 use webview2_com::{ClearBrowsingDataCompletedHandler, CoTaskMemPWSTR, GetCookiesCompletedHandler};
 use windows::core::{Interface, PCWSTR, PWSTR};
-use wis_core::WorkspaceId;
+use wis_core::ContainerId;
 
-/// A live tab webview of `workspace_id`, or `None` when the workspace
-/// has no live webview.
-async fn workspace_webview(
-    app: &AppHandle,
-    workspace_id: WorkspaceId,
-) -> Option<tauri::webview::Webview<tauri::Wry>> {
-    let state = app.state::<AppState>();
-    let labels: Vec<String> = {
-        let browser = state.browser.lock().await;
-        let ws = browser.workspaces.iter().find(|w| w.id == workspace_id)?;
-        ws.tab_order
-            .iter()
-            .map(|id| format!("tab-{}", id.as_uuid()))
-            .collect()
+/// A webview reaching a container's data; one opened for it closes when
+/// dropped.
+struct Reach {
+    webview: tauri::webview::Webview<tauri::Wry>,
+    opened: bool,
+}
+
+impl Drop for Reach {
+    fn drop(&mut self) {
+        if self.opened {
+            close(&self.webview);
+        }
+    }
+}
+
+/// The webview reaching `jar`'s data on its current route: a live tab, else
+/// for a saved container a hidden one opened on its folder. `None` when
+/// there is nothing to reach.
+async fn current(app: &AppHandle, jar: Jar) -> Result<Option<Reach>, String> {
+    let (Jar::Saved(container) | Jar::Private(container)) = jar;
+    let labels = super::tab_labels(
+        &app.state::<AppState>()
+            .webview_containers
+            .read()
+            .unwrap_or_else(PoisonError::into_inner),
+        container,
+        crate::canvas::page::is_canvas_tab,
+    );
+    let live = labels.iter().find_map(|label| app.get_webview(label));
+    if let Some(webview) = live {
+        return Ok(Some(Reach {
+            webview,
+            opened: false,
+        }));
+    }
+    match jar {
+        Jar::Private(_) => Ok(None),
+        Jar::Saved(id) => {
+            let proxied = proxied(app, id).await?;
+            folder_webview(app, id, proxied).await
+        }
+    }
+}
+
+/// The saved container's other route's folder: Tor and SOCKS keep theirs
+/// apart on Windows (`proxied_folder`).
+async fn other_route(app: &AppHandle, jar: Jar) -> Result<Option<Reach>, String> {
+    let Jar::Saved(id) = jar else {
+        return Ok(None);
     };
+    let proxied = proxied(app, id).await?;
+    folder_webview(app, id, !proxied).await
+}
 
-    labels
-        .iter()
-        .find_map(|label| app.webviews().get(label).cloned())
+async fn proxied(app: &AppHandle, container: ContainerId) -> Result<bool, String> {
+    let state = app.state::<AppState>();
+    let browser = state.browser.lock().await;
+    browser
+        .container(container)
+        .map(|c| c.upstream_proxy.is_some())
+        .map_err(|_| "the container is gone".to_string())
 }
 
 /// Await a UI-thread completion sent over `rx`, off the async runtime.
@@ -60,15 +102,12 @@ fn read_domain(cookie: &ICoreWebView2Cookie) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
-pub(super) async fn list(
-    app: &AppHandle,
-    workspace_id: WorkspaceId,
-) -> Result<Vec<String>, String> {
-    let Some(webview) = workspace_webview(app, workspace_id).await else {
+pub(super) async fn list(app: &AppHandle, jar: Jar) -> Result<Vec<String>, String> {
+    let Some(reach) = current(app, jar).await? else {
         return Ok(Vec::new());
     };
     let (tx, rx) = mpsc::channel::<Vec<String>>();
-    crate::platform::win_webview2::with_core_webview2(&webview, move |core| {
+    crate::platform::win_webview2::with_core_webview2(&reach.webview, move |core| {
         let started = (|| -> windows::core::Result<()> {
             let core2: ICoreWebView2_2 = core.cast()?;
             // SAFETY: on the UI thread via `with_core_webview2`.
@@ -104,24 +143,20 @@ pub(super) async fn list(
     });
 
     let mut domains = recv(rx, Duration::from_secs(10)).await.unwrap_or_default();
+    drop(reach);
     domains.sort();
     domains.dedup();
 
     Ok(domains)
 }
 
-pub(super) async fn delete(
-    app: &AppHandle,
-    workspace_id: WorkspaceId,
-    domain: String,
-) -> Result<(), String> {
+pub(super) async fn delete(app: &AppHandle, jar: Jar, domain: String) -> Result<(), String> {
     let target = domain.trim_start_matches('.').trim().to_ascii_lowercase();
-    if let Some(webview) = workspace_webview(app, workspace_id).await {
-        delete_cookies(&webview, target.clone()).await;
+    if let Some(reach) = current(app, jar).await? {
+        delete_cookies(&reach.webview, target.clone()).await;
     }
-    if let Some(other) = other_route_webview(app, workspace_id).await? {
-        delete_cookies(&other, target).await;
-        close(&other);
+    if let Some(other) = other_route(app, jar).await? {
+        delete_cookies(&other.webview, target).await;
     }
     Ok(())
 }
@@ -152,7 +187,15 @@ async fn delete_cookies(webview: &tauri::webview::Webview<tauri::Wry>, target: S
                     }
                 }
 
-                let _ = tx_done.send(());
+                let tx_applied = tx_done.clone();
+                let applied = GetCookiesCompletedHandler::create(Box::new(move |_, _| {
+                    let _ = tx_applied.send(());
+                    Ok(())
+                }));
+                // SAFETY: UI thread, inside the first read's completion.
+                if unsafe { manager_del.GetCookies(PCWSTR::null(), &applied) }.is_err() {
+                    let _ = tx_done.send(());
+                }
                 Ok(())
             }));
 
@@ -194,13 +237,10 @@ fn browsing_data_kinds(kinds: &[SiteDataKind]) -> COREWEBVIEW2_BROWSING_DATA_KIN
 
 pub(super) async fn clear(
     app: &AppHandle,
-    workspace_id: WorkspaceId,
+    jar: Jar,
     kinds: &[SiteDataKind],
     since_unix: Option<i64>,
 ) -> Result<(), String> {
-    let Some(webview) = workspace_webview(app, workspace_id).await else {
-        return Err("open a tab in this workspace to clear its data".to_string());
-    };
     let data_kinds = browsing_data_kinds(kinds);
     let range = since_unix.map(|secs| {
         let now = SystemTime::now()
@@ -209,11 +249,11 @@ pub(super) async fn clear(
         (secs as f64, now + RANGE_END_SLACK_SECS)
     });
 
-    clear_profile(&webview, data_kinds, range).await?;
-    if let Some(other) = other_route_webview(app, workspace_id).await? {
-        let cleared = clear_profile(&other, data_kinds, range).await;
-        close(&other);
-        cleared?;
+    if let Some(reach) = current(app, jar).await? {
+        clear_profile(&reach.webview, data_kinds, range).await?;
+    }
+    if let Some(other) = other_route(app, jar).await? {
+        clear_profile(&other.webview, data_kinds, range).await?;
     }
     Ok(())
 }
@@ -256,43 +296,38 @@ async fn clear_profile(
     }
 }
 
-/// A hidden webview in the workspace's other route's folder, for reaching its
-/// data: Tor and SOCKS keep theirs apart on Windows (`proxied_folder`). `None`
-/// for a private workspace or a folder never made.
-async fn other_route_webview(
+/// A hidden webview on the container's folder for a route, to reach its
+/// data with no tab open. `None` for a folder never made.
+async fn folder_webview(
     app: &AppHandle,
-    workspace_id: WorkspaceId,
-) -> Result<Option<tauri::webview::Webview<tauri::Wry>>, String> {
-    let state = app.state::<AppState>();
-    let (container_id, proxied) = {
-        let browser = state.browser.lock().await;
-        match browser.container_of(workspace_id) {
-            Ok(container) if !container.is_private() => {
-                (container.id, container.upstream_proxy.is_some())
-            }
-            _ => return Ok(None),
-        }
-    };
-    let dir = crate::commands::container_webview_data_dir(app, container_id, !proxied);
+    container: ContainerId,
+    proxied: bool,
+) -> Result<Option<Reach>, String> {
+    let dir = crate::commands::container_webview_data_dir(app, container, proxied);
     if !tokio::fs::try_exists(&dir).await.unwrap_or(false) {
         return Ok(None);
     }
 
-    let port = state.ensure_proxy_for(workspace_id).await.map_err(|err| {
-        log::warn!("site data: proxy for {workspace_id} unavailable: {err:?}");
-        "the other route's data could not be reached".to_string()
-    })?;
-    let window_label = state
+    let state = app.state::<AppState>();
+    let port = state
+        .ensure_container_proxy(container)
+        .await
+        .map_err(|err| {
+            log::warn!("site data: proxy for {container} unavailable: {err:?}");
+            "the container's data could not be reached".to_string()
+        })?;
+    let window_labels: Vec<String> = state
         .window_workspaces
         .lock()
-        .expect("window_workspaces poisoned")
+        .unwrap_or_else(PoisonError::into_inner)
+        .keys()
+        .cloned()
+        .collect();
+    let window = window_labels
         .iter()
-        .find(|(_, ws)| **ws == workspace_id)
-        .map(|(label, _)| label.clone());
-    let window = window_label
-        .and_then(|label| app.get_window(&label))
+        .find_map(|label| app.get_window(label))
         .or_else(|| app.windows().into_values().next())
-        .ok_or("no window to clear from")?;
+        .ok_or("no window to reach the data from")?;
 
     let label = format!("wis-clear-{}", uuid::Uuid::new_v4());
     let blank = "about:blank".parse().expect("about:blank is a valid URL");
@@ -310,9 +345,15 @@ async fn other_route_webview(
             tauri::LogicalPosition::new(-10_000.0, 0.0),
             tauri::LogicalSize::new(1.0, 1.0),
         )
-        .map_err(|err| format!("the other route's folder would not open: {err}"))?;
+        .map_err(|err| {
+            log::warn!("site data: {container}'s folder would not open: {err}");
+            "the container's data could not be reached".to_string()
+        })?;
     let _ = webview.hide();
-    Ok(Some(webview))
+    Ok(Some(Reach {
+        webview,
+        opened: true,
+    }))
 }
 
 fn close(webview: &tauri::webview::Webview<tauri::Wry>) {

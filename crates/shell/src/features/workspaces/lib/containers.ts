@@ -28,7 +28,7 @@ export const PRIVACY_DESCRIPTIONS: Record<PrivacyMode, string> = {
   permissive: 'Minimal automatic blocking: site-by-site control',
 }
 
-const names = (workspaces: ReadonlyArray<Pick<Workspace, 'name'>>): string =>
+export const workspaceNames = (workspaces: ReadonlyArray<Pick<Workspace, 'name'>>): string =>
   new Intl.ListFormat('en-GB', { type: 'conjunction' }).format(workspaces.map((w) => w.name))
 
 /** The container a workspace's pages run in. */
@@ -92,7 +92,7 @@ export function containerEntries(
 }
 
 export function usersLine(users: ReadonlyArray<Pick<Workspace, 'name'>>): string {
-  return users.length === 0 ? 'No workspace uses it' : `Used by ${names(users)}`
+  return users.length === 0 ? 'No workspace uses it' : `Used by ${workspaceNames(users)}`
 }
 
 export function routePhrase(proxy: UpstreamProxy | null): string {
@@ -107,13 +107,17 @@ export function containerPointer(
   aspect: 'protection' | 'network',
 ): string {
   const named =
-    others.length > 0 ? `${container.name}, shared with ${names(others)}` : container.name
+    others.length > 0 ? `${container.name}, shared with ${workspaceNames(others)}` : container.name
   if (aspect === 'protection') {
     const mode = PRIVACY_OPTIONS.find((o) => o.value === container.privacy_mode)?.label
     return `${named}. ${mode} protection.`
   }
   const lockdown = container.lockdown ? ', with Lockdown Mode on' : ''
   return `${named}. Routes ${routePhrase(container.upstream_proxy)}${lockdown}.`
+}
+
+export function containerOption(container: Pick<Container, 'name' | 'kind'>): string {
+  return container.kind === 'private' ? `${container.name} (private)` : container.name
 }
 
 export function containerMarks(container: Container): string[] {
@@ -130,5 +134,6 @@ export function containerMarks(container: Container): string[] {
 export function removalMessage(users: ReadonlyArray<Pick<Workspace, 'name'>>): string {
   if (users.length === 0) return 'Its logins and site data are deleted.'
   const verb = users.length === 1 ? 'moves' : 'move'
-  return `${names(users)} ${verb} to Global. The container’s logins and site data are deleted.`
+  const moved = `${workspaceNames(users)} ${verb} to Global.`
+  return `${moved} The container’s logins and site data are deleted.`
 }

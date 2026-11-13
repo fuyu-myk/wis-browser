@@ -402,12 +402,7 @@ pub async fn delete_container(
     #[cfg(target_os = "macos")]
     crate::extensions::forget_container(&app, id);
 
-    let storage = state.storage.clone();
-    match tokio::task::spawn_blocking(move || storage.delete_session_cookies(id)).await {
-        Ok(Ok(())) => {}
-        Ok(Err(err)) => log::warn!("container {id}'s session cookies were not deleted: {err}"),
-        Err(err) => log::warn!("deleting container {id}'s session cookies panicked: {err}"),
-    }
+    crate::data::cookies::snapshots::forget_snapshot(&app, id).await;
     crate::data::container_data::remove_soon(&app, id, held);
     log::info!(
         "container {id} deleted; {} workspaces moved to Global",

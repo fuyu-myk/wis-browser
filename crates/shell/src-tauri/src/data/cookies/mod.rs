@@ -1,18 +1,15 @@
-//! Cookies & site-data management via WebKit's `WKWebsiteDataStore`.
+//! Cookies & site-data management, per container.
 //!
-//! Each saved container has its own persistent data store, keyed by the
-//! container's id (see [`crate::data::site_store`]). A workspace's site data is
-//! its container's, reached with `+[WKWebsiteDataStore dataStoreForIdentifier:]`
-//! so cookies/cache/local-storage can be wiped without needing a live webview.
-//!
-//! The WebKit data-store APIs are asynchronous (completion handlers) and must
-//! run on the main thread, so each command hops onto the main thread, kicks off
-//! the work, and bridges the completion block back to the awaiting command
-//! through a oneshot channel.
+//! A saved container's data lives in its persistent store, keyed by the
+//! container's id (see [`crate::data::site_store`]); a private container's in
+//! an in-memory store while it has one. On macOS the store is reached with
+//! `+[WKWebsiteDataStore dataStoreForIdentifier:]`, so cookies, cache and local
+//! storage can be wiped without a live webview (`imp_mac`); Windows goes
+//! through a WebView2 profile (`imp_win`).
 
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
-use wis_core::{WisError, WisResult, WorkspaceId};
+use wis_core::{ContainerId, WisError, WisResult};
 
 use crate::state::AppState;
 
@@ -29,84 +26,145 @@ pub struct SessionCookie {
 }
 
 /// One stored-site entry: a domain (WebKit data-record display name) holding
-/// cookies and/or other site data in a workspace's store.
+/// cookies and/or other site data in a container's store.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct SiteDataEntry {
     pub domain: String,
 }
 
+/// Where a container's site data lives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Jar {
+    /// A saved container's persistent store.
+    Saved(ContainerId),
+    /// A private container's in-memory store, while it has one.
+    Private(ContainerId),
+}
+
+fn jar_in(browser: &wis_core::BrowserState, container: ContainerId) -> WisResult<Jar> {
+    let container = browser.container(container)?;
+    Ok(if container.is_private() {
+        Jar::Private(container.id)
+    } else {
+        Jar::Saved(container.id)
+    })
+}
+
+async fn jar_of(app: &AppHandle, container: ContainerId) -> WisResult<Jar> {
+    use tauri::Manager;
+    let state = app.state::<AppState>();
+    let browser = state.browser.lock().await;
+    jar_in(&browser, container)
+}
+
+/// The container's tab labels, sorted, canvas tabs aside: those keep a store
+/// of their own.
+#[cfg(any(target_os = "macos", windows, test))]
+fn tab_labels(
+    registry: &std::collections::HashMap<String, ContainerId>,
+    container: ContainerId,
+    is_canvas: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let mut labels: Vec<String> = registry
+        .iter()
+        .filter(|(label, owner)| {
+            **owner == container && label.starts_with("tab-") && !is_canvas(label)
+        })
+        .map(|(label, _)| label.clone())
+        .collect();
+    labels.sort();
+    labels
+}
+
+/// Whether a cookie set for `domain` belongs to `site`, either the site
+/// itself or one of its subdomains.
+#[cfg(any(target_os = "macos", test))]
+fn belongs_to(domain: &str, site: &str) -> bool {
+    let domain = domain.trim_start_matches('.').to_ascii_lowercase();
+    let site = site.trim_start_matches('.').to_ascii_lowercase();
+    !site.is_empty()
+        && (domain == site
+            || domain
+                .strip_suffix(site.as_str())
+                .is_some_and(|rest| rest.ends_with('.')))
+}
+
+/// `records` without `site`'s cookies.
+#[cfg(any(target_os = "macos", test))]
+fn without_site(records: Vec<SessionCookie>, site: &str) -> Vec<SessionCookie> {
+    records
+        .into_iter()
+        .filter(|record| !belongs_to(&record.domain, site))
+        .collect()
+}
+
 /// List the domains that have stored site data (cookies, cache, storage) in a
-/// workspace's persistent store, sorted alphabetically. Private workspaces have
-/// no persistent store, so this is empty for them.
+/// container's store, sorted alphabetically.
 #[tauri::command]
 pub async fn list_site_data(
     app: AppHandle,
-    workspace_id: WorkspaceId,
+    container_id: ContainerId,
 ) -> WisResult<Vec<SiteDataEntry>> {
+    let jar = jar_of(&app, container_id).await?;
+
     #[cfg(target_os = "macos")]
-    {
-        let Some(bytes) = store_of(&app, workspace_id).await? else {
-            return Ok(Vec::new());
-        };
-        let domains = list_site_data_mac(&app, bytes)
-            .await
-            .map_err(|message| WisError::InvalidInput { message })?;
-        Ok(domains
-            .into_iter()
-            .map(|domain| SiteDataEntry { domain })
-            .collect())
-    }
+    let domains = imp_mac::list(&app, jar).await;
 
     // WebView2 has no by-domain site-data enumeration like `WKWebsiteDataStore`,
     // so Windows lists the cookie domains; cache/storage are wiped wholesale by
     // `clear_site_data`.
     #[cfg(windows)]
-    {
-        let domains = imp_win::list(&app, workspace_id)
-            .await
-            .map_err(|message| WisError::InvalidInput { message })?;
-        Ok(domains
-            .into_iter()
-            .map(|domain| SiteDataEntry { domain })
-            .collect())
-    }
+    let domains = imp_win::list(&app, jar).await;
 
     #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        let _ = (app, workspace_id);
+    let domains: Result<Vec<String>, String> = {
+        let _ = (app, jar);
         Ok(Vec::new())
-    }
+    };
+
+    let domains = domains.map_err(|message| WisError::InvalidInput { message })?;
+    Ok(domains
+        .into_iter()
+        .map(|domain| SiteDataEntry { domain })
+        .collect())
 }
 
 /// Remove all stored site data (cookies, cache, storage) for a single `domain`
-/// in a workspace's store.
+/// in a container's store.
 #[tauri::command]
 pub async fn delete_site_data(
     app: AppHandle,
-    workspace_id: WorkspaceId,
+    container_id: ContainerId,
     domain: String,
 ) -> WisResult<()> {
+    let jar = jar_of(&app, container_id).await?;
+
     #[cfg(target_os = "macos")]
-    if let Some(bytes) = store_of(&app, workspace_id).await? {
-        delete_site_data_mac(&app, bytes, domain)
-            .await
-            .map_err(|message| WisError::InvalidInput { message })?;
+    {
+        match jar {
+            Jar::Saved(id) => {
+                let delete = || imp_mac::delete(&app, jar, domain.clone());
+                snapshots::deleting_site(&app, id, &domain, delete).await
+            }
+            Jar::Private(_) => imp_mac::delete(&app, jar, domain).await,
+        }
+        .map_err(|message| WisError::InvalidInput { message })?;
     }
 
     #[cfg(windows)]
     {
-        imp_win::delete(&app, workspace_id, domain)
+        imp_win::delete(&app, jar, domain)
             .await
             .map_err(|message| WisError::InvalidInput { message })?;
     }
 
     #[cfg(not(any(target_os = "macos", windows)))]
-    let _ = (app, workspace_id, domain);
+    let _ = (app, jar, domain);
 
     Ok(())
 }
 
-/// One separable slice of a workspace's website data.
+/// One separable slice of a container's website data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SiteDataKind {
@@ -160,14 +218,13 @@ fn website_data_types(kinds: &[SiteDataKind]) -> Option<Vec<&'static str>> {
     Some(names)
 }
 
-/// Wipe the given kinds of website data from a workspace's persistent store.
+/// Wipe the given kinds of website data from a container's store.
 /// `since_unix` (seconds) keeps records last changed before that instant;
-/// `None` wipes all time. Private workspaces keep no persistent
-/// data, so nothing is cleared for them.
+/// `None` wipes all time.
 #[tauri::command]
 pub async fn clear_site_data(
     app: AppHandle,
-    workspace_id: WorkspaceId,
+    container_id: ContainerId,
     kinds: Vec<SiteDataKind>,
     since_unix: Option<i64>,
 ) -> WisResult<()> {
@@ -177,88 +234,34 @@ pub async fn clear_site_data(
         });
     }
 
-    let since_unix =
-        wis_core::clear_since(since_unix, chrono::Utc::now())?.map(|at| at.timestamp());
+    let since = wis_core::clear_since(since_unix, chrono::Utc::now())?;
+    let since_unix = since.map(|at| at.timestamp());
+    let jar = jar_of(&app, container_id).await?;
 
     #[cfg(target_os = "macos")]
-    if let Some(bytes) = store_of(&app, workspace_id).await? {
-        clear_site_data_mac(&app, bytes, website_data_types(&kinds), since_unix)
-            .await
-            .map_err(|message| WisError::InvalidInput { message })?;
+    {
+        let types = website_data_types(&kinds);
+        match jar {
+            Jar::Saved(id) if kinds.contains(&SiteDataKind::Cookies) => {
+                let clear = || imp_mac::clear(&app, jar, types, since_unix);
+                snapshots::clearing_cookies(&app, id, since, clear).await
+            }
+            _ => imp_mac::clear(&app, jar, types, since_unix).await,
+        }
+        .map_err(|message| WisError::InvalidInput { message })?;
     }
 
     #[cfg(windows)]
     {
-        imp_win::clear(&app, workspace_id, &kinds, since_unix)
+        imp_win::clear(&app, jar, &kinds, since_unix)
             .await
             .map_err(|message| WisError::InvalidInput { message })?;
     }
 
     #[cfg(not(any(target_os = "macos", windows)))]
-    let _ = (app, workspace_id, since_unix);
+    let _ = (app, jar, since_unix);
 
     Ok(())
-}
-
-#[cfg(target_os = "macos")]
-async fn clear_site_data_mac(
-    app: &AppHandle,
-    uuid_bytes: [u8; 16],
-    types: Option<Vec<&'static str>>,
-    since_unix: Option<i64>,
-) -> Result<(), String> {
-    use block2::RcBlock;
-    use objc2::runtime::AnyObject;
-    use objc2::{class, msg_send};
-    use std::sync::Mutex;
-
-    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-    let tx = Mutex::new(Some(tx));
-
-    app.run_on_main_thread(move || unsafe {
-        // NSUUID from the container store's 16 identifier bytes.
-        let uuid: *mut AnyObject = msg_send![class!(NSUUID), alloc];
-        let uuid: *mut AnyObject = msg_send![uuid, initWithUUIDBytes: uuid_bytes.as_ptr()];
-
-        let store: *mut AnyObject =
-            msg_send![class!(WKWebsiteDataStore), dataStoreForIdentifier: uuid];
-        let types: *mut AnyObject = match &types {
-            None => msg_send![class!(WKWebsiteDataStore), allWebsiteDataTypes],
-            Some(names) => {
-                let set: *mut AnyObject =
-                    msg_send![class!(NSMutableSet), setWithCapacity: names.len()];
-                for name in names {
-                    let _: () = msg_send![set, addObject: ns_string_new(name)];
-                }
-                set
-            }
-        };
-        let since: *mut AnyObject = match since_unix {
-            None => msg_send![class!(NSDate), distantPast],
-            Some(secs) => msg_send![class!(NSDate), dateWithTimeIntervalSince1970: secs as f64],
-        };
-
-        // Completion handler signals the awaiting task. WebKit Block_copy's the
-        // block, so it outlives this closure.
-        let handler = RcBlock::new(move || {
-            if let Ok(mut guard) = tx.lock() {
-                if let Some(tx) = guard.take() {
-                    let _ = tx.send(());
-                }
-            }
-        });
-
-        let _: () = msg_send![
-            store,
-            removeDataOfTypes: types,
-            modifiedSince: since,
-            completionHandler: &*handler,
-        ];
-    })
-    .map_err(|err| format!("run_on_main_thread: {err}"))?;
-
-    rx.await
-        .map_err(|_| "site-data clear completion dropped".to_string())
 }
 
 /// Read an `NSString*` (or null) into an owned Rust `String`.
@@ -277,131 +280,6 @@ unsafe fn ns_string(ptr: *mut objc2::runtime::AnyObject) -> String {
     std::ffi::CStr::from_ptr(utf8)
         .to_string_lossy()
         .into_owned()
-}
-
-#[cfg(target_os = "macos")]
-async fn list_site_data_mac(app: &AppHandle, uuid_bytes: [u8; 16]) -> Result<Vec<String>, String> {
-    use block2::RcBlock;
-    use objc2::runtime::AnyObject;
-    use objc2::{class, msg_send};
-    use std::sync::Mutex;
-
-    let (tx, rx) = tokio::sync::oneshot::channel::<Vec<String>>();
-    let tx = Mutex::new(Some(tx));
-
-    app.run_on_main_thread(move || unsafe {
-        let uuid: *mut AnyObject = msg_send![class!(NSUUID), alloc];
-        let uuid: *mut AnyObject = msg_send![uuid, initWithUUIDBytes: uuid_bytes.as_ptr()];
-        let store: *mut AnyObject =
-            msg_send![class!(WKWebsiteDataStore), dataStoreForIdentifier: uuid];
-        let _: () = msg_send![uuid, release];
-        let _: *mut AnyObject = msg_send![store, retain];
-        let types: *mut AnyObject = msg_send![class!(WKWebsiteDataStore), allWebsiteDataTypes];
-
-        let handler = RcBlock::new(move |records: *mut AnyObject| {
-            let mut out: Vec<String> = Vec::new();
-            if !records.is_null() {
-                let count: usize = msg_send![records, count];
-                for i in 0..count {
-                    let rec: *mut AnyObject = msg_send![records, objectAtIndex: i];
-                    let name: *mut AnyObject = msg_send![rec, displayName];
-                    let s = ns_string(name);
-                    if !s.is_empty() {
-                        out.push(s);
-                    }
-                }
-            }
-
-            out.sort();
-            out.dedup();
-
-            let _: () = msg_send![store, release];
-            if let Ok(mut guard) = tx.lock() {
-                if let Some(tx) = guard.take() {
-                    let _ = tx.send(out);
-                }
-            }
-        });
-
-        let _: () = msg_send![store, fetchDataRecordsOfTypes: types, completionHandler: &*handler];
-    })
-    .map_err(|err| format!("run_on_main_thread: {err}"))?;
-
-    rx.await
-        .map_err(|_| "site-data list completion dropped".to_string())
-}
-
-#[cfg(target_os = "macos")]
-async fn delete_site_data_mac(
-    app: &AppHandle,
-    uuid_bytes: [u8; 16],
-    domain: String,
-) -> Result<(), String> {
-    use block2::RcBlock;
-    use objc2::runtime::AnyObject;
-    use objc2::{class, msg_send};
-    use std::sync::Mutex;
-
-    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-    let tx = Mutex::new(Some(tx));
-
-    app.run_on_main_thread(move || unsafe {
-        let uuid: *mut AnyObject = msg_send![class!(NSUUID), alloc];
-        let uuid: *mut AnyObject = msg_send![uuid, initWithUUIDBytes: uuid_bytes.as_ptr()];
-        let store: *mut AnyObject =
-            msg_send![class!(WKWebsiteDataStore), dataStoreForIdentifier: uuid];
-        let _: () = msg_send![uuid, release];
-        let _: *mut AnyObject = msg_send![store, retain];
-        let types: *mut AnyObject = msg_send![class!(WKWebsiteDataStore), allWebsiteDataTypes];
-
-        let tx = std::rc::Rc::new(tx);
-
-        let fetch_handler = {
-            let tx = tx.clone();
-            RcBlock::new(move |records: *mut AnyObject| {
-                let to_remove: *mut AnyObject = msg_send![class!(NSMutableArray), array];
-                if !records.is_null() {
-                    let count: usize = msg_send![records, count];
-                    for i in 0..count {
-                        let rec: *mut AnyObject = msg_send![records, objectAtIndex: i];
-                        let name: *mut AnyObject = msg_send![rec, displayName];
-
-                        if ns_string(name) == domain {
-                            let _: () = msg_send![to_remove, addObject: rec];
-                        }
-                    }
-                }
-
-                let remove_handler = {
-                    let tx = tx.clone();
-                    RcBlock::new(move || {
-                        let _: () = msg_send![store, release];
-                        if let Ok(mut guard) = tx.lock() {
-                            if let Some(tx) = guard.take() {
-                                let _ = tx.send(());
-                            }
-                        }
-                    })
-                };
-
-                let rm_types: *mut AnyObject =
-                    msg_send![class!(WKWebsiteDataStore), allWebsiteDataTypes];
-                let _: () = msg_send![
-                    store,
-                    removeDataOfTypes: rm_types,
-                    forDataRecords: to_remove,
-                    completionHandler: &*remove_handler,
-                ];
-            })
-        };
-
-        let _: () =
-            msg_send![store, fetchDataRecordsOfTypes: types, completionHandler: &*fetch_handler];
-    })
-    .map_err(|err| format!("run_on_main_thread: {err}"))?;
-
-    rx.await
-        .map_err(|_| "site-data delete completion dropped".to_string())
 }
 
 // ---------------------------------------------------------------------------
@@ -433,22 +311,6 @@ pub async fn purge_persisted_sessions(app: &AppHandle, all: bool) {
     let storage = app.state::<AppState>().storage.clone();
     let max_age = if all { 0 } else { SESSION_COOKIE_TTL_DAYS };
     let _ = tokio::task::spawn_blocking(move || storage.purge_stale_session_cookies(max_age)).await;
-}
-
-/// The persistent store of the workspace's container; none for a private
-/// one, whose data lives in memory.
-#[cfg(target_os = "macos")]
-async fn store_of(app: &AppHandle, workspace_id: WorkspaceId) -> WisResult<Option<[u8; 16]>> {
-    use tauri::Manager;
-    let state = app.state::<AppState>();
-    let browser = state.browser.lock().await;
-    Ok(stored_jar(browser.container_of(workspace_id)?))
-}
-
-/// The identity of a container's stored jar; a private container has none.
-#[cfg(any(target_os = "macos", test))]
-fn stored_jar(container: &wis_core::Container) -> Option<[u8; 16]> {
-    (!container.is_private()).then(|| crate::data::site_store::store_identity(container.id))
 }
 
 /// On-disk sealed form: the AEAD nonce + ciphertext (each a byte array in JSON).
@@ -528,7 +390,7 @@ async fn snapshot_session_cookies_mac(
     use objc2::{class, msg_send};
     use std::sync::Mutex;
 
-    let (tx, rx) = tokio::sync::oneshot::channel::<Vec<SessionCookie>>();
+    let (tx, rx) = tokio::sync::oneshot::channel::<Option<Vec<SessionCookie>>>();
     let tx = Mutex::new(Some(tx));
 
     app.run_on_main_thread(move || unsafe {
@@ -542,7 +404,17 @@ async fn snapshot_session_cookies_mac(
 
         let handler = RcBlock::new(move |cookies: *mut AnyObject| {
             let mut out: Vec<SessionCookie> = Vec::new();
-            if !cookies.is_null() {
+            if cookies.is_null() {
+                let _: () = msg_send![store, release];
+                if let Ok(mut guard) = tx.lock() {
+                    if let Some(tx) = guard.take() {
+                        let _ = tx.send(None);
+                    }
+                }
+                return;
+            }
+
+            {
                 let count: usize = msg_send![cookies, count];
                 for i in 0..count {
                     let c: *mut AnyObject = msg_send![cookies, objectAtIndex: i];
@@ -572,7 +444,7 @@ async fn snapshot_session_cookies_mac(
             let _: () = msg_send![store, release];
             if let Ok(mut guard) = tx.lock() {
                 if let Some(tx) = guard.take() {
-                    let _ = tx.send(out);
+                    let _ = tx.send(Some(out));
                 }
             }
         });
@@ -582,7 +454,8 @@ async fn snapshot_session_cookies_mac(
     .map_err(|err| format!("run_on_main_thread: {err}"))?;
 
     rx.await
-        .map_err(|_| "session-cookie snapshot completion dropped".to_string())
+        .map_err(|_| "session-cookie snapshot completion dropped".to_string())?
+        .ok_or_else(|| "WebKit gave no cookie list".to_string())
 }
 
 #[cfg(target_os = "macos")]
@@ -667,7 +540,9 @@ async fn restore_session_cookies_mac(
         .map_err(|_| "session-cookie restore completion dropped".to_string())
 }
 
-/// Windows site-data via WebView2. All of a workspace's tabs share one profile;
+#[cfg(target_os = "macos")]
+mod imp_mac;
+/// Windows site-data via WebView2. All of a container's tabs share one profile;
 /// cookies are enumerated through the `ICoreWebView2CookieManager`, and a
 /// clear goes through the profile's `ClearBrowsingData` (all time) or
 /// `ClearBrowsingDataInTimeRange`, scoped to the asked-for data kinds. Each
@@ -684,16 +559,77 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_saved_container_has_a_stored_jar() {
-        use wis_core::{Container, PrivacyMode};
-        let workspace = WorkspaceId::new();
-        let saved = Container::own(workspace, "Work", false, PrivacyMode::Balanced);
+    fn a_saved_container_keeps_its_data_on_disk_and_a_private_one_in_memory() {
+        use wis_core::AccentColor;
+        let (state, private) = wis_core::BrowserState::new_with_defaults()
+            .with_new_private_workspace("Research".into(), AccentColor::Mint);
+
         assert_eq!(
-            stored_jar(&saved),
-            Some(crate::data::site_store::store_identity(saved.id))
+            jar_in(&state, wis_core::GLOBAL_CONTAINER_ID).expect("Global"),
+            Jar::Saved(wis_core::GLOBAL_CONTAINER_ID)
         );
-        let private = Container::own(workspace, "Private", true, PrivacyMode::Balanced);
-        assert_eq!(stored_jar(&private), None);
+        assert_eq!(
+            jar_in(&state, private.container_id).expect("private"),
+            Jar::Private(private.container_id)
+        );
+    }
+
+    #[test]
+    fn an_unknown_container_is_refused() {
+        let state = wis_core::BrowserState::new_with_defaults();
+        assert!(matches!(
+            jar_in(&state, wis_core::ContainerId::new()),
+            Err(WisError::ContainerNotFound { .. })
+        ));
+    }
+
+    #[test]
+    fn only_the_container_s_web_tabs_reach_its_profile() {
+        let mine = ContainerId::new();
+        let registry = std::collections::HashMap::from([
+            ("tab-b".to_string(), mine),
+            ("tab-a".to_string(), mine),
+            ("tab-canvas".to_string(), mine),
+            ("peek-page".to_string(), mine),
+            ("tab-other".to_string(), ContainerId::new()),
+        ]);
+
+        assert_eq!(
+            tab_labels(&registry, mine, |label| label == "tab-canvas"),
+            ["tab-a", "tab-b"]
+        );
+    }
+
+    #[test]
+    fn deleting_a_site_takes_its_subdomains_cookies_and_no_one_else_s() {
+        let cookie = |domain: &str| SessionCookie {
+            name: "sid".into(),
+            value: "v".into(),
+            domain: domain.into(),
+            path: "/".into(),
+            secure: true,
+        };
+        let records = vec![
+            cookie("example.com"),
+            cookie(".accounts.Example.com"),
+            cookie("notexample.com"),
+            cookie("example.com.evil.net"),
+            cookie("other.org"),
+        ];
+
+        let kept: Vec<String> = without_site(records.clone(), "example.com")
+            .into_iter()
+            .map(|c| c.domain)
+            .collect();
+        assert_eq!(
+            kept,
+            ["notexample.com", "example.com.evil.net", "other.org"]
+        );
+        assert_eq!(
+            without_site(records, "").len(),
+            5,
+            "an empty site takes nothing"
+        );
     }
 
     #[test]
