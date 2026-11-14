@@ -471,12 +471,14 @@ async fn reopen_entry(
 }
 
 /// Detach a tab into a brand-new workspace shown in its own OS window. One workspace
-/// per window, so the tab leaves its current workspace; its live session (history/scroll/forms)
-/// is carried across via the captured interaction state and restored when the new
-/// window builds the tab's webview. The new workspace shares the tab's
-/// container; a tab from a private workspace detaches into a new *private*
-/// window, so its content is never persisted. `name`/`accent`
-/// seed the new workspace (the chrome picks the next free accent).
+/// per window, so the tab leaves its current workspace. The new workspace
+/// shares the tab's container, so the tab itself moves and the new window
+/// takes over its live page. A tab from a private workspace detaches into a
+/// new *private* window, so its content is never persisted; it and a canvas
+/// tab are recreated there, with their live session (history/scroll/forms)
+/// carried across via the captured interaction state and restored when the
+/// new window builds the tab's webview. `name`/`accent` seed the new
+/// workspace (the chrome picks the next free accent).
 #[tauri::command]
 pub async fn move_tab_to_new_window(
     app: AppHandle,
@@ -485,12 +487,47 @@ pub async fn move_tab_to_new_window(
     name: String,
     accent: AccentColor,
 ) -> WisResult<()> {
-    let captured = crate::tabs::interaction_state::read_async(
-        app.webviews()
-            .get(&format!("tab-{}", tab_id.as_uuid()))
-            .cloned(),
-    )
-    .await;
+    let label = format!("tab-{}", tab_id.as_uuid());
+    let live = {
+        let browser = state.browser.lock().await;
+        let tab = browser.tab(tab_id)?;
+        !crate::canvas::page::is_canvas_url(&tab.url) && !browser.is_private(tab.workspace_id)?
+    };
+    if live {
+        let (from, new_ws_id) = mutate(&app, &state, |s| {
+            let from = s.tab(tab_id)?.workspace_id;
+            let (s, ws) = s.with_new_workspace_from(name, accent, from);
+            let s = s.with_tab_moved_within_container(tab_id, ws.id)?;
+            Ok((s, (from, ws.id)))
+        })
+        .await?;
+        #[cfg(target_os = "macos")]
+        crate::extensions::tab_moved(&app, label.clone(), new_ws_id);
+        let Err(err) = crate::chrome::multi_window::spawn_window(&app, &state, new_ws_id).await
+        else {
+            return Ok(());
+        };
+        match mutate_unit(&app, &state, |s| {
+            s.with_tab_moved_within_container(tab_id, from)
+        })
+        .await
+        {
+            Ok(()) => {
+                #[cfg(target_os = "macos")]
+                crate::extensions::tab_moved(&app, label, from);
+            }
+            Err(back) => {
+                log::warn!("move_tab_to_new_window: moving {tab_id} back failed: {back:?}")
+            }
+        }
+        if let Err(back) = crate::commands::remove_workspace(&app, &state, new_ws_id).await {
+            log::warn!("move_tab_to_new_window: removing {new_ws_id} failed: {back:?}");
+        }
+        return Err(err);
+    }
+
+    let captured =
+        crate::tabs::interaction_state::read_async(app.webviews().get(&label).cloned()).await;
 
     // New workspace + the detached tab, with the source tab removed, atomically.
     let (new_ws_id, new_tab_id) = mutate(&app, &state, |s| {

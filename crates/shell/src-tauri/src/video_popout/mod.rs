@@ -83,6 +83,12 @@ const EXIT_EVAL: &str = "window.__wisPopoutExit && window.__wisPopoutExit();";
 /// re-kicks playback page-side after each move, unless the pause was the
 /// user's own (X button, click-pause).
 const RESUME_EVAL: &str = "window.__wisPopoutResume && window.__wisPopoutResume();";
+/// Note what was playing before moving to another window.
+#[cfg(target_os = "macos")]
+const MOVE_MARK_EVAL: &str = "window.__wisMoveMark && window.__wisMoveMark();";
+/// Resume playback after a move.
+#[cfg(target_os = "macos")]
+const MOVE_RESUME_EVAL: &str = "window.__wisMoveResume && window.__wisMoveResume();";
 
 /// Popout bookkeeping on [`AppState`]. `pending` bridges the enter handshake
 /// (open command issued, page not yet confirmed); `active` is the live
@@ -163,7 +169,11 @@ pub async fn open_video_popout(
             if prev == label {
                 return Ok(());
             }
-            imp::close_and_notify(&app, &prev, true);
+            let closing = app.clone();
+            crate::tabs::handover::on_main(&app, move || {
+                imp::close_and_notify(&closing, &prev, true)
+            })
+            .await?;
         }
 
         {
@@ -237,7 +247,9 @@ pub async fn close_video_popout(
             }
         }
 
-        imp::close_and_notify(&app, &label, true);
+        let closing = app.clone();
+        crate::tabs::handover::on_main(&app, move || imp::close_and_notify(&closing, &label, true))
+            .await?;
     }
 
     // WebView2: leave the engine's native Picture-in-Picture window.
@@ -264,6 +276,22 @@ pub fn origin_of(app: &AppHandle, label: &str) -> Option<String> {
         .as_ref()
         .filter(|a| a.label == label)
         .map(|a| a.origin_window.clone())
+}
+
+/// Notes the media playing in a tab's page before it moves to another window.
+#[cfg(target_os = "macos")]
+pub(crate) fn mark_media(webview: &tauri::Webview) {
+    if let Err(err) = crate::platform::content_world::eval(webview, MOVE_MARK_EVAL) {
+        log::debug!("marking {}'s media failed: {err}", webview.label());
+    }
+}
+
+/// Plays what [`mark_media`] noted again, once the move is done.
+#[cfg(target_os = "macos")]
+pub(crate) fn resume_media(webview: &tauri::Webview) {
+    if let Err(err) = crate::platform::content_world::eval(webview, MOVE_RESUME_EVAL) {
+        log::debug!("resuming {}'s media failed: {err}", webview.label());
+    }
 }
 
 /// Folds `label`'s tab back in, or stops it from popping out, as its webview

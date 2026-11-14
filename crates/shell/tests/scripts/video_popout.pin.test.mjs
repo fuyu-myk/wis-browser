@@ -234,6 +234,19 @@ describe('resuming after a window move', () => {
     assert.equal(v.plays, 1)
   })
 
+  test('a pause after the kicked video plays again is the user’s and stands', () => {
+    const p = playing()
+    const [v] = p.videos
+    p.enter()
+    v.paused = true
+    p.resume()
+    assert.equal(v.plays, 1)
+    p.clock.advance(200)
+    v.paused = true
+    p.clock.advance(1000)
+    assert.equal(v.plays, 1)
+  })
+
   test('a resume is used once', () => {
     const p = playing()
     const [v] = p.videos

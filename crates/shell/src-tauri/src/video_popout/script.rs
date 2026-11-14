@@ -432,24 +432,51 @@ pub(super) const POPOUT_JS: &str = r#"(function () {
     teardown(null);
   };
 
-  // Moving the webview between windows pauses media engine-side; the shell
-  // calls this after each move to kick a video that was playing back into
-  // playback. The pause can land a beat after the move, so it retries over
-  // a short window; a user-intended pause (X, click) is never overridden.
-  window.__wisPopoutResume = function () {
-    var v = resumeTarget;
-    resumeTarget = null;
-    if (!v) return;
+  // Moving the webview between windows pauses media engine-side. The pause
+  // can land a beat after the move, so a kick retries over a short window.
+  // Media seen playing again after a kick is done with.
+  function kickBack(media, stopped) {
     var deadline = Date.now() + 1200;
+    var kicked = [];
+    var done = [];
     function kick() {
-      if (!v.isConnected || v.ended || userPaused) return;
-      if (v.paused) {
-        var p = v.play();
+      if (stopped()) return;
+      for (var i = 0; i < media.length; i++) {
+        var m = media[i];
+        if (done[i] || !m.isConnected || m.ended) continue;
+        if (!m.paused) {
+          done[i] = kicked[i];
+          continue;
+        }
+        kicked[i] = true;
+        var p = m.play();
         if (p && p.catch) p.catch(function () {});
       }
       if (Date.now() < deadline) setTimeout(kick, 200);
     }
     kick();
+  }
+
+  // The shell calls this after each popout move to kick a video that was
+  // playing back into playback.
+  window.__wisPopoutResume = function () {
+    var v = resumeTarget;
+    resumeTarget = null;
+    if (v) kickBack([v], function () { return userPaused; });
+  };
+
+  var moving = [];
+  window.__wisMoveMark = function () {
+    moving = [];
+    var media = document.querySelectorAll('video, audio');
+    for (var i = 0; i < media.length; i++) {
+      if (!media[i].paused && !media[i].ended) moving.push(media[i]);
+    }
+  };
+  window.__wisMoveResume = function () {
+    var media = moving;
+    moving = [];
+    kickBack(media, function () { return false; });
   };
 
   window.__wisPopoutHover = function (on) {

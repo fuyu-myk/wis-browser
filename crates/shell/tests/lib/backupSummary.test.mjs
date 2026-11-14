@@ -79,8 +79,8 @@ test('a Global that kept its own says so before the held question', () => {
   })
   assert.equal(
     restoreMessage(kept),
-    'Restored 1 workspace. Workspaces from the backup’s Global joined yours, which keeps its ' +
-      'own route and protection. Saved passwords, addresses and cards were left out: set up ' +
+    'Restored 1 workspace. Workspaces from the backup’s Global container joined yours, keeping ' +
+      'their own route and protection. Saved passwords, addresses and cards were left out: set up ' +
       'your vault under Vault, then restore again. Some canvas images could not be restored. ' +
       'Choose below whether to restore the rest.',
   )

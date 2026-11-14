@@ -11,6 +11,8 @@ export const NATIVE = {
   enter: rustLiteral('video_popout/mod.rs', '__wisPopoutEnter('),
   exit: rustLiteral('video_popout/mod.rs', '__wisPopoutExit('),
   resume: rustLiteral('video_popout/mod.rs', '__wisPopoutResume('),
+  moveMark: rustLiteral('video_popout/mod.rs', '__wisMoveMark('),
+  moveResume: rustLiteral('video_popout/mod.rs', '__wisMoveResume('),
   enterPip: rustLiteral('video_popout/mod.rs', '__wisEnterPip('),
   menuEnter: rustLiteral('video_popout/mod.rs', '__wisPopoutAdoptMenu('),
   exitPip: rustLiteral('video_popout/mod.rs', '__wisExitPip('),
@@ -135,7 +137,7 @@ function makeNode(page, tag) {
   return node
 }
 
-function makeVideo(page, spec) {
+function makeMedia(page, spec, tag = 'video') {
   const {
     playing = false,
     muted = false,
@@ -150,7 +152,7 @@ function makeVideo(page, spec) {
     currentTime = 0,
     volume = 1,
   } = spec
-  const v = makeNode(page, 'video')
+  const v = makeNode(page, tag)
   let time = currentTime
   Object.assign(v, {
     paused: !playing,
@@ -279,8 +281,9 @@ export function loadPopout({ videos = [{}], pip = false, subframe = false, chann
     createElement: (tag) => makeNode(page, tag),
     createElementNS: (ns, tag) => Object.assign(makeNode(page, tag), { namespaceURI: ns }),
     querySelectorAll(selector) {
-      if (selector !== 'video') throw new Error(`unexpected selector ${selector}`)
-      return walk(root).filter((n) => n.tagName === 'VIDEO')
+      const tags = { video: ['VIDEO'], 'video, audio': ['VIDEO', 'AUDIO'] }[selector]
+      if (!tags) throw new Error(`unexpected selector ${selector}`)
+      return walk(root).filter((n) => tags.includes(n.tagName))
     },
     // `page.above` holds things stacked over the page (popups, overlays);
     // the rest is tree order, later on top.
@@ -321,10 +324,11 @@ export function loadPopout({ videos = [{}], pip = false, subframe = false, chann
 
   const addVideo = (spec = {}) => {
     const player = body.appendChild(makeNode(page, 'div'))
-    const video = player.appendChild(makeVideo(page, spec))
+    const video = player.appendChild(makeMedia(page, spec))
     player.appendChild(makeNode(page, 'div'))
     return video
   }
+  const addAudio = (spec = {}) => body.appendChild(makeMedia(page, spec, 'audio'))
   const list = videos.map(addVideo)
   install()
   // Windows injects the flag after the script; it is read at call time.
@@ -344,6 +348,7 @@ export function loadPopout({ videos = [{}], pip = false, subframe = false, chann
     body,
     videos: list,
     addVideo,
+    addAudio,
     install,
     docEvents,
     winEvents,
@@ -353,6 +358,8 @@ export function loadPopout({ videos = [{}], pip = false, subframe = false, chann
     enter: () => evalIn(window, NATIVE.enter),
     exit: () => evalIn(window, NATIVE.exit),
     resume: () => evalIn(window, NATIVE.resume),
+    markMove: () => evalIn(window, NATIVE.moveMark),
+    resumeMove: () => evalIn(window, NATIVE.moveResume),
     hover: (on) => evalIn(window, on ? NATIVE.hoverOn : NATIVE.hoverOff),
     enterPip: () => evalIn(window, NATIVE.enterPip),
     exitPip: () => evalIn(window, NATIVE.exitPip),

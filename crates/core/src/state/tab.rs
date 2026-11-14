@@ -619,6 +619,36 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_detached_from_a_saved_container_moves_live_but_not_a_private_one() {
+        let (state, home, _, _, moved) = shared();
+        let (state, detached) =
+            state.with_new_workspace_from("New".into(), AccentColor::Mint, home);
+        let state = state
+            .with_tab_moved_within_container(moved, detached.id)
+            .expect("same container");
+        assert_eq!(
+            state.tab(moved).expect("same tab").workspace_id,
+            detached.id
+        );
+        assert_eq!(
+            state.workspace(detached.id).expect("new").tab_order,
+            [moved]
+        );
+        assert!(state.invariant_violations().is_empty());
+
+        let (state, private) = state.with_new_private_workspace("Private".into(), AccentColor::Ink);
+        let (state, secret) = state
+            .with_new_tab(private.id, "https://c.example/")
+            .expect("c");
+        let (state, opened) =
+            state.with_new_workspace_from("New".into(), AccentColor::Mint, private.id);
+        assert!(matches!(
+            state.with_tab_moved_within_container(secret.id, opened.id),
+            Err(WisError::InvalidInput { .. })
+        ));
+    }
+
+    #[test]
     fn a_live_move_stays_in_its_container() {
         let (state, home, _, _, moved) = shared();
         let (state, own) = state.with_new_workspace("Own".into(), AccentColor::Mint);

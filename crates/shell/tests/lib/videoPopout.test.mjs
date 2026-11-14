@@ -88,3 +88,10 @@ test("the page menu's request goes to its own window under a name native never e
   assert.deepEqual(filesSpelling(popout.POPOUT_MENU_EVENT), ['features/video-popout/videoPopout.ts'])
   assert.ok(!readSource('src-tauri/src/video_popout/mod.rs').includes(`"${popout.POPOUT_MENU_EVENT}"`))
 })
+
+test('a hidden tab floats only when its window switched away, not when it moved off', () => {
+  assert.equal(popout.switchedAwayFrom('ws-a', 'ws-a'), true, 'another tab or workspace shown')
+  assert.equal(popout.switchedAwayFrom('ws-a', 'ws-b'), false, 'moved to another workspace')
+  assert.equal(popout.switchedAwayFrom(undefined, 'ws-a'), false, 'never shown here')
+  assert.equal(popout.switchedAwayFrom('ws-a', undefined), false, 'closed')
+})

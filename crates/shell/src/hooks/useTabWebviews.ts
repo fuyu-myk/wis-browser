@@ -8,6 +8,7 @@ import type { Tab, TabId, WorkspaceId } from '@/bindings/types'
 import { isChromeUrl } from '@/lib/url'
 import { canParkOffscreen, currentPlatform } from '@/lib/platform'
 import type { VideoPopoutController } from '@/features/video-popout/useVideoPopout'
+import { switchedAwayFrom } from '@/features/video-popout/videoPopout'
 
 const PARK_HIDDEN_OFFSCREEN = currentPlatform() === 'windows'
 
@@ -193,6 +194,8 @@ export function useTabWebviews({
   popoutRef.current = popout
   // True while the current layout is a momentary hide-all.
   const transientRef = useRef(false)
+  // The workspace each tab was last shown in.
+  const shownInRef = useRef(new Map<TabId, WorkspaceId>())
 
   if (windowRef.current === null) {
     windowRef.current = getCurrentWindow()
@@ -323,6 +326,7 @@ export function useTabWebviews({
       if (creatingRef.current.has(id)) handedOverRef.current.add(id)
       webviewsRef.current.delete(id)
       visibilityRef.current.delete(id)
+      shownInRef.current.delete(id)
       hiddenSinceRef.current.delete(id)
       sleepStatesRef.current.delete(id)
       rebuildWhenCreatedRef.current.delete(id)
@@ -343,6 +347,8 @@ export function useTabWebviews({
     const rect = layoutRef.current.get(id)
     const vis = visibilityRef.current
     if (rect) {
+      const shownIn = activeWorkspaceIdRef.current
+      if (shownIn) shownInRef.current.set(id, shownIn)
       if (popoutRef.current?.isPopout(id)) {
         popoutRef.current.onVisible(id)
         return
@@ -366,7 +372,12 @@ export function useTabWebviews({
         void commands.stashTabPreview(id).catch(() => undefined)
         void commands.setTabWebviewShown(wv.label, false).catch(() => undefined)
         if (PARK_HIDDEN_OFFSCREEN) applyBounds(wv, OFFSCREEN_BOUNDS)
-        if (!transientRef.current && id !== activeTabIdRef.current) {
+        const belongsTo = allTabsRef.current.find((t) => t.id === id)?.workspace_id
+        if (
+          !transientRef.current &&
+          id !== activeTabIdRef.current &&
+          switchedAwayFrom(shownInRef.current.get(id), belongsTo)
+        ) {
           popoutRef.current?.onHidden(id)
         }
       }
@@ -487,6 +498,7 @@ export function useTabWebviews({
       }
       map.delete(id)
       visibilityRef.current.delete(id)
+      shownInRef.current.delete(id)
       hiddenSinceRef.current.delete(id)
       sleepStatesRef.current.delete(id)
     }

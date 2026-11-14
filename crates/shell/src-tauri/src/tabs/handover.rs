@@ -4,8 +4,9 @@
 //! A hidden tab's webview stays in the window that built it. When another
 //! window shows the tab (it opened the tab's workspace, or the tab moved
 //! there), the webview goes to it: reparented on macOS, built afresh
-//! elsewhere. Handovers, and the close and show checks that keep a window to
-//! its own webviews, run on the main thread. The bounds check does not: a
+//! elsewhere, and media it was playing plays on. Handovers, the popout's
+//! moves, and the close and show checks that keep a window to its own
+//! webviews, run on the main thread. The bounds check does not: a
 //! late bounds push is overwritten by the holding window's own.
 
 use tauri::{AppHandle, Emitter, Window};
@@ -30,7 +31,7 @@ pub(crate) fn held_by(app: &AppHandle, webview: &tauri::Webview, caller: &str) -
 }
 
 /// Runs `work` on the main thread and waits for it.
-async fn on_main<T: Send + 'static>(
+pub(crate) async fn on_main<T: Send + 'static>(
     app: &AppHandle,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> WisResult<T> {
@@ -141,6 +142,7 @@ fn reparent(
     window: &Window,
     (x, y, width, height): (f64, f64, f64, f64),
 ) -> bool {
+    crate::video_popout::mark_media(webview);
     crate::video_popout::fold(app, webview.label());
     if let Err(err) = webview.hide() {
         log::warn!("hiding {} to hand it over failed: {err}", webview.label());
@@ -153,6 +155,7 @@ fn reparent(
     crate::chrome::pane_container::set_bounds(webview, x, y, width, height);
     crate::chrome::widget_panel::promote_panels_to_front(app, window.label());
     crate::chrome::overlay::promote_overlays_to_front(app, window.label());
+    crate::video_popout::resume_media(webview);
     true
 }
 

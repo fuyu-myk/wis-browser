@@ -3,6 +3,8 @@
 // (a separate always-on-top window owned by `video_popout.rs`); the chrome
 // only decides when to open/close it and remembers where the user left it.
 
+import type { WorkspaceId } from '@/bindings/types'
+
 /** Per-tab media-state changes reported by the injected page script. */
 export const POPOUT_MEDIA_EVENT = 'wis-popout-media'
 /** The popout window opened for a tab (enter handshake completed). */
@@ -75,4 +77,12 @@ export function savePopoutGeometry(geometry: PopoutGeometry): void {
   } catch {
     // Quota/private-mode failures only cost the remembered position.
   }
+}
+
+/** Whether a tab its window just hid floats in the popout. */
+export function switchedAwayFrom(
+  shownIn: WorkspaceId | undefined,
+  belongsTo: WorkspaceId | undefined,
+): boolean {
+  return shownIn !== undefined && shownIn === belongsTo
 }
