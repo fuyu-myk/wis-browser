@@ -118,6 +118,14 @@ async fn unqueue(app: &AppHandle, container: ContainerId) -> bool {
     change_queue_off_thread(app, move |saved| queued_without(saved, container)).await
 }
 
+/// Which removal pass runs. A container's extension storage is only removed at
+/// launch when nothing is using it.
+#[derive(Clone, Copy, PartialEq)]
+enum Pass {
+    Launch,
+    Running,
+}
+
 /// Removes the deleted container's stored data once `pages`, the labels of
 /// the webviews it had, have closed or moved to another container.
 pub(crate) fn remove_soon(app: &AppHandle, container: ContainerId, pages: Vec<String>) {
@@ -128,7 +136,7 @@ pub(crate) fn remove_soon(app: &AppHandle, container: ContainerId, pages: Vec<St
     tauri::async_runtime::spawn(async move {
         wait_until_moved(&app, container, &pages).await;
         for _ in 0..TRIES {
-            if remove_and_unqueue(&app, container).await {
+            if remove_and_unqueue(&app, container, Pass::Running).await {
                 return;
             }
             tokio::time::sleep(RETRY).await;
@@ -153,7 +161,8 @@ pub(crate) fn remove_shared_canvas_store(app: &AppHandle) {
 }
 
 /// Removes what earlier deletions left. At launch, before any page opens.
-pub(crate) fn remove_queued(app: &AppHandle) {
+/// `loaded` says the profile came from disk.
+pub(crate) fn remove_queued(app: &AppHandle, loaded: bool) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let reading = app.clone();
@@ -173,8 +182,13 @@ pub(crate) fn remove_queued(app: &AppHandle) {
             }
         };
         for container in queue {
-            remove_and_unqueue(&app, container).await;
+            remove_and_unqueue(&app, container, Pass::Launch).await;
         }
+
+        #[cfg(target_os = "macos")]
+        crate::data::extension_storage::sweep_once(&app, loaded).await;
+        #[cfg(not(target_os = "macos"))]
+        let _ = loaded;
     });
 }
 
@@ -202,8 +216,9 @@ async fn wait_until_moved(app: &AppHandle, container: ContainerId, pages: &[Stri
 }
 
 /// True once the container's data is gone, or the state still uses it,
-/// and it is off the queue.
-async fn remove_and_unqueue(app: &AppHandle, container: ContainerId) -> bool {
+/// and it is off the queue, or its extension storage waits for the next
+/// launch.
+async fn remove_and_unqueue(app: &AppHandle, container: ContainerId, pass: Pass) -> bool {
     let state = app.state::<AppState>();
     if still_used(&*state.browser.lock().await, container) {
         log::warn!("container {container} is in use; its data stays");
@@ -216,6 +231,40 @@ async fn remove_and_unqueue(app: &AppHandle, container: ContainerId) -> bool {
         log::warn!("container {container}'s data was not removed yet: {err}");
         return false;
     }
+
+    #[cfg(target_os = "macos")]
+    match mac::extension_folder(app, container).await {
+        Ok(None) => {}
+        Ok(Some(_)) if pass == Pass::Running => {
+            log::info!("container {container}'s extension storage goes at the next launch");
+            return true;
+        }
+        Ok(Some(folder)) => {
+            if still_used(&*state.browser.lock().await, container) {
+                log::warn!("container {container} is in use; its extension storage stays");
+                unqueue(app, container).await;
+                return true;
+            }
+            match tokio::fs::remove_dir_all(&folder).await {
+                Ok(()) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => {
+                    log::warn!(
+                        "container {container}'s extension storage stays ({:?})",
+                        err.kind()
+                    );
+                    return false;
+                }
+            }
+        }
+        Err(err) => {
+            log::warn!("container {container}'s extension storage stays queued: {err}");
+            return true;
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    let _ = pass;
 
     unqueue(app, container).await;
     true
@@ -261,6 +310,35 @@ mod mac {
     use tokio::sync::oneshot;
 
     type Done = Rc<Cell<Option<oneshot::Sender<Result<(), String>>>>>;
+
+    /// The deleted container's extension storage folder, when one is on disk.
+    /// An error keeps the container queued.
+    pub(super) async fn extension_folder(
+        app: &AppHandle,
+        container: wis_core::ContainerId,
+    ) -> Result<Option<std::path::PathBuf>, String> {
+        let (tx, rx) = oneshot::channel();
+        app.run_on_main_thread(move || {
+            let folder = match MainThreadMarker::new() {
+                Some(mtm) => crate::extensions::storage_folder(container, mtm),
+                None => Err("not on the main thread".to_owned()),
+            };
+            let _ = tx.send(folder);
+        })
+        .map_err(|err| err.to_string())?;
+        let asked = rx
+            .await
+            .map_err(|_| "the main thread dropped the request".to_owned())?;
+        let Some(folder) = asked? else {
+            return Ok(None);
+        };
+        match tokio::fs::symlink_metadata(&folder).await {
+            Ok(found) if found.is_dir() => Ok(Some(folder)),
+            Ok(_) => Err("it is not a plain folder".into()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(format!("it could not be looked at ({:?})", err.kind())),
+        }
+    }
 
     fn finish(done: &Done, result: Result<(), String>) {
         if let Some(tx) = done.take() {

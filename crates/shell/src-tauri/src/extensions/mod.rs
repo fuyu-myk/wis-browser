@@ -10,6 +10,8 @@ mod adapters;
 #[cfg(target_os = "macos")]
 mod configuration;
 #[cfg(target_os = "macos")]
+pub(crate) use configuration::{storage_folder, storage_root};
+#[cfg(target_os = "macos")]
 mod crx;
 #[cfg(target_os = "macos")]
 mod grants;

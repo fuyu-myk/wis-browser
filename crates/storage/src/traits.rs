@@ -60,6 +60,12 @@ pub trait Storage: Send + Sync {
         Ok(None)
     }
 
+    /// The id of every saved container row as stored, rows that no longer
+    /// read whole included. `None` for a storage that cannot tell.
+    fn stored_container_ids(&self) -> StorageResult<Option<Vec<String>>> {
+        Ok(None)
+    }
+
     // -- browsing history (append-style; see [`crate::history`]) ------------
 
     /// Record a visit to `url` with `title` in `workspace_id`. Deduplicated by

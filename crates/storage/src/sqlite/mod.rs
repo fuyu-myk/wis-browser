@@ -140,6 +140,11 @@ impl Storage for SqliteStorage {
         repo::get_meta(&conn, key)
     }
 
+    fn stored_container_ids(&self) -> StorageResult<Option<Vec<String>>> {
+        let conn = self.conn.lock().expect("storage mutex poisoned");
+        repo::stored_container_ids(&conn).map(Some)
+    }
+
     fn record_visit(
         &self,
         workspace_id: wis_core::WorkspaceId,

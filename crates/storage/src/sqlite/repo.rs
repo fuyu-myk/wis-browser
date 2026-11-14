@@ -391,6 +391,13 @@ fn linked(
     (workspaces, containers)
 }
 
+/// Every container row's id as stored, whether or not the rest reads.
+pub fn stored_container_ids(conn: &Connection) -> StorageResult<Vec<String>> {
+    let mut stmt = conn.prepare("SELECT CAST(id AS TEXT) FROM containers")?;
+    let ids = stmt.query_map([], |row| row.get::<_, String>(0))?;
+    Ok(ids.collect::<Result<_, _>>()?)
+}
+
 /// A row that does not read is skipped: [`linked`] rebuilds its workspaces'
 /// containers from their own columns.
 fn load_containers(conn: &Connection) -> StorageResult<Vec<Container>> {

@@ -452,7 +452,7 @@ mod imp {
     /// Closes each popup's page, so its content process exits.
     pub fn close_all(app: &AppHandle) {
         // SAFETY: on the main thread; every window and webview is live for
-        // the pass, and wry's popup windows are not released when closed.
+        // the pass, as wry holds each popup window until it has closed.
         unsafe {
             for (win, content) in engine_popups(&tauri_windows(app)) {
                 let responds: Bool = msg_send![content, respondsToSelector: sel!(_close)];

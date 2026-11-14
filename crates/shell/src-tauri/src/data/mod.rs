@@ -6,6 +6,8 @@ pub(crate) mod browser_import;
 pub(crate) mod container_data;
 pub(crate) mod cookies;
 pub(crate) mod downloads;
+#[cfg(target_os = "macos")]
+pub(crate) mod extension_storage;
 pub(crate) mod favicons;
 pub(crate) mod file_io;
 #[cfg(target_os = "macos")]

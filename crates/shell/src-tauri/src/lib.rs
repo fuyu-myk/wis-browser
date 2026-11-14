@@ -269,7 +269,7 @@ pub fn run() {
             #[cfg(windows)]
             commands::sweep_ephemeral_webview_data(app.handle());
             // Remove what deleted containers left on disk.
-            data::container_data::remove_queued(app.handle());
+            data::container_data::remove_queued(app.handle(), origin == StateOrigin::Disk);
             #[cfg(target_os = "linux")]
             data::container_data::remove_shared_canvas_store(app.handle());
 
@@ -915,6 +915,8 @@ fn open_storage_resilient(
         match open_with_retry(db_path) {
             Ok(storage) => {
                 log::warn!("recovered previous session from backup");
+                #[cfg(target_os = "macos")]
+                data::extension_storage::keep_all(&storage);
                 return Ok(storage);
             }
             Err(err) => log::error!("backup recovery failed ({err}); starting fresh"),
@@ -922,7 +924,11 @@ fn open_storage_resilient(
         let _ = std::fs::remove_file(db_path);
     }
 
-    open_with_retry(db_path).map_err(|err| ProfileFault::Unreadable(err.to_string()))
+    let storage =
+        open_with_retry(db_path).map_err(|err| ProfileFault::Unreadable(err.to_string()))?;
+    #[cfg(target_os = "macos")]
+    data::extension_storage::keep_all(&storage);
+    Ok(storage)
 }
 
 /// Where the hydrated state came from.
@@ -1127,6 +1133,40 @@ mod profile_open_tests {
             set_aside_files(&dir).len(),
             1,
             "the corrupt profile should be kept, not deleted"
+        );
+    }
+
+    /// The recovered state may lack containers made since the backup, so
+    /// their extension storage must never look left behind.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_recovered_profile_is_never_swept_for_extension_storage() {
+        use wis_storage::Storage;
+
+        let dir = temp_data_dir("recovered-sweep");
+        let db = dir.join("wis.db");
+        drop(SqliteStorage::open(&db).expect("create DB"));
+        fs::copy(&db, dir.join("wis.db.bak")).expect("backup");
+        let mut bytes = fs::read(&db).expect("read DB");
+        bytes[0..16].copy_from_slice(b"not-a-sqlite-db!");
+        fs::write(&db, &bytes).expect("write garbled DB");
+
+        let Ok(storage) = open_storage_resilient(&dir, &db) else {
+            panic!("the profile should recover");
+        };
+        let marked = storage.get_meta(crate::data::extension_storage::SWEPT_META);
+        assert!(matches!(marked, Ok(Some(_))), "{marked:?}");
+
+        let healthy = temp_data_dir("healthy-sweep");
+        let db = healthy.join("wis.db");
+        drop(SqliteStorage::open(&db).expect("create DB"));
+        let Ok(storage) = open_storage_resilient(&healthy, &db) else {
+            panic!("a healthy profile should open");
+        };
+        let marked = storage.get_meta(crate::data::extension_storage::SWEPT_META);
+        assert!(
+            matches!(marked, Ok(None)),
+            "a healthy profile is still swept"
         );
     }
 }

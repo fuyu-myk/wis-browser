@@ -214,6 +214,32 @@ fn containers_survive_round_trip_and_private_ones_never_reach_disk() {
 }
 
 #[test]
+fn every_saved_container_id_is_listed_as_stored() {
+    let store = fresh_store();
+    let global = wis_core::GLOBAL_CONTAINER_ID.as_uuid().to_string();
+    assert_eq!(
+        store.stored_container_ids().expect("ids"),
+        Some(vec![global])
+    );
+
+    let s0 = BrowserState::new_with_defaults();
+    let id = s0.workspaces[0].id;
+    let (s0, own) = s0.with_new_container_for(id).unwrap();
+    let (state, private_ws) = s0.with_new_private_workspace("Private".into(), AccentColor::Ink);
+    store.save_state(&state).expect("save");
+
+    let mut stored = store.stored_container_ids().expect("ids").expect("known");
+    stored.sort();
+    let mut saved: Vec<String> = [wis_core::GLOBAL_CONTAINER_ID, own.id]
+        .iter()
+        .map(|id| id.as_uuid().to_string())
+        .collect();
+    saved.sort();
+    assert_eq!(stored, saved);
+    assert!(!stored.contains(&private_ws.container_id.as_uuid().to_string()));
+}
+
+#[test]
 fn a_workspace_linked_to_another_container_stays_linked() {
     let store = fresh_store();
     let s0 = BrowserState::new_with_defaults();
