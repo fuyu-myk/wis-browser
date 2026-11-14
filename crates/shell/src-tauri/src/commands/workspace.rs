@@ -83,7 +83,7 @@ pub(crate) async fn remove_workspace(
 
     let window = crate::chrome::multi_window::window_showing(app, state, id);
     let home = mutate_with(app, state, Persist::Immediate, |s| {
-        let occupied = state.occupied_workspaces();
+        let occupied = state.occupied_workspaces(crate::chrome::multi_window::is_live(app));
         crate::chrome::multi_window::removal(s, id, window.is_some(), &occupied)
     })
     .await?;
@@ -200,7 +200,8 @@ pub async fn set_active_workspace(
 ) -> WisResult<()> {
     // One workspace per window: if another window already shows this workspace,
     // focus that window.
-    if let Some(owner) = state.window_for_workspace(id) {
+    if let Some(owner) = state.window_for_workspace(id, crate::chrome::multi_window::is_live(&app))
+    {
         if owner != window.label() {
             crate::chrome::multi_window::focus_window(&app, &owner);
             return Ok(());

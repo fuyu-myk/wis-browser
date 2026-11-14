@@ -344,7 +344,7 @@ pub async fn new_window(
     state: State<'_, AppState>,
     workspace_id: WorkspaceId,
 ) -> WisResult<String> {
-    if let Some(owner) = state.window_for_workspace(workspace_id) {
+    if let Some(owner) = state.window_for_workspace(workspace_id, is_live(&app)) {
         focus_window(&app, &owner);
         return Ok(owner);
     }
@@ -416,7 +416,7 @@ pub async fn restore_session_windows(app: AppHandle, state: State<'_, AppState>)
     let saved = state.storage.load_windowed_workspaces().unwrap_or_default();
 
     for id in saved {
-        if state.window_for_workspace(id).is_some() {
+        if state.window_for_workspace(id, is_live(&app)).is_some() {
             continue;
         }
 
@@ -441,8 +441,11 @@ pub async fn restore_session_windows(app: AppHandle, state: State<'_, AppState>)
 /// calling window's own workspace is occupied too). Private workspaces
 /// are never offered.
 #[tauri::command]
-pub async fn free_workspaces(state: State<'_, AppState>) -> WisResult<Vec<wis_core::Workspace>> {
-    let occupied = state.occupied_workspaces();
+pub async fn free_workspaces(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> WisResult<Vec<wis_core::Workspace>> {
+    let occupied = state.occupied_workspaces(is_live(&app));
     let browser = state.browser.lock().await;
     Ok(browser
         .workspaces
@@ -510,15 +513,28 @@ pub(crate) fn removal(
     Ok((next.with_active_workspace(home)?, Some(home)))
 }
 
-/// The open window showing `id`. A binding left by a window that has closed
-/// is dropped, so it can never claim a new home.
+/// The window that keeps its binding once closed, for the next launch.
+const MAIN_WINDOW: &str = "main";
+
+/// Whether a binding still counts. Every other window drops its binding when
+/// it closes, and binds before it is built.
+fn binding_counts(label: &str, main_open: bool) -> bool {
+    label != MAIN_WINDOW || main_open
+}
+
+/// [`binding_counts`] for the running app.
+pub(crate) fn is_live(app: &AppHandle) -> impl Fn(&str) -> bool + '_ {
+    move |label| binding_counts(label, app.get_window(MAIN_WINDOW).is_some())
+}
+
+/// The live window showing `id`. A closed main window's binding to it is
+/// dropped, as the workspace no longer needs that window at the next launch.
 pub(crate) fn window_showing(app: &AppHandle, state: &AppState, id: WorkspaceId) -> Option<String> {
-    let label = state.window_for_workspace(id)?;
-    if app.get_window(&label).is_some() {
-        return Some(label);
+    let live = state.window_for_workspace(id, is_live(app));
+    if app.get_window(MAIN_WINDOW).is_none() && state.window_workspace(MAIN_WINDOW) == Some(id) {
+        state.clear_window_workspace(MAIN_WINDOW);
     }
-    state.clear_window_workspace(&label);
-    None
+    live
 }
 
 #[cfg(test)]
@@ -527,7 +543,17 @@ mod tests {
 
     use wis_core::{AccentColor, BrowserState};
 
-    use super::{rehome, rehome_target, removal, unshown_container};
+    use super::{binding_counts, rehome, rehome_target, removal, unshown_container};
+
+    #[test]
+    fn only_the_closed_main_window_s_binding_stops_counting() {
+        assert!(binding_counts("win-2", false), "a window still being built");
+        assert!(binding_counts("main", true));
+        assert!(
+            !binding_counts("main", false),
+            "kept only for the next launch"
+        );
+    }
 
     #[test]
     fn a_closed_window_lets_its_container_go_only_once_no_window_shows_it() {
