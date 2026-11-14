@@ -21,6 +21,7 @@ import {
   panelBounds,
   type SitePanelPayload,
 } from '@/features/site/lib/sitePanel'
+import { listenInWindow } from '@/lib/windowEvents'
 
 const OVERLAY = 'site'
 const PANE_FOCUS_EVENT = 'wis-pane-focus'
@@ -64,7 +65,7 @@ export function useSitePanel(buttonRef: RefObject<HTMLElement>, shown: Tab | nul
       if (pendingRef.current) void emit(SITE_PANEL_OPEN, pendingRef.current)
     }).then(keep)
 
-    void listen(SITE_PANEL_DONE, () => {
+    void listenInWindow(SITE_PANEL_DONE, () => {
       pendingRef.current = null
       setOpen(false)
     }).then(keep)

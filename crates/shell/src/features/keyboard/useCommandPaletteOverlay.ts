@@ -9,12 +9,13 @@
  */
 
 import { useCallback, useEffect, useRef } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import type { UnlistenFn } from '@tauri-apps/api/event'
 
 import { commands } from '@/bindings/commands'
 import { useOverlay } from '@/hooks/useOverlay'
 import { COMMAND_PALETTE_OPEN_EVENT } from '@/features/keyboard/useKeyActions'
 import { watchLayout } from '@/lib/layoutWatch'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 const PALETTE_FOCUS_EVENT = 'wis-overlay-palette-focus'
 const PALETTE_CLOSED_EVENT = 'wis-overlay-palette-closed'
@@ -41,7 +42,7 @@ export function useCommandPaletteOverlay(): void {
   const open = useCallback(async () => {
     await overlay.show(contentRect())
     openRef.current = true
-    await emit(PALETTE_FOCUS_EVENT).catch(() => undefined)
+    await emitInWindow(PALETTE_FOCUS_EVENT).catch(() => undefined)
   }, [overlay])
 
   const close = useCallback(async () => {
@@ -75,7 +76,7 @@ export function useCommandPaletteOverlay(): void {
   useEffect(() => {
     let unlisten: UnlistenFn | null = null
     let cancelled = false
-    void listen<void>(PALETTE_CLOSED_EVENT, () => {
+    void listenInWindow(PALETTE_CLOSED_EVENT, () => {
       openRef.current = false
     }).then((fn) => {
       if (cancelled) fn()

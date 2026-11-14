@@ -8,11 +8,12 @@
  */
 
 import { useEffect, useRef } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 
 import { useOverlay } from '@/hooks/useOverlay'
 import { setPeekOpen } from '@/features/page-tools/peekState'
 import { isWindowFocused } from '@/lib/windowFocus'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 const PEEK_OPEN_EVENT = 'wis-peek-open'
 const PEEK_SHOW_EVENT = 'wis-peek-show'
@@ -64,7 +65,7 @@ export function usePeekOverlay(): void {
       await overlay.show(fullRect())
       openRef.current = true
       setPeekOpen(true)
-      void emit(PEEK_SHOW_EVENT, shown)
+      void emitInWindow(PEEK_SHOW_EVENT, shown)
     }
 
     void listen<PeekPayload>(PEEK_OPEN_EVENT, (e) => {
@@ -76,8 +77,8 @@ export function usePeekOverlay(): void {
     })
 
     // The surface (re)mounted: replay the pending peek so it isn't missed.
-    void listen<void>(PEEK_READY_EVENT, () => {
-      if (pendingRef.current) void emit(PEEK_SHOW_EVENT, pendingRef.current)
+    void listenInWindow(PEEK_READY_EVENT, () => {
+      if (pendingRef.current) void emitInWindow(PEEK_SHOW_EVENT, pendingRef.current)
     }).then((fn) => {
       if (cancelled) fn()
       else unlistens.push(fn)

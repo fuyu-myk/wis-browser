@@ -8,11 +8,12 @@
  */
 
 import { useEffect, useRef } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 
 import type { LinkAssessment } from '@/bindings/types'
 import { useBrowserState } from '@/hooks/useBrowserState'
 import { useOverlay } from '@/hooks/useOverlay'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 const NAV_GUARD_EVENT = 'wis-nav-guard'
 const NAV_GUARD_SHOW_EVENT = 'wis-navguard-show'
@@ -50,7 +51,7 @@ export function useNavGuardOverlay(): void {
       pendingRef.current = p
       await overlay.show(fullRect())
       openRef.current = true
-      void emit(NAV_GUARD_SHOW_EVENT, p)
+      void emitInWindow(NAV_GUARD_SHOW_EVENT, p)
     }
 
     void listen<NavGuardPayload>(NAV_GUARD_EVENT, (e) => {
@@ -64,14 +65,14 @@ export function useNavGuardOverlay(): void {
     })
 
     // The surface (re)mounted: replay the pending guard so it isn't missed.
-    void listen<void>(NAV_GUARD_READY_EVENT, () => {
-      if (pendingRef.current) void emit(NAV_GUARD_SHOW_EVENT, pendingRef.current)
+    void listenInWindow(NAV_GUARD_READY_EVENT, () => {
+      if (pendingRef.current) void emitInWindow(NAV_GUARD_SHOW_EVENT, pendingRef.current)
     }).then((fn) => {
       if (cancelled) fn()
       else unlistens.push(fn)
     })
 
-    void listen<void>(NAV_GUARD_CLOSE_EVENT, () => {
+    void listenInWindow(NAV_GUARD_CLOSE_EVENT, () => {
       openRef.current = false
       pendingRef.current = null
       void overlay.hide().catch(() => undefined)

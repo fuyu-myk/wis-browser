@@ -9,7 +9,7 @@
  */
 
 import { useEffect, useState } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import type { UnlistenFn } from '@tauri-apps/api/event'
 
 import { useBrowserState } from '@/hooks/useBrowserState'
 import { useBrowserStateEvents } from '@/hooks/useBrowserStateEvents'
@@ -20,6 +20,7 @@ import {
   WPANEL_STATE_EVENT,
   type WPanelStatePayload,
 } from '@/features/widgets/widgetResize'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 /** Display host of a URL: authority without scheme, `www.`, or path. */
 function hostOf(url: string): string {
@@ -43,9 +44,9 @@ export function WidgetHeaderSurface() {
   useEffect(() => {
     let cancelled = false
     let unlisten: UnlistenFn | null = null
-    void listen<WPanelStatePayload>(WPANEL_STATE_EVENT, (e) => {
-      setMuted(e.payload.muted)
-      setUrl(e.payload.url)
+    void listenInWindow<WPanelStatePayload>(WPANEL_STATE_EVENT, (payload) => {
+      setMuted(payload.muted)
+      setUrl(payload.url)
     }).then((fn) => {
       if (cancelled) fn()
       else unlisten = fn
@@ -66,7 +67,7 @@ export function WidgetHeaderSurface() {
         className="kb-wheader-mute"
         title={muted ? 'Unmute' : 'Mute'}
         aria-label={muted ? 'Unmute widget' : 'Mute widget'}
-        onClick={() => void emit(WPANEL_MUTE_EVENT).catch(() => undefined)}
+        onClick={() => void emitInWindow(WPANEL_MUTE_EVENT).catch(() => undefined)}
       >
         {muted ? (
           <svg
@@ -103,7 +104,7 @@ export function WidgetHeaderSurface() {
         className="kb-wheader-reload"
         title="Reload"
         aria-label="Reload widget"
-        onClick={() => void emit(WPANEL_RELOAD_EVENT).catch(() => undefined)}
+        onClick={() => void emitInWindow(WPANEL_RELOAD_EVENT).catch(() => undefined)}
       >
         <svg
           viewBox="0 0 24 24"

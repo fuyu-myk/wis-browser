@@ -6,7 +6,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import type { UnlistenFn } from '@tauri-apps/api/event'
 
 import { commands } from '@/bindings/commands'
 import type { LinkAssessment, TabId } from '@/bindings/types'
@@ -16,6 +16,7 @@ import { useBrowserStateEvents } from '@/hooks/useBrowserStateEvents'
 import { useThemeApply } from '@/hooks/useThemeApply'
 import { useEscapeKey, useSurfaceFocus } from '@/hooks/useSurfaceFocus'
 import { menusGlass } from '@/lib/glass'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 const NAV_GUARD_SHOW_EVENT = 'wis-navguard-show'
 const NAV_GUARD_CLOSE_EVENT = 'wis-navguard-close'
@@ -52,20 +53,20 @@ export function NavGuardSurface() {
 
   const close = useCallback(() => {
     setData(null)
-    void emit(NAV_GUARD_CLOSE_EVENT)
+    void emitInWindow(NAV_GUARD_CLOSE_EVENT)
     void commands.hideOverlay('navguard').catch(() => undefined)
   }, [])
 
   useEffect(() => {
     let cancelled = false
     let unlisten: UnlistenFn | null = null
-    void listen<NavGuardPayload>(NAV_GUARD_SHOW_EVENT, (e) => {
-      setData(e.payload)
+    void listenInWindow<NavGuardPayload>(NAV_GUARD_SHOW_EVENT, (payload) => {
+      setData(payload)
     }).then((fn) => {
       if (cancelled) fn()
       else {
         unlisten = fn
-        void emit(NAV_GUARD_READY_EVENT)
+        void emitInWindow(NAV_GUARD_READY_EVENT)
       }
     })
     return () => {

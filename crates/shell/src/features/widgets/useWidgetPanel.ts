@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 
 import { commands } from '@/bindings/commands'
 import type { Widget, WidgetId } from '@/bindings/types'
@@ -17,6 +17,7 @@ import {
   type WPanelNavPayload,
 } from '@/features/widgets/widgetResize'
 import { motionStill } from '@/lib/motion'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 import { isPrivate } from '@/features/workspaces/lib/containers'
 
 /** Native event fired when a click lands inside any tab webview. */
@@ -134,7 +135,7 @@ export function useWidgetPanel(): {
     void commands
       .widgetPanelMuted(id)
       .then((muted) =>
-        emit(WPANEL_STATE_EVENT, { muted, url: panelUrlsRef.current.get(id) ?? '' }),
+        emitInWindow(WPANEL_STATE_EVENT, { muted, url: panelUrlsRef.current.get(id) ?? '' }),
       )
       .catch(() => undefined)
   }, [])
@@ -568,7 +569,7 @@ export function useWidgetPanel(): {
       void p.then((fn) => (cancelled ? fn() : unlisteners.push(fn)))
 
     track(
-      listen(WRESIZE_START_EVENT, () => {
+      listenInWindow(WRESIZE_START_EVENT, () => {
         cancelPanelAnim()
         if (visibleRef.current === null) return
         const geo = computeGeometry(sideRef.current, widthRef.current)
@@ -583,20 +584,20 @@ export function useWidgetPanel(): {
         }
       }),
     )
-    track(listen<number>(WRESIZE_MOVE_EVENT, (e) => apply(e.payload, false)))
-    track(listen<number>(WRESIZE_END_EVENT, (e) => apply(e.payload, true)))
+    track(listenInWindow<{ dx: number }>(WRESIZE_MOVE_EVENT, ({ dx }) => apply(dx, false)))
+    track(listenInWindow<{ dx: number }>(WRESIZE_END_EVENT, ({ dx }) => apply(dx, true)))
     // Reload click from the header surface: native, cache-bypassing.
     track(
-      listen(WPANEL_RELOAD_EVENT, () => {
+      listenInWindow(WPANEL_RELOAD_EVENT, () => {
         const visible = visibleRef.current
         if (visible !== null) void commands.reloadWidgetPanel(visible).catch(() => undefined)
       }),
     )
     // A panel navigated: cache its URL and refresh the header if it is visible.
     track(
-      listen<WPanelNavPayload>(WPANEL_NAV_EVENT, (e) => {
-        const id = e.payload.id as WidgetId
-        panelUrlsRef.current.set(id, e.payload.url)
+      listenInWindow<WPanelNavPayload>(WPANEL_NAV_EVENT, (payload) => {
+        const id = payload.id as WidgetId
+        panelUrlsRef.current.set(id, payload.url)
         if (id === visibleRef.current) pushHeaderState(id)
       }),
     )
@@ -604,14 +605,14 @@ export function useWidgetPanel(): {
     // messaging pings stay silent too. The new state echoes back to the
     // surface so its icon flips.
     track(
-      listen(WPANEL_MUTE_EVENT, () => {
+      listenInWindow(WPANEL_MUTE_EVENT, () => {
         const visible = visibleRef.current
         if (visible === null) return
         void commands
           .widgetPanelMuted(visible)
           .then(async (muted) => {
             await commands.setWidgetPanelMuted(visible, !muted)
-            await emit(WPANEL_STATE_EVENT, {
+            await emitInWindow(WPANEL_STATE_EVENT, {
               muted: !muted,
               url: panelUrlsRef.current.get(visible) ?? '',
             })

@@ -768,6 +768,7 @@ pub fn run() {
             } = &event
             {
                 data::usage::window_focused(app_handle, label, *focused);
+                system::app_launch::window_focused(label, *focused);
 
                 #[cfg(target_os = "macos")]
                 if let Some(workspace) = app_handle
@@ -789,6 +790,7 @@ pub fn run() {
             } = &event
             {
                 if label == "main" {
+                    chrome::multi_window::prompts_closed_with(app_handle, label);
                     video_popout::close_popout_window(app_handle);
                     if let Some(id) = app_handle.state::<AppState>().window_workspace("main") {
                         chrome::multi_window::release_shown(app_handle, "main", id);

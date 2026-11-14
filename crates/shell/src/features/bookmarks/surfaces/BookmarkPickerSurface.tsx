@@ -5,7 +5,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { emit, type UnlistenFn } from '@tauri-apps/api/event'
 
 import { commands } from '@/bindings/commands'
 import type { BookmarkFolder } from '@/bindings/types'
@@ -23,6 +23,7 @@ import { useThemeApply } from '@/hooks/useThemeApply'
 import { menusGlass } from '@/lib/glass'
 import { useQueryClient } from '@tanstack/react-query'
 import { moveFocusByArrow } from '@/lib/arrowNav'
+import { listenInWindow } from '@/lib/windowEvents'
 
 export function BookmarkPickerSurface() {
   const { data: state } = useBrowserState()
@@ -48,8 +49,7 @@ export function BookmarkPickerSurface() {
   useEffect(() => {
     let cancelled = false
     let unlisten: UnlistenFn | null = null
-    void listen<BmPickerOpen>(BMPICKER_OPEN_EVENT, (e) => {
-      const payload = e.payload
+    void listenInWindow<BmPickerOpen>(BMPICKER_OPEN_EVENT, (payload) => {
       setReq(payload)
       setSelected(payload.currentFolderId)
       void commands

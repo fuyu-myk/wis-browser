@@ -135,6 +135,7 @@ pub async fn spawn_window(
                         );
                     }
                     tauri::WindowEvent::Destroyed => {
+                        prompts_closed_with(&app_for_event, &label_for_event);
                         let shown = app_for_event
                             .state::<AppState>()
                             .clear_window_workspace(&label_for_event);
@@ -511,6 +512,12 @@ pub(crate) fn removal(
     }
     let (next, home) = rehome(next, private, occupied)?;
     Ok((next.with_active_workspace(home)?, Some(home)))
+}
+
+/// Ends the page prompts a closed window was showing.
+pub(crate) fn prompts_closed_with(app: &AppHandle, window: &str) {
+    crate::protection::permissions::refuse_pending_in(app, window);
+    crate::system::app_launch::drop_pending_in(app, window);
 }
 
 /// The window that keeps its binding once closed, for the next launch.

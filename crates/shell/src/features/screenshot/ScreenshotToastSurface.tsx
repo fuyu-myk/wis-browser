@@ -7,7 +7,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import type { UnlistenFn } from '@tauri-apps/api/event'
 
 import { commands } from '@/bindings/commands'
 import { cx } from '@/lib/cx'
@@ -22,6 +22,7 @@ import {
   SCREENSHOT_TOAST_SHOWN_EVENT,
 } from '@/features/screenshot/screenshot'
 import { announce } from '@/lib/announce'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 /** Visible dwell before auto-dismiss, and the dwell after a hover ends. */
 const STAY_MS = 3000
@@ -63,7 +64,7 @@ export function ScreenshotToastSurface() {
       setOpen(false)
       setClosing(false)
       setSaved(false)
-      void emit(SCREENSHOT_TOAST_CLOSED_EVENT).catch(() => undefined)
+      void emitInWindow(SCREENSHOT_TOAST_CLOSED_EVENT).catch(() => undefined)
       void commands.hideOverlay('screenshot-toast').catch(() => undefined)
     }, REVERSE_MS)
   }, [])
@@ -78,7 +79,7 @@ export function ScreenshotToastSurface() {
 
   useEffect(() => {
     let unlisten: UnlistenFn | null = null
-    void listen<void>(SCREENSHOT_TOAST_SHOWN_EVENT, () => {
+    void listenInWindow(SCREENSHOT_TOAST_SHOWN_EVENT, () => {
       // Cancel any in-flight reverse-out so a rapid re-capture re-shows cleanly.
       clearClose()
       setClosing(false)
@@ -90,7 +91,7 @@ export function ScreenshotToastSurface() {
       unlisten = fn
       // Tell the chrome we are listening, so it can replay a "shown" that
       // raced this lazily-created webview's first mount.
-      void emit(SCREENSHOT_TOAST_READY_EVENT).catch(() => undefined)
+      void emitInWindow(SCREENSHOT_TOAST_READY_EVENT).catch(() => undefined)
     })
     return () => {
       unlisten?.()

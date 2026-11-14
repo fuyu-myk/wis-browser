@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { MouseEvent as ReactMouseEvent } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 
 import { commands } from '@/bindings/commands'
 import type { Bookmark, BookmarkFolder, WorkspaceId } from '@/bindings/types'
@@ -24,6 +24,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { BookmarkFavicon } from '@/features/bookmarks/components/BookmarkFavicon'
 import { moveFocusByArrow } from '@/lib/arrowNav'
+import { emitInWindow } from '@/lib/windowEvents'
 
 export function BookmarksMenuSurface() {
   const { data: state } = useBrowserState()
@@ -450,7 +451,7 @@ export function BookmarksMenuSurface() {
     setConfirmDelete(null)
     setCtx(null)
     void commands.hideOverlay('bookmarks').catch(() => undefined)
-    void emit(BOOKMARKS_CLOSED_EVENT).catch(() => undefined)
+    void emitInWindow(BOOKMARKS_CLOSED_EVENT).catch(() => undefined)
   }, [])
 
   // Take focus when first shown (the chrome shows/hides the persistent overlay).

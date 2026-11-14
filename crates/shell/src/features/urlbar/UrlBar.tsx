@@ -11,7 +11,7 @@ import {
   type RefObject,
 } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 
 import { commands } from '@/bindings/commands'
@@ -46,6 +46,7 @@ import { useOverlay } from '@/hooks/useOverlay'
 import { useUrlbarSuggest } from '@/features/urlbar/useUrlbarSuggest'
 import { watchLayout } from '@/lib/layoutWatch'
 import { isPrivate } from '@/features/workspaces/lib/containers'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 /** Hide the http(s):// prefix in the address bar. */
 function displayUrl(url: string): string {
@@ -130,7 +131,7 @@ function AutofillKey({ activeTab }: { activeTab: Tab | null }) {
         .show({ x: 0, y: 0, width: window.innerWidth, height: window.innerHeight })
         .catch(() => undefined)
       openRef.current = true
-      await emit(VAULTMENU_OPEN_EVENT, { ...a, fill }).catch(() => undefined)
+      await emitInWindow(VAULTMENU_OPEN_EVENT, { ...a, fill }).catch(() => undefined)
     },
     [anchorRect, overlay],
   )
@@ -268,7 +269,7 @@ function AutofillKey({ activeTab }: { activeTab: Tab | null }) {
   useEffect(() => {
     let unC: UnlistenFn | null = null
     let cancelled = false
-    void listen<void>(VAULTMENU_CLOSE_EVENT, () => void close()).then((fn) =>
+    void listenInWindow(VAULTMENU_CLOSE_EVENT, () => void close()).then((fn) =>
       cancelled ? fn() : (unC = fn),
     )
     return () => {
@@ -285,7 +286,7 @@ function AutofillKey({ activeTab }: { activeTab: Tab | null }) {
       void overlay
         .show({ x: 0, y: 0, width: window.innerWidth, height: window.innerHeight })
         .catch(() => undefined)
-      void emit(VAULTMENU_OPEN_EVENT, a).catch(() => undefined)
+      void emitInWindow(VAULTMENU_OPEN_EVENT, a).catch(() => undefined)
     }
     return watchLayout(document.querySelector('.kb-content-host'), onResize)
   }, [anchorRect, overlay])
@@ -572,7 +573,7 @@ function BookmarkStar({ activeTab }: { activeTab: Tab | null }) {
     await overlay
       .show({ x: 0, y: 0, width: window.innerWidth, height: window.innerHeight })
       .catch(() => undefined)
-    await emit(BMPICKER_OPEN_EVENT, {
+    await emitInWindow(BMPICKER_OPEN_EVENT, {
       bookmarkId: bm.id,
       workspaceId: wsId,
       currentFolderId: lastFolderId,

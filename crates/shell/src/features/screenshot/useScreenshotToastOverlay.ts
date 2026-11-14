@@ -10,7 +10,7 @@
  */
 
 import { useEffect, useRef } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import type { UnlistenFn } from '@tauri-apps/api/event'
 
 import { useOverlay } from '@/hooks/useOverlay'
 import {
@@ -19,6 +19,7 @@ import {
   SCREENSHOT_TOAST_READY_EVENT,
   SCREENSHOT_TOAST_SHOWN_EVENT,
 } from '@/features/screenshot/screenshot'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 /** Top-right region the toast webview occupies (logical px). Wider/taller than
  *  the card so the drop-in animation isn't clipped on its sides. */
@@ -46,19 +47,19 @@ export function useScreenshotToastOverlay(): void {
       void (async () => {
         armedRef.current = true
         await overlay.show(rect())
-        void emit(SCREENSHOT_TOAST_SHOWN_EVENT).catch(() => undefined)
+        void emitInWindow(SCREENSHOT_TOAST_SHOWN_EVENT).catch(() => undefined)
       })()
     }
     window.addEventListener(SCREENSHOT_CAPTURED_EVENT, onCaptured)
 
-    void listen<void>(SCREENSHOT_TOAST_READY_EVENT, () => {
-      if (armedRef.current) void emit(SCREENSHOT_TOAST_SHOWN_EVENT).catch(() => undefined)
+    void listenInWindow(SCREENSHOT_TOAST_READY_EVENT, () => {
+      if (armedRef.current) void emitInWindow(SCREENSHOT_TOAST_SHOWN_EVENT).catch(() => undefined)
     }).then((fn) => {
       if (cancelled) fn()
       else unlistens.push(fn)
     })
 
-    void listen<void>(SCREENSHOT_TOAST_CLOSED_EVENT, () => {
+    void listenInWindow(SCREENSHOT_TOAST_CLOSED_EVENT, () => {
       armedRef.current = false
       void overlay.hide().catch(() => undefined)
     }).then((fn) => {

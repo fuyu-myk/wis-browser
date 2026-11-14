@@ -7,7 +7,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 
 import { commands } from '@/bindings/commands'
 import type { ExtensionAction, ExtensionPermissionRequest, StoreOffer, WorkspaceId } from '@/bindings/types'
@@ -22,6 +22,7 @@ import {
   promptBounds,
   type Box,
 } from '@/features/extensions/lib/extensionsMenu'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 export type ExtensionsMenuPayload =
   | {
@@ -92,7 +93,7 @@ export function useExtensionsMenu(
     await placePrompt(PROMPT_HEIGHT)
     const payload: ExtensionsMenuPayload = { kind: 'prompt', request }
     pendingRef.current = payload
-    void emit(EXT_MENU_OPEN, payload)
+    void emitInWindow(EXT_MENU_OPEN, payload)
   }, [ensure, placePrompt])
 
   useEffect(() => {
@@ -100,11 +101,11 @@ export function useExtensionsMenu(
     const unlistens: UnlistenFn[] = []
     const kept = keep(() => cancelled, unlistens)
 
-    void listen(EXT_MENU_READY, () => {
-      if (pendingRef.current) void emit(EXT_MENU_OPEN, pendingRef.current)
+    void listenInWindow(EXT_MENU_READY, () => {
+      if (pendingRef.current) void emitInWindow(EXT_MENU_OPEN, pendingRef.current)
     }).then(kept)
 
-    void listen(EXT_MENU_DONE, () => {
+    void listenInWindow(EXT_MENU_DONE, () => {
       const wasPrompt = pendingRef.current?.kind === 'prompt'
       pendingRef.current = null
       setOpen(false)
@@ -115,13 +116,13 @@ export function useExtensionsMenu(
       }
     }).then(kept)
 
-    void listen<PanelSize>(EXT_PROMPT_SIZE, (e) => {
+    void listenInWindow<PanelSize>(EXT_PROMPT_SIZE, (size) => {
       const current = pendingRef.current
       const fits =
         current?.kind === 'prompt'
-          ? e.payload.key === `prompt-${current.request.request}`
-          : current?.kind === 'menu' && e.payload.key === STORE_PANEL
-      if (fits) void placePrompt(e.payload.height).catch(() => undefined)
+          ? size.key === `prompt-${current.request.request}`
+          : current?.kind === 'menu' && size.key === STORE_PANEL
+      if (fits) void placePrompt(size.height).catch(() => undefined)
     }).then(kept)
 
     void listen<string>(EXT_STORE_DECLINED, (e) => {
@@ -201,7 +202,7 @@ export function useExtensionsMenu(
       await ensure()
       await commands.setOverlayBounds('extmenu', bounds.x, bounds.y, bounds.width, bounds.height)
       pendingRef.current = payload
-      void emit(EXT_MENU_OPEN, payload)
+      void emitInWindow(EXT_MENU_OPEN, payload)
       setOpen(true)
     }
     void show().catch(() => undefined)

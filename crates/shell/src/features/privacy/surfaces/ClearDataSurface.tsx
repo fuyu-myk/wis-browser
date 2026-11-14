@@ -11,7 +11,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { emit, type UnlistenFn } from '@tauri-apps/api/event'
 
 import { commands } from '@/bindings/commands'
 import type { SiteDataKind } from '@/bindings/types'
@@ -34,6 +34,7 @@ import { useThemeApply } from '@/hooks/useThemeApply'
 import { focusSurface } from '@/hooks/useSurfaceFocus'
 import { menusGlass } from '@/lib/glass'
 import { moveFocusByArrow } from '@/lib/arrowNav'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 const FOCUS_EVENT = 'wis-overlay-cleardata-focus'
 const CLOSED_EVENT = 'wis-overlay-cleardata-closed'
@@ -59,14 +60,14 @@ export function ClearDataSurface() {
 
   const close = useCallback(async () => {
     await commands.hideOverlay('cleardata').catch(() => undefined)
-    await emit(CLOSED_EVENT).catch(() => undefined)
+    await emitInWindow(CLOSED_EVENT).catch(() => undefined)
   }, [])
 
   // Reset to defaults each time the overlay is (re)focused/opened.
   useEffect(() => {
     let unlisten: UnlistenFn | null = null
     let cancelled = false
-    void listen<void>(FOCUS_EVENT, () => {
+    void listenInWindow(FOCUS_EVENT, () => {
       setScope('workspace')
       setRange('all')
       setWithHistory(true)

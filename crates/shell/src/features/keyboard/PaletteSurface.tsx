@@ -21,7 +21,7 @@
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { emit, type UnlistenFn } from '@tauri-apps/api/event'
 
 const SINK_MS = 220
 
@@ -46,6 +46,7 @@ import { useBrowserStateEvents } from '@/hooks/useBrowserStateEvents'
 import { useThemeApply } from '@/hooks/useThemeApply'
 import { menusGlass } from '@/lib/glass'
 import { isPrivate } from '@/features/workspaces/lib/containers'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 const KEYACTION_EVENT = 'wis-keyaction'
 const PALETTE_FOCUS_EVENT = 'wis-overlay-palette-focus'
@@ -107,7 +108,7 @@ export function PaletteSurface() {
     setHighlightId(null)
     setShowing(false)
     await commands.hideOverlay('palette').catch(() => undefined)
-    await emit(PALETTE_CLOSED_EVENT).catch(() => undefined)
+    await emitInWindow(PALETTE_CLOSED_EVENT).catch(() => undefined)
   }, [])
 
   const activateTab = useCallback(
@@ -305,7 +306,7 @@ export function PaletteSurface() {
   useEffect(() => {
     let unlisten: UnlistenFn | null = null
     let cancelled = false
-    void listen<void>(PALETTE_FOCUS_EVENT, () => {
+    void listenInWindow(PALETTE_FOCUS_EVENT, () => {
       setOpenNonce((n) => n + 1)
       setShowing(true)
       void commands.focusSelf().catch(() => undefined)

@@ -4,7 +4,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import type { UnlistenFn } from '@tauri-apps/api/event'
 
 import { commands } from '@/bindings/commands'
 import type { AccentColor } from '@/bindings/types'
@@ -22,6 +22,7 @@ import {
 } from '@/features/tabs/hooks/useIslandMenu'
 import { moveFocusByArrow } from '@/lib/arrowNav'
 import { accentName } from '@/lib/accents'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 const ACCENTS: AccentColor[] = [
   'primary',
@@ -47,9 +48,9 @@ export function IslandMenuSurface() {
   useEffect(() => {
     let unlisten: UnlistenFn | null = null
     let cancelled = false
-    void listen<IslandMenuTarget>(ISLAND_MENU_OPEN, (e) => {
-      setTarget(e.payload)
-      setDraft(e.payload.name)
+    void listenInWindow<IslandMenuTarget>(ISLAND_MENU_OPEN, (payload) => {
+      setTarget(payload)
+      setDraft(payload.name)
       setConfirming(false)
       void commands.focusSelf().catch(() => undefined)
       requestAnimationFrame(() => inputRef.current?.select())
@@ -57,7 +58,7 @@ export function IslandMenuSurface() {
       if (cancelled) fn()
       else unlisten = fn
     })
-    void emit(ISLAND_MENU_READY)
+    void emitInWindow(ISLAND_MENU_READY)
     return () => {
       cancelled = true
       unlisten?.()
@@ -67,7 +68,7 @@ export function IslandMenuSurface() {
   const close = () => {
     setTarget(null)
     void commands.hideOverlay('islandmenu').catch(() => undefined)
-    void emit(ISLAND_MENU_DONE)
+    void emitInWindow(ISLAND_MENU_DONE)
   }
 
   if (!target) return null

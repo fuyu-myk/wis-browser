@@ -1,6 +1,6 @@
 // Events between the widget-panel chrome overlays (`overlay-widgetresize`,
-// `overlay-widgetheader`) and the main chrome. Payload of move/end is the
-// horizontal drag delta (px) from the drag start.
+// `overlay-widgetheader`) and the main chrome. Payload of move/end is `{ dx }`,
+// the horizontal drag delta (px) from the drag start.
 
 export const WRESIZE_START_EVENT = 'wis-wresize-start'
 export const WRESIZE_MOVE_EVENT = 'wis-wresize-move'

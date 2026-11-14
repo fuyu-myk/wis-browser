@@ -10,7 +10,7 @@
  */
 
 import { useEffect, useRef } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 
 import { useOverlay } from '@/hooks/useOverlay'
@@ -24,6 +24,7 @@ import {
   type RemoteToastRequest,
   type ToastRequest,
 } from '@/lib/toast'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 /** Top-right region the toast webview occupies (logical px). Wider than the
  *  card so the drop-in animation isn't clipped on its sides. */
@@ -51,7 +52,7 @@ export function useToastOverlay(): void {
       messageRef.current = detail.message
       void (async () => {
         await overlay.show(rect())
-        void emit(TOAST_SHOW_EVENT, { message: detail.message }).catch(() => undefined)
+        void emitInWindow(TOAST_SHOW_EVENT, { message: detail.message }).catch(() => undefined)
       })()
     }
     window.addEventListener(TOAST_REQUEST_EVENT, onRequest)
@@ -65,15 +66,15 @@ export function useToastOverlay(): void {
       else unlistens.push(fn)
     })
 
-    void listen<void>(TOAST_READY_EVENT, () => {
+    void listenInWindow(TOAST_READY_EVENT, () => {
       if (messageRef.current)
-        void emit(TOAST_SHOW_EVENT, { message: messageRef.current }).catch(() => undefined)
+        void emitInWindow(TOAST_SHOW_EVENT, { message: messageRef.current }).catch(() => undefined)
     }).then((fn) => {
       if (cancelled) fn()
       else unlistens.push(fn)
     })
 
-    void listen<void>(TOAST_CLOSED_EVENT, () => {
+    void listenInWindow(TOAST_CLOSED_EVENT, () => {
       messageRef.current = null
       void overlay.hide().catch(() => undefined)
     }).then((fn) => {

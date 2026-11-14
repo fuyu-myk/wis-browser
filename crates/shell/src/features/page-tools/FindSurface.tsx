@@ -13,7 +13,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 
 const SINK_MS = 220
@@ -27,6 +27,7 @@ import { useBrowserState } from '@/hooks/useBrowserState'
 import { useBrowserStateEvents } from '@/hooks/useBrowserStateEvents'
 import { useThemeApply } from '@/hooks/useThemeApply'
 import { menusGlass } from '@/lib/glass'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 const KEYACTION_EVENT = 'wis-keyaction'
 const FIND_RESULT_EVENT = 'wis-find-result'
@@ -112,7 +113,7 @@ export function FindSurface() {
     window.setTimeout(() => {
       setOpen(false)
       setClosing(false)
-      void emit(FIND_CLOSE_REQUEST_EVENT)
+      void emitInWindow(FIND_CLOSE_REQUEST_EVENT)
       void commands.hideOverlay('find').catch(() => undefined)
     }, SINK_MS)
   }, [])
@@ -121,7 +122,7 @@ export function FindSurface() {
   useEffect(() => {
     let unlisten: UnlistenFn | null = null
     let cancelled = false
-    void listen<void>(FIND_FOCUS_EVENT, () => {
+    void listenInWindow(FIND_FOCUS_EVENT, () => {
       setOpen(true)
       setClosing(false)
       void commands.focusSelf().catch(() => undefined)

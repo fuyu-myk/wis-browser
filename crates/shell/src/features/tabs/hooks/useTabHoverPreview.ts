@@ -11,11 +11,11 @@
  */
 
 import { useEffect, useRef } from 'react'
-import { emit } from '@tauri-apps/api/event'
 
 import { commands } from '@/bindings/commands'
 import type { LayoutMode, Tab, TabId } from '@/bindings/types'
 import { useBrowserState } from '@/hooks/useBrowserState'
+import { emitInWindow } from '@/lib/windowEvents'
 
 export const TABPREVIEW_SHOW_EVENT = 'wis-tabpreview-show'
 export const TABPREVIEW_HIDE_EVENT = 'wis-tabpreview-hide'
@@ -95,7 +95,7 @@ export function useTabHoverPreview(): void {
       hoveredRef.current = null
       if (!openRef.current) return
       openRef.current = false
-      void emit(TABPREVIEW_HIDE_EVENT)
+      void emitInWindow(TABPREVIEW_HIDE_EVENT)
       void commands.hideOverlay('tabpreview').catch(() => undefined)
     }
     const show = async (id: TabId, anchor: DOMRect) => {
@@ -116,7 +116,7 @@ export function useTabHoverPreview(): void {
         return
       }
       openRef.current = true
-      void emit(TABPREVIEW_SHOW_EVENT, { tabId: id, title: tab.title, url: tab.url })
+      void emitInWindow(TABPREVIEW_SHOW_EVENT, { tabId: id, title: tab.title, url: tab.url })
     }
 
     const onOver = (e: PointerEvent) => {

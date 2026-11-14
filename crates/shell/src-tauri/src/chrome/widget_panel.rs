@@ -46,6 +46,8 @@ const WIDGET_ENTRANCE_MS: u64 = 220;
 struct WPanelNavPayload {
     id: String,
     url: String,
+    /// The window holding the panel, whose chrome caches its URL.
+    window: String,
 }
 
 fn notify_panels_changed(app: &AppHandle) {
@@ -519,6 +521,7 @@ pub async fn open_widget_panel(
     builder = builder.on_page_load({
         let app = app.clone();
         let id = id.clone();
+        let window = window.label().to_string();
         move |_webview, payload: PageLoadPayload<'_>| {
             // Skip the about:blank placeholder.
             if matches!(payload.event(), PageLoadEvent::Started)
@@ -529,6 +532,7 @@ pub async fn open_widget_panel(
                     WPanelNavPayload {
                         id: id.clone(),
                         url: payload.url().to_string(),
+                        window: window.clone(),
                     },
                 );
             }

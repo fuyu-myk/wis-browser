@@ -7,7 +7,7 @@
  */
 
 import { useEffect, useState } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import type { UnlistenFn } from '@tauri-apps/api/event'
 
 import { commands } from '@/bindings/commands'
 import { cx } from '@/lib/cx'
@@ -18,6 +18,7 @@ import { useThemeApply } from '@/hooks/useThemeApply'
 import { useEscapeKey, useSurfaceFocus } from '@/hooks/useSurfaceFocus'
 import { menusGlass } from '@/lib/glass'
 import type { AppLaunchRequest } from '@/features/page-prompts/useAppLaunchOverlay'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 const SHOW_EVENT = 'wis-applaunch-show'
 const CLOSE_EVENT = 'wis-applaunch-close'
@@ -37,15 +38,15 @@ export function AppLaunchSurface() {
   useEffect(() => {
     let unlisten: UnlistenFn | null = null
     let cancelled = false
-    void listen<AppLaunchRequest>(SHOW_EVENT, (e) => {
-      setReq(e.payload)
+    void listenInWindow<AppLaunchRequest>(SHOW_EVENT, (payload) => {
+      setReq(payload)
       setRemember(false)
       requestAnimationFrame(() => setOpen(true))
     }).then((fn) => {
       if (cancelled) fn()
       else unlisten = fn
     })
-    void emit(READY_EVENT)
+    void emitInWindow(READY_EVENT)
     return () => {
       cancelled = true
       unlisten?.()
@@ -70,7 +71,7 @@ export function AppLaunchSurface() {
     setOpen(false)
     window.setTimeout(() => {
       setReq(null)
-      void emit(CLOSE_EVENT)
+      void emitInWindow(CLOSE_EVENT)
     }, EXIT_MS)
   }
 

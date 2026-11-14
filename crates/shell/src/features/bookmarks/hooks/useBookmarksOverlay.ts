@@ -8,10 +8,11 @@
  */
 
 import { useCallback, useEffect, useRef } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { emit, type UnlistenFn } from '@tauri-apps/api/event'
 
 import { useOverlay } from '@/hooks/useOverlay'
 import { BOOKMARKS_CLOSED_EVENT, BOOKMARKS_OPEN_EVENT } from '@/features/bookmarks/lib/bookmarkMenu'
+import { listenInWindow } from '@/lib/windowEvents'
 
 export function useBookmarksOverlay(): void {
   const overlay = useOverlay('bookmarks')
@@ -57,7 +58,7 @@ export function useBookmarksOverlay(): void {
   useEffect(() => {
     let unlisten: UnlistenFn | null = null
     let cancelled = false
-    void listen<void>(BOOKMARKS_CLOSED_EVENT, () => {
+    void listenInWindow(BOOKMARKS_CLOSED_EVENT, () => {
       openRef.current = false
     }).then((fn) => {
       if (cancelled) fn()

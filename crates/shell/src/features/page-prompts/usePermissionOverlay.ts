@@ -10,10 +10,11 @@
  */
 
 import { useEffect, useRef, type RefObject } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import type { UnlistenFn } from '@tauri-apps/api/event'
 
 import { useOverlay } from '@/hooks/useOverlay'
 import { watchLayout } from '@/lib/layoutWatch'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 const REQUEST_EVENT = 'wis-permission-request'
 const SHOW_EVENT = 'wis-permission-show'
@@ -60,20 +61,20 @@ export function usePermissionOverlay(hostRef: RefObject<HTMLElement>): void {
       }
       showingRef.current = true
       await overlay.show(rect)
-      void emit(SHOW_EVENT, req)
+      void emitInWindow(SHOW_EVENT, req)
     }
 
-    void listen<PermissionRequest>(REQUEST_EVENT, (e) => {
-      queueRef.current.push(e.payload)
+    void listenInWindow<PermissionRequest>(REQUEST_EVENT, (payload) => {
+      queueRef.current.push(payload)
       if (!showingRef.current) void showNext()
     }).then((fn) => (cancelled ? fn() : unlistens.push(fn)))
 
-    void listen<void>(READY_EVENT, () => {
+    void listenInWindow(READY_EVENT, () => {
       const req = queueRef.current[0]
-      if (showingRef.current && req) void emit(SHOW_EVENT, req)
+      if (showingRef.current && req) void emitInWindow(SHOW_EVENT, req)
     }).then((fn) => (cancelled ? fn() : unlistens.push(fn)))
 
-    void listen<void>(CLOSE_EVENT, () => {
+    void listenInWindow(CLOSE_EVENT, () => {
       queueRef.current.shift()
       void overlay.hide().catch(() => undefined)
       window.setTimeout(() => {

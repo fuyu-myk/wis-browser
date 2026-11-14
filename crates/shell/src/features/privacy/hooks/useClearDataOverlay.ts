@@ -8,9 +8,10 @@
  */
 
 import { useCallback, useEffect, useRef } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import type { UnlistenFn } from '@tauri-apps/api/event'
 
 import { useOverlay } from '@/hooks/useOverlay'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 /** DOM event (menu/palette/settings) that opens the dialog. */
 export const OPEN_CLEAR_DATA_EVENT = 'wis-open-clear-data'
@@ -24,7 +25,7 @@ export function useClearDataOverlay(): void {
   const open = useCallback(async () => {
     await overlay.show({ x: 0, y: 0, width: window.innerWidth, height: window.innerHeight })
     openRef.current = true
-    await emit(CLEAR_DATA_FOCUS_EVENT).catch(() => undefined)
+    await emitInWindow(CLEAR_DATA_FOCUS_EVENT).catch(() => undefined)
   }, [overlay])
 
   useEffect(() => {
@@ -45,7 +46,7 @@ export function useClearDataOverlay(): void {
   useEffect(() => {
     let unlisten: UnlistenFn | null = null
     let cancelled = false
-    void listen<void>(CLEAR_DATA_CLOSED_EVENT, () => {
+    void listenInWindow(CLEAR_DATA_CLOSED_EVENT, () => {
       openRef.current = false
     }).then((fn) => {
       if (cancelled) fn()

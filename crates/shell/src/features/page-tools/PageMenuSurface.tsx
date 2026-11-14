@@ -40,6 +40,7 @@ import { AI_ASK_EVENT } from '@/features/ai/lib/aiAsk'
 import { POPOUT_MENU_EVENT, type PopoutMenuPayload } from '@/features/video-popout/videoPopout'
 import { activeEngine, isCanvasUrl, isStreamPlaylist, isWebUrl, sourceUrlFor } from '@/lib/url'
 import { sendRows, sentItemFor, sentToast } from '@/features/page-tools/sendToCanvas'
+import { emitInWindow } from '@/lib/windowEvents'
 
 /** Kept off the window edges. */
 const MARGIN = 8
@@ -80,7 +81,7 @@ export function PageMenuSurface() {
     const tabId = target?.tabId ?? null
     setTarget(null)
     await commands.hideOverlay('pagemenu').catch(() => undefined)
-    await emit(PAGE_MENU_DONE_EVENT).catch(() => undefined)
+    await emitInWindow(PAGE_MENU_DONE_EVENT).catch(() => undefined)
     if (tabId && currentPlatform() !== 'macos') {
       await commands.focusWebview(`tab-${tabId}`).catch(() => undefined)
     }
@@ -97,7 +98,7 @@ export function PageMenuSurface() {
       }
       setTarget(event.payload)
       // Tells the chrome this open was taken, so its safety net stands down.
-      void emit(PAGE_MENU_ACK_EVENT, event.payload.seq).catch(() => undefined)
+      void emitInWindow(PAGE_MENU_ACK_EVENT, { seq: event.payload.seq }).catch(() => undefined)
       void commands.focusSelf().catch(() => undefined)
     }).then((fn) => {
       if (cancelled) {
@@ -106,7 +107,7 @@ export function PageMenuSurface() {
       }
       unlisten = fn
       // Announced only once the listener is live.
-      void emit(PAGE_MENU_READY_EVENT).catch(() => undefined)
+      void emitInWindow(PAGE_MENU_READY_EVENT).catch(() => undefined)
     })
     return () => {
       cancelled = true

@@ -5,10 +5,11 @@
  */
 
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 
 import { commands } from '@/bindings/commands'
 import type { AccentColor, TabFolderId, WorkspaceId } from '@/bindings/types'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 export interface IslandMenuTarget {
   workspaceId: WorkspaceId
@@ -37,8 +38,8 @@ export function useIslandMenu(): {
   useEffect(() => {
     let unlisten: UnlistenFn | null = null
     let cancelled = false
-    void listen(ISLAND_MENU_READY, () => {
-      if (pendingRef.current) void emit(ISLAND_MENU_OPEN, pendingRef.current)
+    void listenInWindow(ISLAND_MENU_READY, () => {
+      if (pendingRef.current) void emitInWindow(ISLAND_MENU_OPEN, pendingRef.current)
     }).then((fn) => {
       if (cancelled) fn()
       else unlisten = fn
@@ -52,7 +53,7 @@ export function useIslandMenu(): {
   useEffect(() => {
     let unlisten: UnlistenFn | null = null
     let cancelled = false
-    void listen(ISLAND_MENU_DONE, () => {
+    void listenInWindow(ISLAND_MENU_DONE, () => {
       pendingRef.current = null
       setOpen(false)
     }).then((fn) => {
@@ -114,7 +115,7 @@ export function useIslandMenu(): {
     // Opened once shown: a hidden overlay cannot take keyboard focus.
     void place()
       .catch(() => undefined)
-      .then(() => emit(ISLAND_MENU_OPEN, target))
+      .then(() => emitInWindow(ISLAND_MENU_OPEN, target))
     setOpen(true)
   }
 

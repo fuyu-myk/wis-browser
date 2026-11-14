@@ -8,10 +8,11 @@
  */
 
 import { useCallback, useEffect, useRef } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { emit, type UnlistenFn } from '@tauri-apps/api/event'
 
 import { useOverlay } from '@/hooks/useOverlay'
 import { DOWNLOADS_CLOSED_EVENT, DOWNLOADS_OPEN_EVENT, DOWNLOADS_SHOWN_EVENT } from '@/features/downloads/downloads'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 export function useDownloadsOverlay(): void {
   const overlay = useOverlay('downloads')
@@ -30,7 +31,7 @@ export function useDownloadsOverlay(): void {
     // Force the popup to refetch on every open so it never shows stale data.
     void emit('browser-state-changed').catch(() => undefined)
     void emit('downloads-changed').catch(() => undefined)
-    void emit(DOWNLOADS_SHOWN_EVENT).catch(() => undefined)
+    void emitInWindow(DOWNLOADS_SHOWN_EVENT).catch(() => undefined)
   }, [overlay])
 
   const close = useCallback(async () => {
@@ -58,7 +59,7 @@ export function useDownloadsOverlay(): void {
   useEffect(() => {
     let unlisten: UnlistenFn | null = null
     let cancelled = false
-    void listen<void>(DOWNLOADS_CLOSED_EVENT, () => {
+    void listenInWindow(DOWNLOADS_CLOSED_EVENT, () => {
       openRef.current = false
     }).then((fn) => {
       if (cancelled) fn()

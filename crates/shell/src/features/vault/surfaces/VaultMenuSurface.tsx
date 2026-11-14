@@ -46,6 +46,7 @@ import { menusGlass } from '@/lib/glass'
 import { showRemoteToast } from '@/lib/toast'
 import { unlockProblem } from '@/features/vault/lib/vaultRecovery'
 import { moveFocusByArrow } from '@/lib/arrowNav'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 function hostOf(url: string): string {
   try {
@@ -135,10 +136,10 @@ export function VaultMenuSurface() {
     let unAddress: UnlistenFn | null = null
     let unCard: UnlistenFn | null = null
     let cancelled = false
-    void listen<VaultMenuAnchor>(VAULTMENU_OPEN_EVENT, (e) => {
-      setAnchor(e.payload)
+    void listenInWindow<VaultMenuAnchor>(VAULTMENU_OPEN_EVENT, (payload) => {
+      setAnchor(payload)
       void load()
-      const fill = e.payload.fill
+      const fill = payload.fill
       if (fill?.credentialId != null) void fillRef.current(fill.credentialId, fill.tab)
       else if (fill) void unlockOnlyRef.current(fill.tab)
     }).then((fn) => (cancelled ? fn() : (unOpen = fn)))
@@ -169,7 +170,7 @@ export function VaultMenuSurface() {
     asking?.resolve(false)
     setAnchor(null)
     void commands.hideOverlay('vaultmenu').catch(() => undefined)
-    void emit(VAULTMENU_CLOSE_EVENT).catch(() => undefined)
+    void emitInWindow(VAULTMENU_CLOSE_EVENT).catch(() => undefined)
     const page = refocusRef.current
     refocusRef.current = null
     if (page) void commands.focusWebview(`tab-${page}`).catch(() => undefined)

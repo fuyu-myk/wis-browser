@@ -24,6 +24,7 @@ import { useBrowserStateEvents } from '@/hooks/useBrowserStateEvents'
 import { useThemeApply } from '@/hooks/useThemeApply'
 import { menusGlass } from '@/lib/glass'
 import { motionOff, motionStill } from '@/lib/motion'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 const PEEK_SHOW_EVENT = 'wis-peek-show'
 const PEEK_CLOSE_EVENT = 'wis-peek-close'
@@ -149,8 +150,7 @@ export function PeekSurface() {
   useEffect(() => {
     let cancelled = false
     let unlisten: UnlistenFn | null = null
-    void listen<PeekPayload>(PEEK_SHOW_EVENT, (e) => {
-      const p = e.payload
+    void listenInWindow<PeekPayload>(PEEK_SHOW_EVENT, (p) => {
       if (openRef.current && p.href === hrefRef.current) return // de-dupe replays
       textRef.current = p.text
       originRef.current =
@@ -168,7 +168,7 @@ export function PeekSurface() {
       if (cancelled) fn()
       else {
         unlisten = fn
-        void emit(PEEK_READY_EVENT)
+        void emitInWindow(PEEK_READY_EVENT)
       }
     })
     return () => {

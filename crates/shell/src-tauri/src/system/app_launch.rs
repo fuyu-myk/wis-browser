@@ -8,6 +8,7 @@
 //! redirects enter through the navigation delegate `popup_chrome` installs,
 //! Linux ones through wry's popup navigation hook.
 
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use serde::Serialize;
@@ -38,19 +39,41 @@ pub struct PendingAppLaunch {
     /// Remember-key: `"<scheme>|<initiator host>"`, or `None` when no site is
     /// known.
     pub key: Option<String>,
+    /// The window whose chrome shows the prompt.
+    pub window: String,
 }
 
 impl PendingAppLaunch {
-    /// Whether a new launch re-raises this prompt instead of adding one.
-    fn joins(&self, key: Option<&str>, url: &Url) -> bool {
-        self.key.as_deref() == key && (key.is_some() || self.url == *url)
+    /// Whether a new launch in `window` re-raises this prompt instead of
+    /// adding one.
+    fn joins(&self, key: Option<&str>, url: &Url, window: &str) -> bool {
+        self.window == window && self.key.as_deref() == key && (key.is_some() || self.url == *url)
     }
+}
+
+/// Drops the prompts that were in `window`.
+fn drop_in(pending: &mut HashMap<u64, PendingAppLaunch>, window: &str) {
+    pending.retain(|_, p| p.window != window);
+}
+
+/// Drops the launches waiting in `window`, which has closed.
+pub fn drop_pending_in(app: &AppHandle, window: &str) {
+    drop_in(
+        &mut app
+            .state::<AppState>()
+            .pending_app_launch
+            .lock()
+            .expect("pending_app_launch poisoned"),
+        window,
+    );
 }
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct AppLaunchRequest {
     request_id: u64,
+    /// The window whose chrome shows the prompt.
+    window: String,
     url: String,
     scheme: String,
     initiator_host: Option<String>,
@@ -78,7 +101,8 @@ pub fn intake_from_tab(app: &AppHandle, tab_id: TabId, url: Url) {
                 .and_then(|t| site_url(&t.url)?.host_str().map(str::to_string))
         };
 
-        intake(&app, initiator_host, url);
+        let window = window_of(&app, &format!("tab-{}", tab_id.as_uuid()));
+        intake(&app, window, initiator_host, url);
     });
 }
 
@@ -93,7 +117,7 @@ pub fn intake_from_webview(app: &AppHandle, label: String, url: Url) {
             .get(&label)
             .and_then(|wv| wv.url().ok())
             .and_then(|u| site_url(&u)?.host_str().map(str::to_string));
-        intake(&app, initiator_host, url);
+        intake(&app, window_of(&app, &label), initiator_host, url);
     });
 }
 
@@ -105,8 +129,56 @@ pub fn intake_global(initiator_host: Option<String>, url: Url) {
     if let Some(app) = APP.get() {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
-            intake(&app, initiator_host, url);
+            intake(&app, popup_window(&app), initiator_host, url);
         });
+    }
+}
+
+/// The window holding the webview labelled `label`.
+fn window_of(app: &AppHandle, label: &str) -> Option<String> {
+    app.webviews()
+        .get(label)
+        .map(|webview| webview.window().label().to_string())
+}
+
+/// A browser window, whose chrome shows the prompt.
+fn is_browser_window(label: &str) -> bool {
+    label == "main" || label.starts_with("win-")
+}
+
+/// The browser window focused last. A popup takes focus from its opener, so
+/// this stays set while the popup is in front.
+static LAST_BROWSER_WINDOW: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Notes a browser window taking focus.
+pub(crate) fn window_focused(label: &str, focused: bool) {
+    if focused && is_browser_window(label) {
+        *LAST_BROWSER_WINDOW
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(label.to_owned());
+    }
+}
+
+/// Where an engine popup's launch is asked about, as no webview label places
+/// the popup: the browser window focused last while it is open, else the only
+/// one open.
+fn popup_window(app: &AppHandle) -> Option<String> {
+    let recent = LAST_BROWSER_WINDOW
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let open: Vec<String> = app.windows().into_keys().collect();
+    popup_window_of(recent.as_deref(), &open)
+}
+
+fn popup_window_of(recent: Option<&str>, open: &[String]) -> Option<String> {
+    let mut browsers = open.iter().filter(|label| is_browser_window(label));
+    if let Some(recent) = recent.filter(|recent| browsers.clone().any(|label| label == recent)) {
+        return Some(recent.to_owned());
+    }
+    match (browsers.next(), browsers.next()) {
+        (Some(only), None) => Some(only.clone()),
+        _ => None,
     }
 }
 
@@ -134,8 +206,9 @@ fn remember_key(scheme: &str, initiator_host: Option<&str>) -> Option<String> {
 /// or drops immediately, otherwise the prompt overlay is raised.
 /// `initiator_host` is the site that triggered the launch; `None` when unknown,
 /// which always prompts and is never remembered. One prompt per remember-key
-/// is in flight at a time.
-pub fn intake(app: &AppHandle, initiator_host: Option<String>, url: Url) {
+/// is in flight at a time. The prompt shows in `window`; with none, the launch
+/// is dropped.
+pub fn intake(app: &AppHandle, window: Option<String>, initiator_host: Option<String>, url: Url) {
     let scheme = url.scheme().to_string();
     if !wis_core::navigation::app_launch::is_app_scheme(&scheme) {
         return;
@@ -163,6 +236,11 @@ pub fn intake(app: &AppHandle, initiator_host: Option<String>, url: Url) {
         None => {}
     }
 
+    let Some(window) = window else {
+        log::warn!("app launch for {scheme} not offered: no window to ask in");
+        return;
+    };
+
     let (app_name, has_handler) = handler_app(&url);
 
     let (request_id, shown) = {
@@ -172,7 +250,7 @@ pub fn intake(app: &AppHandle, initiator_host: Option<String>, url: Url) {
             .expect("pending_app_launch poisoned");
         let in_flight = pending
             .iter()
-            .find(|(_, p)| p.joins(key.as_deref(), &url))
+            .find(|(_, p)| p.joins(key.as_deref(), &url, &window))
             .map(|(id, p)| (*id, p.url.to_string()));
         match in_flight {
             Some(found) => found,
@@ -190,6 +268,7 @@ pub fn intake(app: &AppHandle, initiator_host: Option<String>, url: Url) {
                     PendingAppLaunch {
                         url: url.clone(),
                         key,
+                        window: window.clone(),
                     },
                 );
 
@@ -202,6 +281,7 @@ pub fn intake(app: &AppHandle, initiator_host: Option<String>, url: Url) {
         APP_LAUNCH_REQUEST_EVENT,
         AppLaunchRequest {
             request_id,
+            window,
             url: shown,
             scheme,
             initiator_host,
@@ -398,16 +478,41 @@ mod tests {
         PendingAppLaunch {
             url: Url::parse(url).unwrap(),
             key: key.map(str::to_string),
+            window: "main".into(),
         }
+    }
+
+    #[test]
+    fn a_launch_joins_only_a_prompt_in_its_own_window() {
+        let waiting = pending("zoommtg://zoom.us/join?confno=1", Some("zoommtg|zoom.us"));
+        let next = Url::parse("zoommtg://zoom.us/join?confno=2").unwrap();
+        assert!(waiting.joins(Some("zoommtg|zoom.us"), &next, "main"));
+        assert!(!waiting.joins(Some("zoommtg|zoom.us"), &next, "win-2"));
+    }
+
+    #[test]
+    fn a_closed_window_s_launch_prompts_go_with_it() {
+        let mut waiting = std::collections::HashMap::from([
+            (1, pending("zoommtg://zoom.us/join?confno=1", None)),
+            (
+                2,
+                PendingAppLaunch {
+                    window: "win-2".into(),
+                    ..pending("zoommtg://zoom.us/join?confno=2", None)
+                },
+            ),
+        ]);
+        drop_in(&mut waiting, "main");
+        assert_eq!(waiting.keys().copied().collect::<Vec<_>>(), [2]);
     }
 
     #[test]
     fn a_site_joins_its_own_prompt_for_that_scheme() {
         let waiting = pending("zoommtg://zoom.us/join?confno=1", Some("zoommtg|zoom.us"));
         let next = Url::parse("zoommtg://zoom.us/join?confno=2").unwrap();
-        assert!(waiting.joins(Some("zoommtg|zoom.us"), &next));
-        assert!(!waiting.joins(Some("zoommtg|example.com"), &next));
-        assert!(!waiting.joins(None, &next));
+        assert!(waiting.joins(Some("zoommtg|zoom.us"), &next, "main"));
+        assert!(!waiting.joins(Some("zoommtg|example.com"), &next, "main"));
+        assert!(!waiting.joins(None, &next, "main"));
     }
 
     #[test]
@@ -415,13 +520,57 @@ mod tests {
         let waiting = pending("zoommtg://zoom.us/join?confno=1", None);
         let same = Url::parse("zoommtg://zoom.us/join?confno=1").unwrap();
         let other = Url::parse("zoommtg://zoom.us/join?confno=2").unwrap();
-        assert!(waiting.joins(None, &same));
-        assert!(!waiting.joins(None, &other));
+        assert!(waiting.joins(None, &same, "main"));
+        assert!(!waiting.joins(None, &other, "main"));
     }
 
     #[test]
     fn a_launch_from_no_known_site_is_never_remembered() {
         assert_eq!(remember_key("zoommtg", None), None);
         assert_eq!(remember_key("zoommtg", Some("")), None);
+    }
+
+    #[test]
+    fn a_prompt_names_the_window_that_shows_it() {
+        let request = AppLaunchRequest {
+            request_id: 3,
+            window: "win-2".into(),
+            url: "zoommtg://zoom.us/join".into(),
+            scheme: "zoommtg".into(),
+            initiator_host: None,
+            app_name: None,
+            has_handler: false,
+        };
+        let json = serde_json::to_value(request).unwrap();
+        assert_eq!(json["window"], "win-2");
+        assert_eq!(json["requestId"], 3);
+    }
+
+    #[test]
+    fn only_browser_windows_show_the_prompt() {
+        assert!(is_browser_window("main"));
+        assert!(is_browser_window("win-2"));
+        assert!(!is_browser_window("video-popout"));
+    }
+
+    #[test]
+    fn a_popup_s_launch_asks_in_the_window_last_focused_while_it_is_open() {
+        let open = [
+            "main".to_owned(),
+            "win-2".to_owned(),
+            "video-popout".to_owned(),
+        ];
+        assert_eq!(
+            popup_window_of(Some("win-2"), &open).as_deref(),
+            Some("win-2")
+        );
+        assert_eq!(popup_window_of(Some("win-9"), &open), None, "closed since");
+        assert_eq!(
+            popup_window_of(None, &open),
+            None,
+            "two could be its opener"
+        );
+        let alone = ["win-2".to_owned(), "video-popout".to_owned()];
+        assert_eq!(popup_window_of(None, &alone).as_deref(), Some("win-2"));
     }
 }

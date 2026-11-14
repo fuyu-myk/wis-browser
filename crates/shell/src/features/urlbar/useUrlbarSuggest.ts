@@ -14,7 +14,7 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import type { UnlistenFn } from '@tauri-apps/api/event'
 import type { KeyboardEvent, RefObject } from 'react'
 
 import { commands } from '@/bindings/commands'
@@ -34,6 +34,7 @@ import {
   type RenderRow,
   type UrlbarIndexPayload,
 } from '@/features/urlbar/urlbarSuggest'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 /** Gap between the address-bar pill's bottom edge and the dropdown. */
 const GAP = 8
@@ -143,7 +144,7 @@ export function useUrlbarSuggest(args: UseUrlbarSuggestArgs): UrlbarSuggestApi {
     const h = highlightRef.current
     setExpanded(rows.length > 0)
     setSpoken(h >= 0 && h < rows.length ? spokenRow(rows[h], h, rows.length) : '')
-    void emit(URLBAR_RENDER_EVENT, {
+    void emitInWindow(URLBAR_RENDER_EVENT, {
       rows: rowsRef.current,
       highlight: highlightRef.current,
     }).catch(() => undefined)
@@ -377,13 +378,13 @@ export function useUrlbarSuggest(args: UseUrlbarSuggestArgs): UrlbarSuggestApi {
     let unPick: UnlistenFn | null = null
     let unRemove: UnlistenFn | null = null
     let cancelled = false
-    void listen<UrlbarIndexPayload>(URLBAR_PICK_EVENT, (e) => {
+    void listenInWindow<UrlbarIndexPayload>(URLBAR_PICK_EVENT, ({ index }) => {
       cancelBlur()
-      pickRow(e.payload.index)
+      pickRow(index)
     }).then((fn) => (cancelled ? fn() : (unPick = fn)))
-    void listen<UrlbarIndexPayload>(URLBAR_REMOVE_EVENT, (e) => {
+    void listenInWindow<UrlbarIndexPayload>(URLBAR_REMOVE_EVENT, ({ index }) => {
       cancelBlur()
-      void removeRow(e.payload.index)
+      void removeRow(index)
     }).then((fn) => (cancelled ? fn() : (unRemove = fn)))
     return () => {
       cancelled = true

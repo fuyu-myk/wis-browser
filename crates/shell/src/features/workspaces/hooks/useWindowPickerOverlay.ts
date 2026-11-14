@@ -9,11 +9,12 @@
  */
 
 import { useCallback, useEffect, useRef } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import type { UnlistenFn } from '@tauri-apps/api/event'
 
 import { commands } from '@/bindings/commands'
 import { useOverlay } from '@/hooks/useOverlay'
 import { watchLayout } from '@/lib/layoutWatch'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 export const WINDOW_PICKER_OPEN_EVENT = 'wis-window-picker-open'
 
@@ -42,7 +43,7 @@ export function useWindowPickerOverlay(): void {
   const open = useCallback(async () => {
     await overlay.show(contentRect())
     openRef.current = true
-    await emit(PICKER_FOCUS_EVENT).catch(() => undefined)
+    await emitInWindow(PICKER_FOCUS_EVENT).catch(() => undefined)
   }, [overlay])
 
   const close = useCallback(async () => {
@@ -76,7 +77,7 @@ export function useWindowPickerOverlay(): void {
   useEffect(() => {
     let unlisten: UnlistenFn | null = null
     let cancelled = false
-    void listen<void>(PICKER_CLOSED_EVENT, () => {
+    void listenInWindow(PICKER_CLOSED_EVENT, () => {
       openRef.current = false
     }).then((fn) => {
       if (cancelled) fn()

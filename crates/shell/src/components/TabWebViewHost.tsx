@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 
 import { commands } from '@/bindings/commands'
 import type { BrowserState, KeyAction, PaneBranch, PaneNode, SplitDir, Tab, TabId } from '@/bindings/types'
@@ -22,6 +22,7 @@ import { useVideoPopout } from '@/features/video-popout/useVideoPopout'
 import { FOCUS_LAUNCHPAD_SEARCH_EVENT } from '@/features/new-tab/NewTabPage'
 import { PANE_GLIDE_MS, PaneView, type PaneSide } from '@/components/SplitPaneHost'
 import { motionStill } from '@/lib/motion'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 const KEYACTION_EVENT = 'wis-keyaction'
 const FIND_FOCUS_EVENT = 'wis-overlay-find-focus'
@@ -417,7 +418,7 @@ export function TabWebViewHost({ state, onDiscardedChange }: TabWebViewHostProps
       // it): the reveal-transition restack can't fire, so promote explicitly.
       await commands.promoteOverlay('find').catch(() => undefined)
       findOpenRef.current = true
-      await emit(FIND_FOCUS_EVENT)
+      await emitInWindow(FIND_FOCUS_EVENT)
     }
     const closeFind = async () => {
       findOpenRef.current = false
@@ -442,7 +443,7 @@ export function TabWebViewHost({ state, onDiscardedChange }: TabWebViewHostProps
       else unlistens.push(fn)
     })
 
-    void listen<void>(FIND_CLOSE_REQUEST_EVENT, () => {
+    void listenInWindow(FIND_CLOSE_REQUEST_EVENT, () => {
       void closeFind()
     }).then((fn) => {
       if (cancelled) fn()

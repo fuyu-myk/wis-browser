@@ -12,7 +12,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import type { UnlistenFn } from '@tauri-apps/api/event'
 
 import { commands } from '@/bindings/commands'
 import type { AccentColor, SplitDir, TabFolderId, TabId, WorkspaceId } from '@/bindings/types'
@@ -28,6 +28,7 @@ import { menusGlass } from '@/lib/glass'
 import { moveFocusByArrow } from '@/lib/arrowNav'
 import { useTabAudio } from '@/features/tabs/hooks/useTabAudio'
 import { isPrivate } from '@/features/workspaces/lib/containers'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 const OPEN_EVENT = 'wis-tabmenu-open'
 const READY_EVENT = 'wis-tabmenu-ready'
@@ -75,8 +76,8 @@ export function TabContextMenuSurface() {
   useEffect(() => {
     let unlisten: UnlistenFn | null = null
     let cancelled = false
-    void listen<OpenPayload>(OPEN_EVENT, (e) => {
-      setTarget(e.payload)
+    void listenInWindow<OpenPayload>(OPEN_EVENT, (payload) => {
+      setTarget(payload)
       setOpenNonce((n) => n + 1)
       void qc.invalidateQueries({ queryKey: BROWSER_STATE_KEY })
       focusSurface()
@@ -84,7 +85,7 @@ export function TabContextMenuSurface() {
       if (cancelled) fn()
       else unlisten = fn
     })
-    void emit(READY_EVENT)
+    void emitInWindow(READY_EVENT)
     return () => {
       cancelled = true
       unlisten?.()
@@ -115,7 +116,7 @@ export function TabContextMenuSurface() {
   const close = () => {
     setTarget(null)
     void commands.hideOverlay('tabmenu').catch(() => undefined)
-    void emit(DONE_EVENT)
+    void emitInWindow(DONE_EVENT)
   }
 
   useEffect(() => {

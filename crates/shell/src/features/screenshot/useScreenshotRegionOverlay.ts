@@ -9,7 +9,7 @@
  */
 
 import { useCallback, useEffect, useRef } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import type { UnlistenFn } from '@tauri-apps/api/event'
 
 import { commands } from '@/bindings/commands'
 import type { TabId } from '@/bindings/types'
@@ -23,6 +23,7 @@ import {
   SCREENSHOT_REGION_RESULT_EVENT,
   type RegionRect,
 } from '@/features/screenshot/screenshot'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 export function useScreenshotRegionOverlay(): void {
   const overlay = useOverlay('screenshot-region')
@@ -43,7 +44,7 @@ export function useScreenshotRegionOverlay(): void {
       tabIdRef.current = tabId
       activeRef.current = true
       await overlay.show(fullRect())
-      void emit(SCREENSHOT_REGION_BEGIN_EVENT).catch(() => undefined)
+      void emitInWindow(SCREENSHOT_REGION_BEGIN_EVENT).catch(() => undefined)
     },
     [overlay],
   )
@@ -60,8 +61,8 @@ export function useScreenshotRegionOverlay(): void {
   useEffect(() => {
     let unlisten: UnlistenFn | null = null
     let cancelled = false
-    void listen<void>(SCREENSHOT_REGION_READY_EVENT, () => {
-      if (activeRef.current) void emit(SCREENSHOT_REGION_BEGIN_EVENT).catch(() => undefined)
+    void listenInWindow(SCREENSHOT_REGION_READY_EVENT, () => {
+      if (activeRef.current) void emitInWindow(SCREENSHOT_REGION_BEGIN_EVENT).catch(() => undefined)
     }).then((fn) => {
       if (cancelled) fn()
       else unlisten = fn
@@ -75,11 +76,11 @@ export function useScreenshotRegionOverlay(): void {
   useEffect(() => {
     let unlisten: UnlistenFn | null = null
     let cancelled = false
-    void listen<{ rect: RegionRect | null }>(SCREENSHOT_REGION_RESULT_EVENT, (e) => {
+    void listenInWindow<{ rect: RegionRect | null }>(SCREENSHOT_REGION_RESULT_EVENT, (payload) => {
       void (async () => {
         activeRef.current = false
         await overlay.hide()
-        const rect = e.payload.rect
+        const rect = payload.rect
         const tabId = tabIdRef.current
         if (!rect || !tabId) return
         let cropRect: RegionRect | null = rect

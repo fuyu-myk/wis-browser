@@ -22,6 +22,7 @@ import { cx } from '@/lib/cx'
 import { menusGlass } from '@/lib/glass'
 import { XIcon } from '@/lib/icons'
 import { isFeatureUnavailableHere } from '@/lib/platformSupport'
+import { emitInWindow } from '@/lib/windowEvents'
 import {
   SITE_PANEL_CLOSE,
   SITE_PANEL_DONE,
@@ -127,7 +128,7 @@ export function SitePanelSurface() {
   const close = () => {
     setPanel(null)
     void commands.hideOverlay('site').catch(() => undefined)
-    void emit(SITE_PANEL_DONE)
+    void emitInWindow(SITE_PANEL_DONE)
   }
 
   const change = (next: SiteProtection) => {

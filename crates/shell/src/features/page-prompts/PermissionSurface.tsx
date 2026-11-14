@@ -7,7 +7,7 @@
  */
 
 import { useEffect, useState } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import type { UnlistenFn } from '@tauri-apps/api/event'
 
 import { commands } from '@/bindings/commands'
 import { cx } from '@/lib/cx'
@@ -17,6 +17,7 @@ import { useBrowserStateEvents } from '@/hooks/useBrowserStateEvents'
 import { useThemeApply } from '@/hooks/useThemeApply'
 import { useEscapeKey, useSurfaceFocus } from '@/hooks/useSurfaceFocus'
 import { menusGlass } from '@/lib/glass'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 const SHOW_EVENT = 'wis-permission-show'
 const CLOSE_EVENT = 'wis-permission-close'
@@ -55,8 +56,8 @@ export function PermissionSurface() {
   useEffect(() => {
     let unlisten: UnlistenFn | null = null
     let cancelled = false
-    void listen<PermissionRequest>(SHOW_EVENT, (e) => {
-      setReq(e.payload)
+    void listenInWindow<PermissionRequest>(SHOW_EVENT, (payload) => {
+      setReq(payload)
       setRemember(true)
       requestAnimationFrame(() => setOpen(true))
     }).then((fn) => {
@@ -64,7 +65,7 @@ export function PermissionSurface() {
       else unlisten = fn
     })
     // Replay the current request in case the chrome showed it before mount.
-    void emit(READY_EVENT)
+    void emitInWindow(READY_EVENT)
     return () => {
       cancelled = true
       unlisten?.()
@@ -89,7 +90,7 @@ export function PermissionSurface() {
     setOpen(false)
     window.setTimeout(() => {
       setReq(null)
-      void emit(CLOSE_EVENT)
+      void emitInWindow(CLOSE_EVENT)
     }, EXIT_MS)
   }
 

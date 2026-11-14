@@ -8,7 +8,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import type { UnlistenFn } from '@tauri-apps/api/event'
 
 import { commands } from '@/bindings/commands'
 import { useBrowserState } from '@/hooks/useBrowserState'
@@ -20,6 +20,7 @@ import {
   SCREENSHOT_REGION_RESULT_EVENT,
   type RegionRect,
 } from '@/features/screenshot/screenshot'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 interface Box {
   x: number
@@ -43,13 +44,13 @@ export function ScreenshotRegionSurface() {
     startRef.current = null
     setBox(null)
     setActive(false)
-    void emit(SCREENSHOT_REGION_RESULT_EVENT, { rect }).catch(() => undefined)
+    void emitInWindow(SCREENSHOT_REGION_RESULT_EVENT, { rect }).catch(() => undefined)
     void commands.hideOverlay('screenshot-region').catch(() => undefined)
   }, [])
 
   useEffect(() => {
     let unlisten: UnlistenFn | null = null
-    void listen<void>(SCREENSHOT_REGION_BEGIN_EVENT, () => {
+    void listenInWindow(SCREENSHOT_REGION_BEGIN_EVENT, () => {
       draggingRef.current = false
       startRef.current = null
       setBox(null)
@@ -58,7 +59,7 @@ export function ScreenshotRegionSurface() {
       void commands.focusSelf().catch(() => undefined)
     }).then((fn) => {
       unlisten = fn
-      void emit(SCREENSHOT_REGION_READY_EVENT).catch(() => undefined)
+      void emitInWindow(SCREENSHOT_REGION_READY_EVENT).catch(() => undefined)
     })
     return () => unlisten?.()
   }, [])

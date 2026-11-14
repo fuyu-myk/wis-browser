@@ -15,11 +15,12 @@ import {
   type MutableRefObject,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 
 import { commands } from '@/bindings/commands'
 import type { TabId, WorkspaceId } from '@/bindings/types'
 import { clearAfterClick } from '@/features/tabs/lib/dragFlag'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 import type { MenuPoint } from '@/features/tabs/lib/tabKeys'
 
 const DRAG_THRESHOLD_PX = 6
@@ -242,9 +243,9 @@ export function useTabSplit({
   useEffect(() => {
     let unlisten: UnlistenFn | null = null
     let cancelled = false
-    void listen(READY_EVENT, () => {
+    void listenInWindow(READY_EVENT, () => {
       if (pendingRef.current) {
-        void emit(OPEN_EVENT, pendingRef.current)
+        void emitInWindow(OPEN_EVENT, pendingRef.current)
       }
     }).then((fn) => {
       if (cancelled) fn()
@@ -259,7 +260,7 @@ export function useTabSplit({
   useEffect(() => {
     let unlisten: UnlistenFn | null = null
     let cancelled = false
-    void listen(DONE_EVENT, () => {
+    void listenInWindow(DONE_EVENT, () => {
       pendingRef.current = null
       setMenuOpen(false)
     }).then((fn) => {
@@ -387,7 +388,7 @@ export function useTabSplit({
     }
     void place()
       .catch(() => undefined)
-      .then(() => emit(OPEN_EVENT, payload))
+      .then(() => emitInWindow(OPEN_EVENT, payload))
     setMenuOpen(true)
   }
 

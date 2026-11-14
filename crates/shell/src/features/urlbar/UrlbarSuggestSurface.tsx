@@ -9,7 +9,7 @@
  */
 
 import { Fragment, useEffect, useState } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import type { UnlistenFn } from '@tauri-apps/api/event'
 
 import { commands } from '@/bindings/commands'
 import { cx } from '@/lib/cx'
@@ -27,6 +27,7 @@ import {
   type RenderRow,
   type UrlbarRenderPayload,
 } from '@/features/urlbar/urlbarSuggest'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 // Process-wide (per-webview) favicon cache: url -> data URL (or null if the
 // origin has none cached). Lookups are read-only against the local favicon
@@ -75,9 +76,9 @@ export function UrlbarSuggestSurface() {
   useEffect(() => {
     let unlisten: UnlistenFn | null = null
     let cancelled = false
-    void listen<UrlbarRenderPayload>(URLBAR_RENDER_EVENT, (e) => {
-      setRows(e.payload.rows)
-      setHighlight(e.payload.highlight)
+    void listenInWindow<UrlbarRenderPayload>(URLBAR_RENDER_EVENT, (payload) => {
+      setRows(payload.rows)
+      setHighlight(payload.highlight)
       setHover(null) // a fresh list invalidates the hovered index
     }).then((fn) => (cancelled ? fn() : (unlisten = fn)))
     return () => {
@@ -141,7 +142,7 @@ function SuggestRowView({ row, index, active, onHover }: SuggestRowViewProps) {
       onMouseEnter={onHover}
       onMouseDown={(e) => {
         e.preventDefault()
-        void emit(URLBAR_PICK_EVENT, { index }).catch(() => undefined)
+        void emitInWindow(URLBAR_PICK_EVENT, { index }).catch(() => undefined)
       }}
     >
       <span className="kb-urlsug-ico" aria-hidden>
@@ -172,7 +173,7 @@ function SuggestRowView({ row, index, active, onHover }: SuggestRowViewProps) {
           onMouseDown={(e) => {
             e.preventDefault()
             e.stopPropagation()
-            void emit(URLBAR_REMOVE_EVENT, { index }).catch(() => undefined)
+            void emitInWindow(URLBAR_REMOVE_EVENT, { index }).catch(() => undefined)
           }}
         >
           <XIcon />

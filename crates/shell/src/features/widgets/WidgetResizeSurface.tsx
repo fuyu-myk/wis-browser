@@ -11,7 +11,6 @@
  */
 
 import { useRef } from 'react'
-import { emit } from '@tauri-apps/api/event'
 
 import { useBrowserState } from '@/hooks/useBrowserState'
 import { useBrowserStateEvents } from '@/hooks/useBrowserStateEvents'
@@ -21,6 +20,7 @@ import {
   WRESIZE_MOVE_EVENT,
   WRESIZE_START_EVENT,
 } from '@/features/widgets/widgetResize'
+import { emitInWindow } from '@/lib/windowEvents'
 
 export function WidgetResizeSurface() {
   useBrowserStateEvents()
@@ -39,7 +39,7 @@ export function WidgetResizeSurface() {
     draggingRef.current = true
     startXRef.current = e.clientX
     lastDxRef.current = 0
-    void emit(WRESIZE_START_EVENT).catch(() => undefined)
+    void emitInWindow(WRESIZE_START_EVENT).catch(() => undefined)
   }
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -48,7 +48,7 @@ export function WidgetResizeSurface() {
     if (rafRef.current !== null) return
     rafRef.current = requestAnimationFrame(() => {
       rafRef.current = null
-      void emit(WRESIZE_MOVE_EVENT, lastDxRef.current).catch(() => undefined)
+      void emitInWindow(WRESIZE_MOVE_EVENT, { dx: lastDxRef.current }).catch(() => undefined)
     })
   }
 
@@ -59,7 +59,7 @@ export function WidgetResizeSurface() {
       cancelAnimationFrame(rafRef.current)
       rafRef.current = null
     }
-    void emit(WRESIZE_END_EVENT, lastDxRef.current).catch(() => undefined)
+    void emitInWindow(WRESIZE_END_EVENT, { dx: lastDxRef.current }).catch(() => undefined)
   }
 
   return (

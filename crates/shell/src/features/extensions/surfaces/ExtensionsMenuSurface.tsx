@@ -6,7 +6,7 @@
  */
 
 import { Fragment, useEffect, useRef, useState } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { emit, type UnlistenFn } from '@tauri-apps/api/event'
 
 import { commands } from '@/bindings/commands'
 import type { ExtensionAction, StoreOffer } from '@/bindings/types'
@@ -26,6 +26,7 @@ import { ExtensionStoreAdd } from '@/features/extensions/components/ExtensionSto
 import { ExtensionStoreLink } from '@/features/extensions/components/ExtensionStoreLink'
 import { moveFocusByArrow } from '@/lib/arrowNav'
 import { isPrivate } from '@/features/workspaces/lib/containers'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 interface SiteLineProps {
   site: { host: string; allowed: boolean }
@@ -68,11 +69,11 @@ export function ExtensionsMenuSurface() {
       setLinking(null)
       setMenu(payload)
     }
-    void listen<ExtensionsMenuPayload>(EXT_MENU_OPEN, (e) => open(e.payload)).then((fn) => {
+    void listenInWindow<ExtensionsMenuPayload>(EXT_MENU_OPEN, open).then((fn) => {
       if (cancelled) fn()
       else unlisten = fn
     })
-    void emit(EXT_MENU_READY)
+    void emitInWindow(EXT_MENU_READY)
     return () => {
       cancelled = true
       unlisten?.()
@@ -89,7 +90,7 @@ export function ExtensionsMenuSurface() {
     setAdding(null)
     setLinking(null)
     void commands.hideOverlay('extmenu').catch(() => undefined)
-    void emit(EXT_MENU_DONE)
+    void emitInWindow(EXT_MENU_DONE)
   }
 
   if (linking) {

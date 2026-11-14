@@ -4,12 +4,12 @@
  */
 
 import { useLayoutEffect, useRef } from 'react'
-import { emit } from '@tauri-apps/api/event'
 
 import { commands } from '@/bindings/commands'
 import type { ExtensionPermissionRequest } from '@/bindings/types'
 import { cx } from '@/lib/cx'
 import { EXT_PROMPT_SIZE } from '@/features/extensions/lib/extensionsMenu'
+import { emitInWindow } from '@/lib/windowEvents'
 
 /** The panel's top and bottom border. */
 const BORDERS = 2
@@ -26,7 +26,7 @@ export function ExtensionPrompt({ request, glass, onDone }: ExtensionPromptProps
   useLayoutEffect(() => {
     const body = bodyRef.current
     if (!body) return
-    void emit(EXT_PROMPT_SIZE, {
+    void emitInWindow(EXT_PROMPT_SIZE, {
       key: `prompt-${request.request}`,
       height: Math.ceil(body.getBoundingClientRect().height) + BORDERS,
     })

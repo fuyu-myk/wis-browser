@@ -7,7 +7,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
-import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import type { UnlistenFn } from '@tauri-apps/api/event'
 
 import { commands } from '@/bindings/commands'
 import type { TabId } from '@/bindings/types'
@@ -16,6 +16,7 @@ import { useBrowserState } from '@/hooks/useBrowserState'
 import { useBrowserStateEvents } from '@/hooks/useBrowserStateEvents'
 import { useThemeApply } from '@/hooks/useThemeApply'
 import { menusGlass } from '@/lib/glass'
+import { listenInWindow } from '@/lib/windowEvents'
 
 const TABPREVIEW_SHOW_EVENT = 'wis-tabpreview-show'
 const TABPREVIEW_HIDE_EVENT = 'wis-tabpreview-hide'
@@ -48,8 +49,7 @@ export function TabPreviewSurface() {
     let cancelled = false
     const unlistens: UnlistenFn[] = []
 
-    void listen<ShowPayload>(TABPREVIEW_SHOW_EVENT, (e) => {
-      const p = e.payload
+    void listenInWindow<ShowPayload>(TABPREVIEW_SHOW_EVENT, (p) => {
       currentRef.current = p.tabId
       setShown(p)
       setImage(null)
@@ -64,7 +64,7 @@ export function TabPreviewSurface() {
       else unlistens.push(fn)
     })
 
-    void listen<void>(TABPREVIEW_HIDE_EVENT, () => {
+    void listenInWindow(TABPREVIEW_HIDE_EVENT, () => {
       currentRef.current = null
       setShown(null)
       setImage(null)

@@ -4,7 +4,6 @@
  */
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { emit } from '@tauri-apps/api/event'
 
 import { commands } from '@/bindings/commands'
 import type { StagedExtension } from '@/bindings/types'
@@ -13,6 +12,7 @@ import { STORE_PANEL, type PanelSize } from '@/features/extensions/hooks/useExte
 import { cx } from '@/lib/cx'
 import { errorMessage } from '@/lib/errors'
 import { EXT_PROMPT_SIZE } from '@/features/extensions/lib/extensionsMenu'
+import { emitInWindow } from '@/lib/windowEvents'
 
 /** The panel's top and bottom border. */
 const BORDERS = 2
@@ -60,7 +60,7 @@ export function ExtensionStoreAdd({ storeId, glass, stagedRef, onDone }: Extensi
       key: STORE_PANEL,
       height: Math.ceil(body.getBoundingClientRect().height) + BORDERS,
     }
-    void emit(EXT_PROMPT_SIZE, size)
+    void emitInWindow(EXT_PROMPT_SIZE, size)
   }, [step])
 
   const cancel = () => {

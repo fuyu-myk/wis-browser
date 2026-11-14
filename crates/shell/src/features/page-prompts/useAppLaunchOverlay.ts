@@ -7,10 +7,11 @@
  */
 
 import { useEffect, useRef, type RefObject } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import type { UnlistenFn } from '@tauri-apps/api/event'
 
 import { useOverlay } from '@/hooks/useOverlay'
 import { watchLayout } from '@/lib/layoutWatch'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 const REQUEST_EVENT = 'wis-app-launch-request'
 const SHOW_EVENT = 'wis-applaunch-show'
@@ -64,22 +65,22 @@ export function useAppLaunchOverlay(hostRef: RefObject<HTMLElement>): void {
       }
       showingRef.current = true
       await overlay.show(rect)
-      void emit(SHOW_EVENT, req)
+      void emitInWindow(SHOW_EVENT, req)
     }
 
-    void listen<AppLaunchRequest>(REQUEST_EVENT, (e) => {
-      if (!queueRef.current.some((r) => r.requestId === e.payload.requestId)) {
-        queueRef.current.push(e.payload)
+    void listenInWindow<AppLaunchRequest>(REQUEST_EVENT, (payload) => {
+      if (!queueRef.current.some((r) => r.requestId === payload.requestId)) {
+        queueRef.current.push(payload)
       }
       if (!showingRef.current) void showNext()
     }).then((fn) => (cancelled ? fn() : unlistens.push(fn)))
 
-    void listen<void>(READY_EVENT, () => {
+    void listenInWindow(READY_EVENT, () => {
       const req = queueRef.current[0]
-      if (showingRef.current && req) void emit(SHOW_EVENT, req)
+      if (showingRef.current && req) void emitInWindow(SHOW_EVENT, req)
     }).then((fn) => (cancelled ? fn() : unlistens.push(fn)))
 
-    void listen<void>(CLOSE_EVENT, () => {
+    void listenInWindow(CLOSE_EVENT, () => {
       queueRef.current.shift()
       void overlay.hide().catch(() => undefined)
       window.setTimeout(() => {
@@ -94,12 +95,12 @@ export function useAppLaunchOverlay(hostRef: RefObject<HTMLElement>): void {
       if (rect) void overlay.show(rect)
     }
 
-    void listen<void>(PERM_SHOW_EVENT, () => {
+    void listenInWindow(PERM_SHOW_EVENT, () => {
       permVisibleRef.current = true
       reanchor()
     }).then((fn) => (cancelled ? fn() : unlistens.push(fn)))
 
-    void listen<void>(PERM_CLOSE_EVENT, () => {
+    void listenInWindow(PERM_CLOSE_EVENT, () => {
       permVisibleRef.current = false
       reanchor()
     }).then((fn) => (cancelled ? fn() : unlistens.push(fn)))

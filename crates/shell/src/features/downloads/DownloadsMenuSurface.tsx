@@ -7,7 +7,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import type { UnlistenFn } from '@tauri-apps/api/event'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { commands } from '@/bindings/commands'
@@ -28,6 +28,7 @@ import { useBrowserState } from '@/hooks/useBrowserState'
 import { useBrowserStateEvents } from '@/hooks/useBrowserStateEvents'
 import { useDownloads } from '@/features/downloads/useDownloads'
 import { useThemeApply } from '@/hooks/useThemeApply'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 import { useSurfaceFocus } from '@/hooks/useSurfaceFocus'
 import { menusGlass } from '@/lib/glass'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
@@ -65,7 +66,7 @@ export function DownloadsMenuSurface() {
     revealSeqRef.current += 1
     setVisible(false)
     void commands.hideOverlay('downloads').catch(() => undefined)
-    void emit(DOWNLOADS_CLOSED_EVENT).catch(() => undefined)
+    void emitInWindow(DOWNLOADS_CLOSED_EVENT).catch(() => undefined)
   }, [])
 
   const [visible, setVisible] = useState(false)
@@ -86,7 +87,7 @@ export function DownloadsMenuSurface() {
           setVisible(true)
         })
     }
-    void listen<void>(DOWNLOADS_SHOWN_EVENT, reveal).then((fn) => {
+    void listenInWindow(DOWNLOADS_SHOWN_EVENT, reveal).then((fn) => {
       if (cancelled) fn()
       else unlisten = fn
     })

@@ -14,6 +14,7 @@
 //! `NSCameraUsageDescription` / `NSMicrophoneUsageDescription` Info.plist
 //! strings let the OS open the device once consent is given.
 
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use serde::Serialize;
@@ -86,6 +87,8 @@ pub(crate) fn install_media_bridge(webview: &webkit2gtk::WebView) {
 /// A request awaiting the user's decision: how to reach the page that asked.
 pub struct PendingMedia {
     pub webview_label: String,
+    /// The window whose chrome shows the prompt.
+    pub window: String,
     /// Page-side request id, looked up in the gate's `pending` map.
     pub page_id: String,
     pub origin: String,
@@ -95,6 +98,8 @@ pub struct PendingMedia {
 #[derive(Serialize, Clone)]
 struct PermissionRequest {
     request_id: u64,
+    /// The window holding the asking webview.
+    window: String,
     origin: String,
     kind: String,
 }
@@ -173,6 +178,15 @@ fn handle(label: &str, page_id: &str, origin: &str, kind: &str) -> Option<bool> 
         return Some(decided);
     }
 
+    let Some(window) = app
+        .webviews()
+        .get(label)
+        .map(|webview| webview.window().label().to_string())
+    else {
+        log::warn!("{kind} request from {label} refused: no window to ask in");
+        return Some(false);
+    };
+
     let request_id = state
         .media_seq
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -184,6 +198,7 @@ fn handle(label: &str, page_id: &str, origin: &str, kind: &str) -> Option<bool> 
             request_id,
             PendingMedia {
                 webview_label: label.to_string(),
+                window: window.clone(),
                 page_id: page_id.to_string(),
                 origin: origin.to_string(),
                 kind: kind.to_string(),
@@ -194,6 +209,7 @@ fn handle(label: &str, page_id: &str, origin: &str, kind: &str) -> Option<bool> 
         PERMISSION_REQUEST_EVENT,
         PermissionRequest {
             request_id,
+            window,
             origin: origin.to_string(),
             kind: kind.to_string(),
         },
@@ -248,6 +264,40 @@ pub async fn resolve_media_permission(
     }
 
     Ok(())
+}
+
+/// The requests waiting in `window`, taken out.
+fn take_in(pending: &mut HashMap<u64, PendingMedia>, window: &str) -> Vec<PendingMedia> {
+    let ids: Vec<u64> = pending
+        .iter()
+        .filter(|(_, p)| p.window == window)
+        .map(|(id, _)| *id)
+        .collect();
+    ids.into_iter()
+        .filter_map(|id| pending.remove(&id))
+        .collect()
+}
+
+/// Refuses the requests whose prompt was in `window`, which has closed.
+/// The refusal is not remembered.
+pub fn refuse_pending_in(app: &AppHandle, window: &str) {
+    let refused = take_in(
+        &mut app
+            .state::<AppState>()
+            .pending_media
+            .lock()
+            .expect("pending_media poisoned"),
+        window,
+    );
+    for pending in refused {
+        if let Some(wv) = app.webviews().get(&pending.webview_label).cloned() {
+            let js = format!(
+                "window.__wisMediaResolve && window.__wisMediaResolve(\"{}\", false);",
+                pending.page_id
+            );
+            let _ = wv.eval(&js);
+        }
+    }
 }
 
 /// Install the consent gate + `wisMediaPermission` handler on a remote webview
@@ -423,5 +473,33 @@ mod imp {
             let name = ns_string("wisMediaPermission");
             let _: () = msg_send![controller, addScriptMessageHandler: &*handler, name: name];
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::*;
+
+    fn asked(window: &str, page_id: &str) -> PendingMedia {
+        PendingMedia {
+            webview_label: "tab-1".into(),
+            window: window.into(),
+            page_id: page_id.into(),
+            origin: "https://meet.example".into(),
+            kind: "camera".into(),
+        }
+    }
+
+    #[test]
+    fn a_closed_window_s_requests_are_taken_and_the_rest_wait() {
+        let mut pending = HashMap::from([(1, asked("main", "a")), (2, asked("win-2", "b"))]);
+        let taken = take_in(&mut pending, "main");
+        assert_eq!(
+            taken.iter().map(|p| p.page_id.as_str()).collect::<Vec<_>>(),
+            ["a"]
+        );
+        assert_eq!(pending.keys().copied().collect::<Vec<_>>(), [2]);
     }
 }

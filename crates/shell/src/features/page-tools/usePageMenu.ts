@@ -38,6 +38,7 @@ import {
 } from '@/features/page-tools/selectionPaint'
 import { isWebUrl } from '@/lib/url'
 import { isWindowFocused } from '@/lib/windowFocus'
+import { listenInWindow } from '@/lib/windowEvents'
 import { isPrivate } from '@/features/workspaces/lib/containers'
 
 /** The page reports a right-click in a tab webview. */
@@ -229,7 +230,7 @@ export function usePageMenu(): void {
   useEffect(() => {
     let unlisten: UnlistenFn | null = null
     let cancelled = false
-    void listen<void>(PAGE_MENU_READY_EVENT, () => {
+    void listenInWindow(PAGE_MENU_READY_EVENT, () => {
       if (!isWindowFocused()) return
       const pending = pendingRef.current
       if (!pending) return
@@ -248,7 +249,7 @@ export function usePageMenu(): void {
   useEffect(() => {
     let unlisten: UnlistenFn | null = null
     let cancelled = false
-    void listen<void>(PAGE_MENU_DONE_EVENT, () => {
+    void listenInWindow(PAGE_MENU_DONE_EVENT, () => {
       openRef.current = false
       pendingRef.current = null
       releaseAll()
@@ -334,8 +335,8 @@ export function usePageMenu(): void {
   useEffect(() => {
     let unlisten: UnlistenFn | null = null
     let cancelled = false
-    void listen<number>(PAGE_MENU_ACK_EVENT, (event) => {
-      ackRef.current = Math.max(ackRef.current, event.payload)
+    void listenInWindow<{ seq: number }>(PAGE_MENU_ACK_EVENT, ({ seq }) => {
+      ackRef.current = Math.max(ackRef.current, seq)
     }).then((fn) => {
       if (cancelled) fn()
       else unlisten = fn

@@ -12,7 +12,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import type { UnlistenFn } from '@tauri-apps/api/event'
 
 const SINK_MS = 220
 
@@ -25,6 +25,7 @@ import { useBrowserState } from '@/hooks/useBrowserState'
 import { useBrowserStateEvents } from '@/hooks/useBrowserStateEvents'
 import { useThemeApply } from '@/hooks/useThemeApply'
 import { menusGlass } from '@/lib/glass'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 const PICKER_FOCUS_EVENT = 'wis-overlay-windowpicker-focus'
 const PICKER_CLOSED_EVENT = 'wis-overlay-windowpicker-closed'
@@ -47,7 +48,7 @@ export function WindowPickerSurface() {
     await new Promise((resolve) => setTimeout(resolve, SINK_MS))
     setClosing(false)
     await commands.hideOverlay('windowpicker').catch(() => undefined)
-    await emit(PICKER_CLOSED_EVENT).catch(() => undefined)
+    await emitInWindow(PICKER_CLOSED_EVENT).catch(() => undefined)
   }, [])
 
   const openWorkspace = useCallback(
@@ -88,7 +89,7 @@ export function WindowPickerSurface() {
   useEffect(() => {
     let unlisten: UnlistenFn | null = null
     let cancelled = false
-    void listen<void>(PICKER_FOCUS_EVENT, () => {
+    void listenInWindow(PICKER_FOCUS_EVENT, () => {
       setClosing(false)
       setHighlight(0)
       void commands

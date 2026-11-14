@@ -9,7 +9,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
+import type { UnlistenFn } from '@tauri-apps/api/event'
 
 import { commands } from '@/bindings/commands'
 import { cx } from '@/lib/cx'
@@ -25,6 +25,7 @@ import {
   type ToastRequest,
 } from '@/lib/toast'
 import { announce } from '@/lib/announce'
+import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 /** Visible dwell before auto-dismiss, and the dwell after a hover ends. */
 const STAY_MS = 3200
@@ -65,7 +66,7 @@ export function ToastSurface() {
     closeRef.current = window.setTimeout(() => {
       setOpen(false)
       setClosing(false)
-      void emit(TOAST_CLOSED_EVENT).catch(() => undefined)
+      void emitInWindow(TOAST_CLOSED_EVENT).catch(() => undefined)
       void commands.hideOverlay('toast').catch(() => undefined)
     }, REVERSE_MS)
   }, [])
@@ -80,16 +81,16 @@ export function ToastSurface() {
 
   useEffect(() => {
     let unlisten: UnlistenFn | null = null
-    void listen<ToastRequest>(TOAST_SHOW_EVENT, (e) => {
+    void listenInWindow<ToastRequest>(TOAST_SHOW_EVENT, (payload) => {
       clearClose()
       setClosing(false)
-      setMessage(e.payload.message)
-      announce(e.payload.message)
+      setMessage(payload.message)
+      announce(payload.message)
       setOpen(true)
       armDismiss(STAY_MS)
     }).then((fn) => {
       unlisten = fn
-      void emit(TOAST_READY_EVENT).catch(() => undefined)
+      void emitInWindow(TOAST_READY_EVENT).catch(() => undefined)
     })
     return () => {
       unlisten?.()
