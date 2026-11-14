@@ -12,12 +12,13 @@ import {
 } from '@/features/workspaces/lib/containers'
 import type { BrowserState, ContainerId, WorkspaceId } from '@/bindings/types'
 import { cx } from '@/lib/cx'
-import { currentPlatform } from '@/lib/platform'
+import { isFeatureUnavailableHere } from '@/lib/platformSupport'
 import { SearchIcon, XIcon } from '@/lib/icons'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { SettingsGroup } from '@/components/SettingsGroup'
 
 const SITE_DATA_KEY = ['site-data'] as const
+const SITE_DATA_UNAVAILABLE = isFeatureUnavailableHere('site_data')
 
 interface SiteDataSectionProps {
   state: BrowserState | undefined
@@ -50,7 +51,7 @@ export function SiteDataSection({ state, workspaceId }: SiteDataSectionProps) {
   const { data: entries = [], isLoading } = useQuery({
     queryKey: [...SITE_DATA_KEY, containerId],
     queryFn: () => (containerId ? commands.listSiteData(containerId) : Promise.resolve([])),
-    enabled: containerId != null,
+    enabled: containerId != null && !SITE_DATA_UNAVAILABLE,
     staleTime: 0,
     refetchOnMount: 'always',
   })
@@ -73,7 +74,7 @@ export function SiteDataSection({ state, workspaceId }: SiteDataSectionProps) {
     return entries.filter((e) => e.domain.toLowerCase().includes(q))
   }, [entries, search])
 
-  if (currentPlatform() === 'linux') {
+  if (SITE_DATA_UNAVAILABLE) {
     return (
       <section id="sitedata" className="sec">
         <h2 className="sec-h">Site data</h2>

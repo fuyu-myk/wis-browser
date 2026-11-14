@@ -27,7 +27,7 @@ import {
 } from '@/features/privacy/lib/clearData'
 import { cx } from '@/lib/cx'
 import { errorMessage } from '@/lib/errors'
-import { currentPlatform } from '@/lib/platform'
+import { isFeatureUnavailableHere } from '@/lib/platformSupport'
 import { useBrowserState } from '@/hooks/useBrowserState'
 import { useBrowserStateEvents } from '@/hooks/useBrowserStateEvents'
 import { useThemeApply } from '@/hooks/useThemeApply'
@@ -39,7 +39,7 @@ const FOCUS_EVENT = 'wis-overlay-cleardata-focus'
 const CLOSED_EVENT = 'wis-overlay-cleardata-closed'
 const HISTORY_CHANGED_EVENT = 'history-changed'
 
-const SITE_DATA_UNAVAILABLE = currentPlatform() === 'linux'
+const SITE_DATA_UNAVAILABLE = isFeatureUnavailableHere('site_data')
 const DEFAULT_KINDS: ReadonlyArray<SiteDataKind> = SITE_DATA_UNAVAILABLE ? [] : ALL_SITE_DATA_KINDS
 
 export function ClearDataSurface() {

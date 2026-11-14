@@ -98,6 +98,10 @@ fn without_site(records: Vec<SessionCookie>, site: &str) -> Vec<SessionCookie> {
         .collect()
 }
 
+/// WebKitGTK has no by-site listing or clearing wired up yet.
+#[cfg(not(any(target_os = "macos", windows)))]
+const SITE_DATA_UNAVAILABLE: &str = "site data is not available on this platform yet";
+
 /// List the domains that have stored site data (cookies, cache, storage) in a
 /// container's store, sorted alphabetically.
 #[tauri::command]
@@ -119,7 +123,7 @@ pub async fn list_site_data(
     #[cfg(not(any(target_os = "macos", windows)))]
     let domains: Result<Vec<String>, String> = {
         let _ = (app, jar);
-        Ok(Vec::new())
+        Err(SITE_DATA_UNAVAILABLE.to_string())
     };
 
     let domains = domains.map_err(|message| WisError::InvalidInput { message })?;
@@ -159,8 +163,14 @@ pub async fn delete_site_data(
     }
 
     #[cfg(not(any(target_os = "macos", windows)))]
-    let _ = (app, jar, domain);
+    {
+        let _ = (app, jar, domain);
+        Err(WisError::InvalidInput {
+            message: SITE_DATA_UNAVAILABLE.to_string(),
+        })
+    }
 
+    #[cfg(any(target_os = "macos", windows))]
     Ok(())
 }
 
@@ -259,8 +269,14 @@ pub async fn clear_site_data(
     }
 
     #[cfg(not(any(target_os = "macos", windows)))]
-    let _ = (app, jar, since_unix);
+    {
+        let _ = (app, jar, since_unix);
+        Err(WisError::InvalidInput {
+            message: SITE_DATA_UNAVAILABLE.to_string(),
+        })
+    }
 
+    #[cfg(any(target_os = "macos", windows))]
     Ok(())
 }
 

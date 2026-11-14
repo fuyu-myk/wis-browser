@@ -47,11 +47,15 @@ impl PrivateIcons {
             .is_some_and(|held| held.icons.contains_key(hash))
     }
 
-    /// The icon any private container holds for `hash`.
-    pub(super) fn find(&self, hash: &str) -> Option<Vec<u8>> {
+    /// The icon `container` holds for `hash`.
+    pub(super) fn find(&self, container: ContainerId, hash: &str) -> Option<Vec<u8>> {
         self.held
-            .values()
-            .find_map(|held| held.icons.get(hash).cloned())
+            .get(&container)
+            .and_then(|held| held.icons.get(hash).cloned())
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.held.is_empty()
     }
 
     pub(super) fn release(&mut self, container: ContainerId) {
@@ -71,8 +75,9 @@ mod tests {
 
         assert!(icons.has(mine, "abc"));
         assert!(!icons.has(other, "abc"), "each container fetches its own");
-        assert_eq!(icons.find("abc"), Some(vec![1, 2, 3]));
-        assert_eq!(icons.find("def"), None);
+        assert_eq!(icons.find(mine, "abc"), Some(vec![1, 2, 3]));
+        assert_eq!(icons.find(other, "abc"), None, "nor sees another's");
+        assert_eq!(icons.find(mine, "def"), None);
     }
 
     #[test]
@@ -121,7 +126,7 @@ mod tests {
         icons.put(kept, "def", vec![2]);
         icons.release(gone);
 
-        assert_eq!(icons.find("abc"), None);
-        assert_eq!(icons.find("def"), Some(vec![2]));
+        assert_eq!(icons.find(gone, "abc"), None);
+        assert_eq!(icons.find(kept, "def"), Some(vec![2]));
     }
 }

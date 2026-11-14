@@ -137,6 +137,21 @@ pub(crate) fn remove_soon(app: &AppHandle, container: ContainerId, pages: Vec<St
     });
 }
 
+/// Removes the store every Linux canvas tab once shared; each uses its
+/// container's in-memory context.
+#[cfg(target_os = "linux")]
+pub(crate) fn remove_shared_canvas_store(app: &AppHandle) {
+    let Ok(base) = app.path().app_local_data_dir() else {
+        return;
+    };
+    let folder = base.join("webviews").join("canvas");
+    tauri::async_runtime::spawn_blocking(move || match std::fs::remove_dir_all(&folder) {
+        Ok(()) => log::info!("removed the shared canvas store"),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => log::warn!("the shared canvas store stays ({:?})", err.kind()),
+    });
+}
+
 /// Removes what earlier deletions left. At launch, before any page opens.
 pub(crate) fn remove_queued(app: &AppHandle) {
     let app = app.clone();

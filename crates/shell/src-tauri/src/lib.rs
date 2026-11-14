@@ -270,6 +270,8 @@ pub fn run() {
             commands::sweep_ephemeral_webview_data(app.handle());
             // Remove what deleted containers left on disk.
             data::container_data::remove_queued(app.handle());
+            #[cfg(target_os = "linux")]
+            data::container_data::remove_shared_canvas_store(app.handle());
 
             // Drop compiled rule lists from previous filter-list versions so
             // the WebKit store doesn't accumulate stale entries forever, and

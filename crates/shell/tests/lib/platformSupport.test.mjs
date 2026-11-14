@@ -11,7 +11,7 @@ const UA = {
   windows: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/129.0.0.0 Edg/129.0.0.0',
   linux: 'Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko)',
 }
-const FEATURES = ['pop_out_video', 'ai_api_key']
+const FEATURES = ['pop_out_video', 'ai_api_key', 'site_data']
 
 // The platform is fixed when `lib/platform` loads, so this process runs as
 // Linux and the other platforms are probed in fresh processes.
@@ -52,7 +52,7 @@ test('every platform has the display name the toast uses', () => {
 })
 
 describe('on Linux', () => {
-  test('the video pop-out and API key storage are unavailable', () => {
+  test('the video pop-out, API key storage and site data are unavailable', () => {
     assert.deepEqual(FEATURES.filter(isFeatureUnavailableHere), FEATURES)
   })
 
@@ -95,6 +95,15 @@ test('API key storage is offered exactly where ai/chat.rs can seal a key', () =>
   }
   assert.deepEqual(rustSupports, { macos: true, windows: true, linux: false })
   assert.equal(isFeatureUnavailableHere('ai_api_key'), true, 'Linux')
+})
+
+test('site data is offered exactly where data/cookies has an engine to ask', () => {
+  const rust = readSource('src-tauri/src/data/cookies/mod.rs')
+  assert.match(
+    rust,
+    /#\[cfg\(not\(any\(target_os = "macos", windows\)\)\)\]\nconst SITE_DATA_UNAVAILABLE/,
+  )
+  assert.equal(isFeatureUnavailableHere('site_data'), true, 'Linux')
 })
 
 test('the JavaScript switch is offered exactly where pages/preferences.rs sets it per page', () => {

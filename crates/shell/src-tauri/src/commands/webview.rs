@@ -302,17 +302,13 @@ pub async fn create_tab_webview(
             builder = crate::canvas::webview::with_canvas_configuration(&app, builder).await?;
             builder = builder.transparent(true);
         }
-        // One store for every canvas tab; a private one stays in its
-        // container's in-memory context.
+        // The container's in-memory context, kept until quit, so a canvas
+        // tab keeps nothing on disk and shares nothing across containers.
         #[cfg(target_os = "linux")]
         {
-            builder = if private {
-                builder
-                    .incognito(true)
-                    .data_directory(ephemeral_webview_data_dir(&app, container_id, proxied))
-            } else {
-                builder.data_directory(canvas_webview_data_dir(&app))
-            };
+            builder = builder
+                .incognito(true)
+                .data_directory(ephemeral_webview_data_dir(&app, container_id, proxied));
         }
         #[cfg(windows)]
         {
@@ -943,16 +939,6 @@ pub async fn create_tab_webview(
     apply_tab_appearance(&child, theme);
 
     Ok(())
-}
-
-/// The store every canvas tab shares on Linux.
-#[cfg(target_os = "linux")]
-fn canvas_webview_data_dir(app: &AppHandle) -> std::path::PathBuf {
-    app.path()
-        .app_local_data_dir()
-        .unwrap_or_else(|_| std::env::temp_dir().join("app.myk.wis"))
-        .join("webviews")
-        .join("canvas")
 }
 
 /// The engine user-data folder for a saved container (Windows WebView2 /

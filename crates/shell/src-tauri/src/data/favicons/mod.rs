@@ -520,23 +520,49 @@ async fn attach_favicon_to_tab(app: &AppHandle, tab_id: TabId, hash: &str) {
 }
 
 /// Return a `data:` URL for the cached favicon, or `None` if the hash
-/// isn't in the cache.
+/// isn't in the cache. A private icon reaches only the window showing its
+/// container.
 #[tauri::command]
-pub async fn get_favicon_data_url(app: AppHandle, hash: String) -> WisResult<Option<String>> {
+pub async fn get_favicon_data_url(
+    app: AppHandle,
+    window: tauri::Window,
+    hash: String,
+) -> WisResult<Option<String>> {
     let dir = cache_dir(&app)?;
     let bytes = match favicon_path(&dir, &hash) {
         Some(path) => std::fs::read(&path).map_err(|err| WisError::InvalidInput {
-            message: format!("read favicon {}: {err}", path.display()),
+            message: format!("a cached favicon could not be read ({:?})", err.kind()),
         })?,
-        None => match private_icons().find(&hash) {
-            Some(bytes) => bytes,
-            None => return Ok(None),
-        },
+        None if private_icons().is_empty() => return Ok(None),
+        None => {
+            let Some(container) = private_container_of(&app, window.label()).await else {
+                return Ok(None);
+            };
+            match private_icons().find(container, &hash) {
+                Some(bytes) => bytes,
+                None => return Ok(None),
+            }
+        }
     };
     let format = sniff_format(&bytes).unwrap_or(Format::Png);
     let encoded = BASE64.encode(&bytes);
 
     Ok(Some(format!("data:{};base64,{encoded}", format.mime())))
+}
+
+/// The private container of the workspace `window` shows, if it is private.
+async fn private_container_of(app: &AppHandle, window: &str) -> Option<ContainerId> {
+    let state = app.state::<AppState>();
+    let browser = state.browser.lock().await;
+    let workspace = state
+        .window_workspace(window)
+        .filter(|id| browser.workspace(*id).is_ok())
+        .unwrap_or(browser.active_workspace_id);
+    browser
+        .container_of(workspace)
+        .ok()
+        .filter(|c| c.is_private())
+        .map(|c| c.id)
 }
 
 #[tauri::command]
