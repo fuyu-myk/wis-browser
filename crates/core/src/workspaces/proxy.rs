@@ -9,6 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::{WisError, WisResult};
+use crate::library::download::is_format_char;
 
 /// Longest hostname a DNS name can carry, and the cap on a typed proxy host.
 pub const MAX_PROXY_HOST_BYTES: usize = 253;
@@ -73,6 +74,9 @@ impl UpstreamProxy {
         }
         if port == 0 {
             return Err(invalid("proxy port must be between 1 and 65535"));
+        }
+        if host.chars().any(is_format_char) {
+            return Err(invalid("proxy host has hidden characters"));
         }
         if host.contains("://")
             || host.contains('@')
@@ -180,6 +184,24 @@ mod tests {
         }
         for host in ["münchen.de", "a%41b.com", "0x7f.1", "a_b.com"] {
             assert!(socks5(host, 9050).validate().is_ok(), "{host}");
+        }
+    }
+
+    #[test]
+    fn a_host_with_hidden_characters_is_refused() {
+        for host in [
+            "exa\u{ad}mple.com",
+            "proxy\u{200b}.example",
+            "\u{202e}proxy.example",
+            "proxy.example\u{feff}",
+        ] {
+            assert!(
+                matches!(
+                    socks5(host, 9050).validate(),
+                    Err(WisError::InvalidInput { message }) if message == "proxy host has hidden characters"
+                ),
+                "{host:?}"
+            );
         }
     }
 

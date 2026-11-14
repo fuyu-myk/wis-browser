@@ -475,6 +475,7 @@ export interface ImportSummary {
   addresses_added: number
   cards_added: number
   vault_skipped: boolean
+  global_kept: boolean
 }
 
 /** A postal address with contact details (mirror of `wis_core::vault::address::Address`). */

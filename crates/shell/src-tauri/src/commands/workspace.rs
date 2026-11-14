@@ -61,7 +61,6 @@ pub async fn delete_workspace(
     }
     remove_workspace(&app, &state, id).await?;
     if let Some(container) = container {
-        crate::chrome::popup::close_all(&app);
         delete_queued_container(&app, &state, container, Linked::Refused).await?;
     }
     Ok(())
@@ -401,16 +400,8 @@ async fn delete_queued_container(
     id: ContainerId,
     linked: Linked,
 ) -> WisResult<()> {
-    let (moved, pages) = mutate_with(app, state, Persist::Immediate, |s| {
-        if linked == Linked::Refused && !s.is_unused_saved(id) {
-            return Err(WisError::InvalidInput {
-                message: "the workspace was deleted, but its container is in use now, so it \
-                          was kept"
-                    .into(),
-            });
-        }
-
-        let (next, moved) = s.with_container_removed(id)?;
+    let removed = mutate_with(app, state, Persist::Immediate, |s| {
+        let (next, moved) = without_container(s, id, linked)?;
         let mut pages = crate::protection::hardening::web_pages(&next, &moved);
         if cfg!(windows) {
             pages.extend(canvas_tabs(&next, &moved));
@@ -418,7 +409,15 @@ async fn delete_queued_container(
 
         Ok((next, (moved, pages)))
     })
-    .await?;
+    .await;
+    let (moved, pages) = match removed {
+        Err(WisError::ContainerNotFound { id: gone }) if gone == id => {
+            log::info!("container {id} was deleted elsewhere");
+            return Ok(());
+        }
+        removed => removed?,
+    };
+    crate::chrome::popup::close_all(app);
 
     let held: Vec<String> = state
         .webview_containers
@@ -447,6 +446,22 @@ async fn delete_queued_container(
     );
 
     Ok(())
+}
+
+/// The state without container `id`, and the workspaces moved to Global.
+fn without_container(
+    s: &BrowserState,
+    id: ContainerId,
+    linked: Linked,
+) -> WisResult<(BrowserState, Vec<WorkspaceId>)> {
+    if linked == Linked::Refused && s.workspaces_in(id).next().is_some() {
+        return Err(WisError::InvalidInput {
+            message: "the workspace was deleted, but its container is in use now, so it was \
+                      kept"
+                .into(),
+        });
+    }
+    s.with_container_removed(id)
 }
 
 /// Drops what the app holds for a container that is gone.
@@ -596,4 +611,34 @@ pub async fn test_upstream(state: State<'_, AppState>, upstream: UpstreamProxy) 
 #[tauri::command]
 pub fn tor_available() -> bool {
     cfg!(feature = "tor")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_container_deleted_elsewhere_reads_as_gone_and_one_in_use_is_kept() {
+        let (state, work) = BrowserState::new_with_defaults().with_new_container("Work");
+        assert!(matches!(
+            without_container(&state, ContainerId::new(), Linked::Refused),
+            Err(WisError::ContainerNotFound { .. })
+        ));
+
+        let (next, moved) = without_container(&state, work.id, Linked::Refused).expect("unused");
+        assert!(moved.is_empty());
+        assert!(next.container(work.id).is_err());
+
+        let workspace = state.workspaces[0].id;
+        let used = state
+            .with_workspace_container(workspace, work.id)
+            .expect("linked");
+        assert!(matches!(
+            without_container(&used, work.id, Linked::Refused),
+            Err(WisError::InvalidInput { message }) if message.contains("in use")
+        ));
+        let (next, moved) = without_container(&used, work.id, Linked::MoveToGlobal).expect("moved");
+        assert_eq!(moved, [workspace]);
+        assert!(next.container(work.id).is_err());
+    }
 }

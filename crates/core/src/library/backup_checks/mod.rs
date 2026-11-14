@@ -15,9 +15,7 @@ mod clean;
 mod sensitive;
 
 pub(super) use clean::cleaned;
-pub use sensitive::{
-    held, hold_global, hold_joined, hold_new, hold_settings, without_lockdown, Held, HeldContainer,
-};
+pub use sensitive::{held, hold_global, hold_joined, hold_new, hold_settings, Held, HeldContainer};
 
 pub const MAX_BACKUP_WORKSPACES: usize = 100;
 pub const MAX_BACKUP_CONTAINERS: usize = 1_000;

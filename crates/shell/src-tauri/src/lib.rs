@@ -957,8 +957,12 @@ fn hydrate_state(storage: &SqliteStorage) -> (BrowserState, StateOrigin) {
         }
     };
 
+    let mut healed = if cfg!(target_os = "macos") {
+        state
+    } else {
+        state.without_lockdown()
+    };
     // Heal any workspace that lost its tabs.
-    let mut healed = state;
     let empty_workspace_ids: Vec<_> = healed
         .workspaces
         .iter()

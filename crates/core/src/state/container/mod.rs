@@ -172,6 +172,19 @@ impl BrowserState {
         self.map_container(container, |c| c.with_lockdown(lockdown))
     }
 
+    /// Every container with Lockdown Mode off, for a platform without it.
+    #[must_use]
+    pub fn without_lockdown(&self) -> Self {
+        Self {
+            containers: self
+                .containers
+                .iter()
+                .map(|c| c.with_lockdown(false))
+                .collect(),
+            ..self.clone()
+        }
+    }
+
     /// Renames a container to a cleaned name no other container has. Global
     /// keeps its name.
     pub fn with_renamed_container(&self, container: ContainerId, name: &str) -> WisResult<Self> {

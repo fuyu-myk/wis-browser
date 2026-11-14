@@ -5,18 +5,40 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::ids::{ContainerId, WorkspaceId};
+use crate::library::download::is_format_char;
 use crate::privacy::policy::PrivacyMode;
 use crate::workspaces::proxy::UpstreamProxy;
 
 /// The longest a container's name may be.
 pub const MAX_CONTAINER_NAME_CHARS: usize = 120;
 
-/// A container name trimmed and cut to [`MAX_CONTAINER_NAME_CHARS`], or
-/// `None` when nothing is left.
+/// A container name without control or hidden characters, trimmed and cut to
+/// [`MAX_CONTAINER_NAME_CHARS`], or `None` when nothing is left.
 pub fn clean_container_name(name: &str) -> Option<String> {
-    let cut: String = name.trim().chars().take(MAX_CONTAINER_NAME_CHARS).collect();
-    let cut = cut.trim_end();
-    (!cut.is_empty()).then(|| cut.to_owned())
+    let shown: String = name.chars().filter(|&c| !is_hidden(c)).collect();
+    let cut: String = shown
+        .trim_matches(is_edge)
+        .chars()
+        .take(MAX_CONTAINER_NAME_CHARS)
+        .collect();
+    let cut = cut.trim_end_matches(is_edge);
+    cut.chars().any(|c| !is_tag(c)).then(|| cut.to_owned())
+}
+
+/// What a name never starts or ends with: white space, or a joiner with
+/// nothing to join.
+fn is_edge(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '\u{200c}' | '\u{200d}')
+}
+
+fn is_tag(c: char) -> bool {
+    matches!(c, '\u{e0020}'..='\u{e007f}')
+}
+
+/// A control, direction-changing or invisible character. The joiners and tag
+/// characters that words and emoji need stay.
+fn is_hidden(c: char) -> bool {
+    c.is_control() || (is_format_char(c) && !matches!(c, '\u{200c}' | '\u{200d}') && !is_tag(c))
 }
 
 /// The built-in container every profile has.
@@ -139,6 +161,34 @@ mod tests {
         assert_eq!(own.kind, ContainerKind::Private);
         assert!(own.is_private());
         assert!(!Container::global().is_private());
+    }
+
+    #[test]
+    fn a_container_name_loses_hidden_characters() {
+        assert_eq!(
+            clean_container_name(" \u{200b}Wo\u{202e}rk\u{7}\n ").as_deref(),
+            Some("Work")
+        );
+        assert_eq!(clean_container_name("\u{feff}\u{2066} \u{0}"), None);
+        let long = format!("{}\u{200b}yz", "x".repeat(MAX_CONTAINER_NAME_CHARS - 1));
+        assert_eq!(
+            clean_container_name(&long),
+            Some(format!("{}y", "x".repeat(MAX_CONTAINER_NAME_CHARS - 1)))
+        );
+    }
+
+    #[test]
+    fn a_container_name_keeps_the_joiners_and_tags_text_and_emoji_use() {
+        for name in [
+            "\u{1f469}\u{200d}\u{1f4bb} Dev",
+            "\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f} Home",
+            "\u{645}\u{6cc}\u{200c}\u{62e}\u{648}\u{627}\u{647}\u{645}",
+        ] {
+            assert_eq!(clean_container_name(name).as_deref(), Some(name));
+        }
+        assert_eq!(clean_container_name("\u{200d} \u{e0067}"), None);
+        let edged = clean_container_name("\u{200c}Work\u{200d} \u{200d}");
+        assert_eq!(edged.as_deref(), Some("Work"));
     }
 
     #[test]

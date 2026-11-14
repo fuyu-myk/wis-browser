@@ -11,7 +11,9 @@ use crate::library::backup_checks::{hold_joined, hold_new, HeldContainer};
 use crate::library::backup_containers::container_for;
 use crate::privacy::policy::PrivacyMode;
 use crate::state::{free_name, BrowserState};
-use crate::workspaces::container::{Container, ContainerKind, GLOBAL_CONTAINER_ID};
+use crate::workspaces::container::{
+    clean_container_name, Container, ContainerKind, GLOBAL_CONTAINER_ID,
+};
 use crate::workspaces::workspace::Workspace;
 
 /// A profile spliced into the state.
@@ -23,15 +25,23 @@ pub struct Merged {
     pub made: usize,
     /// Container changes awaiting user confirmation.
     pub held: Vec<HeldContainer>,
+    /// Whether workspaces from the backup's Global joined a Global here
+    /// with another route, protection or Lockdown Mode.
+    pub global_differs: bool,
 }
 
 /// Splice a (already re-minted) profile's containers, workspaces + tabs into
-/// `state`, **skipping any workspace whose name already exists**. Every
+/// `state`, **skipping any workspace whose name a saved one has**. Every
 /// container the backup listed lands; an older backup's only with the
 /// workspaces added.
 #[must_use]
 pub fn merge_profile(mut state: BrowserState, profile: &ProfileBackup) -> Merged {
-    let existing: HashSet<String> = state.workspaces.iter().map(|w| w.name.clone()).collect();
+    let existing: HashSet<String> = state
+        .workspaces
+        .iter()
+        .filter(|w| matches!(state.is_private(w.id), Ok(false)))
+        .map(|w| w.name.clone())
+        .collect();
     let mut landing = Landing::new(&state);
     if !profile.containers_unlisted {
         for backed in &profile.containers {
@@ -59,12 +69,37 @@ pub fn merge_profile(mut state: BrowserState, profile: &ProfileBackup) -> Merged
         added.push(ws.id);
     }
 
+    let global_differs = joined_other_global(&state, profile, &added);
     Merged {
         made: state.containers.len() - landing.here,
         state,
         added,
         held: landing.held,
+        global_differs,
     }
+}
+
+/// Whether an `added` workspace came from a backed Global with different
+/// settings.
+fn joined_other_global(
+    state: &BrowserState,
+    profile: &ProfileBackup,
+    added: &[WorkspaceId],
+) -> bool {
+    let joined = profile
+        .workspaces
+        .iter()
+        .any(|w| w.container_id == GLOBAL_CONTAINER_ID && added.contains(&w.id));
+    let backed = profile
+        .containers
+        .iter()
+        .find(|c| c.id == GLOBAL_CONTAINER_ID);
+    joined
+        && backed.is_some_and(|backed| {
+            state
+                .container(GLOBAL_CONTAINER_ID)
+                .is_ok_and(|here| hold_joined(here, backed).is_some())
+        })
 }
 
 /// Where each backup container lands here.
@@ -83,7 +118,11 @@ impl Landing {
         Self {
             here: state.containers.len(),
             default_mode: state.settings.default_privacy_mode,
-            names: state.containers.iter().map(|c| c.name.clone()).collect(),
+            names: state
+                .containers
+                .iter()
+                .map(|c| clean_container_name(&c.name).unwrap_or_else(|| c.name.clone()))
+                .collect(),
             landed: HashMap::from([(GLOBAL_CONTAINER_ID, GLOBAL_CONTAINER_ID)]),
             claimed: HashSet::new(),
             held: Vec::new(),
@@ -132,7 +171,9 @@ fn namesake<'a>(
     claimed: &HashSet<ContainerId>,
 ) -> Option<&'a Container> {
     here.iter().find(|c| {
-        c.kind == ContainerKind::Regular && c.name == backed.name && !claimed.contains(&c.id)
+        c.kind == ContainerKind::Regular
+            && clean_container_name(&c.name).as_deref() == Some(backed.name.as_str())
+            && !claimed.contains(&c.id)
     })
 }
 
@@ -208,6 +249,73 @@ mod tests {
         assert_eq!(merged.state.containers, live.containers);
         assert!(merged.held.is_empty(), "Global travels with the settings");
         assert!(merged.state.invariant_violations().is_empty());
+    }
+
+    #[test]
+    fn workspaces_joining_a_global_unlike_the_backup_s_say_so() {
+        let live = BrowserState::new_with_defaults();
+        let taken = live.workspaces[0].name.clone();
+        let same = Container::global();
+        let other = Container::global().with_privacy_mode(PrivacyMode::Strict);
+        let work = container("Work");
+        let differs = |workspaces, containers| {
+            merge_profile(live.clone(), &backup(workspaces, containers)).global_differs
+        };
+
+        assert!(differs(vec![linked("News", &other)], vec![other.clone()]));
+        assert!(!differs(vec![linked("News", &same)], vec![same]));
+        assert!(
+            !differs(vec![linked(&taken, &other)], vec![other.clone()]),
+            "no workspace joined it"
+        );
+        assert!(
+            !differs(vec![linked("Mail", &work)], vec![other, work]),
+            "none was in Global"
+        );
+        let locked = Container::global().with_lockdown(true);
+        assert!(differs(vec![linked("Docs", &locked)], vec![locked]));
+    }
+
+    #[test]
+    fn an_open_private_workspace_s_name_skips_no_saved_one() {
+        let (live, _) = BrowserState::new_with_defaults()
+            .with_new_private_workspace("Secret".into(), AccentColor::Mint);
+        let taken = live.workspaces[0].name.clone();
+        let global = Container::global();
+        let merged = merge_profile(
+            live,
+            &backup(
+                vec![linked("Secret", &global), linked(&taken, &global)],
+                vec![global],
+            ),
+        );
+
+        assert_eq!(merged.added.len(), 1, "only a saved workspace's name skips");
+        let added = merged.state.workspace(merged.added[0]).expect("added");
+        assert_eq!(added.name, "Secret");
+        assert_eq!(added.container_id, GLOBAL_CONTAINER_ID);
+        assert!(merged.state.invariant_violations().is_empty());
+    }
+
+    #[test]
+    fn a_saved_container_named_with_hidden_characters_is_still_the_namesake() {
+        let mut live = BrowserState::new_with_defaults();
+        let hidden = Container {
+            name: "Wo\u{200b}rk\u{202e}".into(),
+            ..container("Work")
+        };
+        live.containers.push(hidden.clone());
+        let (backed, another) = (container("Work"), container("Work"));
+        let merged = merge_profile(
+            live,
+            &backup(
+                vec![linked("News", &backed), linked("Mail", &another)],
+                vec![backed, another],
+            ),
+        );
+        assert_eq!(merged.made, 1);
+        assert_eq!(container_of(&merged, 0).id, hidden.id);
+        assert_eq!(container_of(&merged, 1).name, "Work 2", "never a lookalike");
     }
 
     #[test]

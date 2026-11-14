@@ -20,6 +20,7 @@ export function upstreamMode(upstream: UpstreamProxy | null): UpstreamMode {
 
 /** Why `host` cannot be a proxy host, or null when it can. */
 export function proxyHostProblem(host: string): string | null {
+  if (/\p{Cf}/u.test(host)) return 'That host has hidden characters.'
   const value = host.trim()
   if (value === '') return 'Enter the proxy host.'
   // Measure in UTF-8 bytes.

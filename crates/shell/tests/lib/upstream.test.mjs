@@ -75,6 +75,18 @@ describe('proxy host', () => {
     }
   })
 
+  test('a host with hidden characters is refused, as the Rust side refuses it', () => {
+    const hosts = [
+      'exa\u00admple.com',
+      'proxy\u200b.example',
+      '\u202eproxy.example',
+      'proxy.example\ufeff',
+    ]
+    for (const host of hosts) {
+      assert.equal(proxyHostProblem(host), 'That host has hidden characters.', JSON.stringify(host))
+    }
+  })
+
   test('a host carrying a query or fragment is refused, as the Rust side refuses it', () => {
     for (const host of ['proxy.example.com?x', 'proxy#x']) {
       assert.equal(proxyHostProblem(host), 'Enter a host and port only, with no scheme, credentials or path.', host)

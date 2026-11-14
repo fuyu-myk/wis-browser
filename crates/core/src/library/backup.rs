@@ -671,11 +671,12 @@ mod tests {
         let mut added = namesake.clone();
         added.id = WorkspaceId::new();
         added.name = "Imported".to_string();
-        let imported = vec![namesake.clone(), secret.clone(), added.clone()];
+        let mut skipped = secret.clone();
+        skipped.id = WorkspaceId::new();
         let live = merge_profile(
             live,
             &ProfileBackup {
-                workspaces: imported.clone(),
+                workspaces: vec![namesake.clone(), secret.clone(), added.clone()],
                 ..Default::default()
             },
         )
@@ -686,18 +687,23 @@ mod tests {
                 route("figma.com", namesake.id),
                 route("github.com", added.id),
                 route("secret.com", secret.id),
+                route("skipped.com", skipped.id),
                 route("gone.com", WorkspaceId::new()),
             ],
-            &imported,
+            &[namesake, secret.clone(), added.clone(), skipped],
             &live,
         );
 
+        assert!(live.is_private(live.workspaces[1].id).expect("private"));
         assert_eq!(
             routes,
             vec![
                 route("figma.com", live.workspaces[0].id),
-                route("github.com", added.id)
-            ]
+                route("github.com", added.id),
+                route("secret.com", secret.id),
+                route("skipped.com", secret.id),
+            ],
+            "never the private Secret"
         );
     }
 

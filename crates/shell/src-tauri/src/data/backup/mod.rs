@@ -75,6 +75,7 @@ pub struct ImportSummary {
     pub addresses_added: usize,
     pub cards_added: usize,
     pub vault_skipped: bool,
+    pub global_kept: bool,
 }
 
 /// Export the selected categories to a passphrase-encrypted `.wisbackup` file.
@@ -203,6 +204,11 @@ pub async fn import_backup(
         })?;
     payload.validate()?;
     let payload = payload.cleaned().reminted();
+    let payload = if cfg!(target_os = "macos") {
+        payload
+    } else {
+        payload.without_lockdown()
+    };
 
     let mut summary = ImportSummary {
         settings: payload.settings.clone(),
@@ -218,6 +224,7 @@ pub async fn import_backup(
         addresses_added: 0,
         cards_added: 0,
         vault_skipped: false,
+        global_kept: false,
     };
 
     let creds = payload.credentials.unwrap_or_default();
@@ -247,6 +254,7 @@ pub async fn import_backup(
         .map(|profile| profile.workspaces.clone())
         .unwrap_or_default();
     let mut held_containers = Vec::new();
+    let global_backed = payload.global.is_some();
     if let Some(global) = payload.global {
         let live = state.browser.lock().await;
         let here = live.container(GLOBAL_CONTAINER_ID)?;
@@ -255,6 +263,7 @@ pub async fn import_backup(
     if let Some(profile) = payload.profile {
         let applied = apply_profile(&app, &state, profile, &mut summary).await?;
         held_containers.extend(applied.held);
+        summary.global_kept = applied.global_differs && !global_backed;
         summary.bookmarks_added = applied.bookmarks;
         summary.history_added = applied.history;
         summary.canvases_added = applied.canvases;
@@ -285,9 +294,6 @@ pub async fn import_backup(
         }
         None => Default::default(),
     };
-    if !cfg!(target_os = "macos") {
-        held_containers = backup_checks::without_lockdown(held_containers);
-    }
     summary.held = backup_checks::held(patch, changes, held_containers);
 
     Ok(Some(summary))
@@ -325,6 +331,7 @@ struct Applied {
     canvases: usize,
     images: BTreeMap<String, Vec<WorkspaceId>>,
     held: Vec<backup_checks::HeldContainer>,
+    global_differs: bool,
 }
 
 /// Merge a re-minted profile: splice its containers and its non-clashing
@@ -337,9 +344,15 @@ async fn apply_profile(
     profile: ProfileBackup,
     summary: &mut ImportSummary,
 ) -> WisResult<Applied> {
-    let (added, made, held) = mutate_immediate(app, state, |s| {
+    let (added, made, held, global_differs) = mutate_immediate(app, state, |s| {
         let merged = backup_checks::merged(s.clone(), &profile)?;
-        Ok((merged.state, (merged.added, merged.made, merged.held)))
+        let outcome = (
+            merged.added,
+            merged.made,
+            merged.held,
+            merged.global_differs,
+        );
+        Ok((merged.state, outcome))
     })
     .await?;
     summary.workspaces_added = added.len();
@@ -417,6 +430,7 @@ async fn apply_profile(
         canvases,
         images,
         held,
+        global_differs,
     })
 }
 

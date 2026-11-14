@@ -15,7 +15,7 @@ use crate::library::download::is_format_char;
 use crate::navigation::search::SEARCH_TERMS_TOKEN;
 use crate::privacy::policy::PrivacyMode;
 use crate::settings::user_settings::{AiSettings, UserSettings, UserSettingsPatch};
-use crate::workspaces::container::Container;
+use crate::workspaces::container::{Container, MAX_CONTAINER_NAME_CHARS};
 use crate::workspaces::proxy::{UpstreamProxy, MAX_PROXY_HOST_BYTES};
 
 #[cfg(test)]
@@ -140,7 +140,11 @@ fn hold_engines(current: &UserSettings, imported: &mut UserSettings, holding: &m
         "Search engines: {}",
         shown(engines.into_iter().map(|engine| {
             let address = engine.template.replace(SEARCH_TERMS_TOKEN, "");
-            format!("{} ({})", quoted(&engine.name), host_of(&address))
+            format!(
+                "{} ({})",
+                quoted(&engine.name, NAME_CHARS),
+                host_of(&address)
+            )
         }))
     ));
     holding.patch.custom_search_engines = Some(replace(
@@ -377,18 +381,6 @@ pub fn hold_global(here: &Container, backed: GlobalBackup) -> Option<HeldContain
     hold_joined(here, &backed.into())
 }
 
-/// The held changes without Lockdown Mode.
-pub fn without_lockdown(containers: Vec<HeldContainer>) -> Vec<HeldContainer> {
-    containers
-        .into_iter()
-        .map(|held| HeldContainer {
-            lockdown: None,
-            ..held
-        })
-        .filter(|held| held.upstream.is_some() || held.privacy_mode.is_some())
-        .collect()
-}
-
 /// `None` when nothing was held.
 pub fn held(
     settings: UserSettingsPatch,
@@ -396,7 +388,7 @@ pub fn held(
     containers: Vec<HeldContainer>,
 ) -> Option<Held> {
     for container in &containers {
-        let name = quoted(&container.name);
+        let name = quoted(&container.name, MAX_CONTAINER_NAME_CHARS);
         match &container.upstream {
             Some(Some(UpstreamProxy::Socks5 { host, port })) => {
                 let host = plain(host, MAX_PROXY_HOST_BYTES);
@@ -459,7 +451,7 @@ fn ai_server(ai: &AiSettings) -> String {
 }
 
 fn script_scope(script: &Userscript) -> String {
-    let name = quoted(&script.name);
+    let name = quoted(&script.name, NAME_CHARS);
     if script.matches.iter().any(|pattern| every_site(pattern)) {
         return format!("{name} on every site");
     }
@@ -535,8 +527,8 @@ fn plain(text: &str, max: usize) -> String {
 }
 
 /// Quotes inside the name turn straight, so it cannot pass for two.
-fn quoted(name: &str) -> String {
-    let name = plain(name, NAME_CHARS).replace(['“', '”', '„', '‟', '″', '＂', '«', '»'], "\"");
+fn quoted(name: &str, max: usize) -> String {
+    let name = plain(name, max).replace(['“', '”', '„', '‟', '″', '＂', '«', '»'], "\"");
     format!("“{name}”")
 }
 

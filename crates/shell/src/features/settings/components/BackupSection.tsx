@@ -24,6 +24,7 @@ import { errorMessage } from '@/lib/errors'
 import { withImportedRoutes } from '@/features/site/lib/linkRoutes'
 import { MIN_PASSPHRASE_CHARS, passphraseTooShort } from '@/features/settings/lib/backupPassphrase'
 import { heldPatch, restoreContainers } from '@/features/settings/lib/backupHeld'
+import { restoreMessage } from '@/features/settings/lib/backupSummary'
 import { BackupHeld } from '@/features/settings/components/BackupHeld'
 import { BROWSER_STATE_KEY } from '@/hooks/useBrowserState'
 import { useAnnounce } from '@/hooks/useAnnounce'
@@ -119,7 +120,6 @@ export function BackupSection({ settings }: BackupSectionProps) {
     try {
       const summary: ImportSummary | null = await commands.importBackup(importPass, consent.password)
       if (!summary) return // cancelled
-      const applied: string[] = []
       if (summary.settings) {
         const imported = summary.settings
         // Merge themes: append only those not already present by name + content
@@ -141,56 +141,21 @@ export function BackupSection({ settings }: BackupSectionProps) {
         } as UserSettingsPatch
         await commands.updateSettings(patch)
         if (active) await commands.setActiveTheme(active)
-        applied.push('settings & themes')
-      }
-      if (summary.workspaces_added > 0 || summary.containers_added > 0) {
-        const bits: string[] = []
-        const { workspaces_added: spaces, containers_added: containers } = summary
-        if (spaces > 0) bits.push(`${spaces} workspace${spaces === 1 ? '' : 's'}`)
-        if (containers > 0) bits.push(`${containers} container${containers === 1 ? '' : 's'}`)
-        if (summary.bookmarks_added > 0) bits.push(`${summary.bookmarks_added} bookmarks`)
-        if (summary.history_added > 0) bits.push(`${summary.history_added} history entries`)
-        if (summary.canvases_added > 0) {
-          bits.push(`${summary.canvases_added} canvas${summary.canvases_added === 1 ? '' : 'es'}`)
-        }
-        if (summary.images_added > 0) {
-          bits.push(`${summary.images_added} image${summary.images_added === 1 ? '' : 's'}`)
-        }
-        applied.push(bits.join(' + '))
       }
       if (summary.passwords_added > 0) {
-        applied.push(`${summary.passwords_added} saved password${summary.passwords_added === 1 ? '' : 's'}`)
         await qc.invalidateQueries({ queryKey: ['vault-list'] })
         await qc.invalidateQueries({ queryKey: ['vault-status'] })
       }
       if (summary.addresses_added > 0) {
-        applied.push(`${summary.addresses_added} address${summary.addresses_added === 1 ? '' : 'es'}`)
         await qc.invalidateQueries({ queryKey: ['address-list'] })
       }
       if (summary.cards_added > 0) {
-        applied.push(`${summary.cards_added} card${summary.cards_added === 1 ? '' : 's'}`)
         await qc.invalidateQueries({ queryKey: ['card-list'] })
       }
       await qc.invalidateQueries({ queryKey: BROWSER_STATE_KEY })
       setImportPass('')
-      const skipped = summary.vault_skipped
-        ? ' Saved passwords, addresses and cards were left out: set up your vault under Vault, then restore again.'
-        : ''
-      const cut = summary.images_incomplete
-        ? ' Some canvas images could not be restored.'
-        : ''
-      const asking = summary.held ? ' Choose below whether to restore the rest.' : ''
       setHeld(summary.held ?? null)
-      setStatus({
-        kind: 'ok',
-        text:
-          (applied.length
-            ? `Restored ${applied.join(', ')}.`
-            : 'Nothing new to restore (same-named workspaces are skipped).') +
-          skipped +
-          cut +
-          asking,
-      })
+      setStatus({ kind: 'ok', text: restoreMessage(summary) })
     } catch (error: unknown) {
       setStatus({ kind: 'err', text: errorMessage(error) })
     } finally {

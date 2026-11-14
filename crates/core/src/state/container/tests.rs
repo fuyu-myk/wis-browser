@@ -633,3 +633,19 @@ fn container_ids_are_unique_and_only_global_is_global() {
     posing.containers[0].kind = ContainerKind::Regular;
     assert_eq!(posing.invariant_violations().len(), 1);
 }
+
+#[test]
+fn without_lockdown_no_container_has_it_and_the_rest_stays() {
+    let (state, work) = BrowserState::new_with_defaults().with_new_container("Work");
+    let locked = state
+        .with_container_lockdown(work.id, true)
+        .and_then(|s| s.with_container_lockdown(GLOBAL_CONTAINER_ID, true))
+        .and_then(|s| s.with_container_privacy_mode(work.id, PrivacyMode::Strict))
+        .expect("locked");
+
+    let unlocked = locked.without_lockdown();
+    assert!(unlocked.containers.iter().all(|c| !c.lockdown));
+    let strict = unlocked.container(work.id).expect("kept").privacy_mode;
+    assert_eq!(strict, PrivacyMode::Strict);
+    assert_eq!(unlocked.workspaces, locked.workspaces);
+}

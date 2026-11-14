@@ -5,7 +5,7 @@ use crate::appearance::widget::{Widget, WidgetKind};
 use crate::ids::{UserscriptId, WidgetId, WorkspaceId};
 use crate::navigation::search::CustomSearchEngine;
 use crate::sites::protection::SiteProtection;
-use crate::workspaces::container::Container;
+use crate::workspaces::container::{Container, MAX_CONTAINER_NAME_CHARS};
 use crate::workspaces::link_routing::LinkRoute;
 
 fn script(name: &str) -> Userscript {
@@ -606,24 +606,26 @@ fn a_held_proxy_shows_its_whole_host() {
 }
 
 #[test]
-fn without_lockdown_only_what_else_waits_is_left() {
-    let container = |name: &str, privacy_mode| HeldContainer {
-        id: Container::global().id,
-        name: name.into(),
-        upstream: None,
-        privacy_mode,
-        lockdown: Some(true),
-    };
-    let left = without_lockdown(vec![
-        container("Only Lockdown", None),
-        container("Strict too", Some(PrivacyMode::Strict)),
-    ]);
-    assert_eq!(
-        left,
-        [HeldContainer {
+fn a_held_container_shows_its_whole_name() {
+    let name = format!("{} \u{202e}Work", "x".repeat(MAX_CONTAINER_NAME_CHARS - 5));
+    let held = held(
+        UserSettingsPatch::default(),
+        Vec::new(),
+        vec![HeldContainer {
+            id: Container::global().id,
+            name,
+            upstream: None,
+            privacy_mode: Some(PrivacyMode::Permissive),
             lockdown: None,
-            ..container("Strict too", Some(PrivacyMode::Strict))
-        }]
+        }],
+    )
+    .expect("held");
+    assert_eq!(
+        held.changes,
+        [format!(
+            "“{} Work” container: Permissive protection",
+            "x".repeat(MAX_CONTAINER_NAME_CHARS - 5)
+        )]
     );
 }
 

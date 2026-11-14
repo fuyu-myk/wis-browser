@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize, Serializer};
 
 use crate::ids::{ContainerId, WorkspaceId};
 use crate::library::backup::{
-    ProfileBackup, WorkspaceBookmarks, WorkspaceCanvases, WorkspaceHistory,
+    BackupPayload, ProfileBackup, WorkspaceBookmarks, WorkspaceCanvases, WorkspaceHistory,
 };
 use crate::privacy::policy::PrivacyMode;
 use crate::tabs::tab::Tab;
@@ -145,6 +145,24 @@ impl From<ProfileBackupShape> for ProfileBackup {
             history: shape.history,
             canvases: shape.canvases,
         }
+    }
+}
+
+impl BackupPayload {
+    /// The backup with Lockdown Mode off throughout, for a platform without it.
+    #[must_use]
+    pub fn without_lockdown(mut self) -> Self {
+        if let Some(global) = self.global.as_mut() {
+            global.lockdown = false;
+        }
+        for container in self
+            .profile
+            .iter_mut()
+            .flat_map(|p| p.containers.iter_mut())
+        {
+            container.lockdown = false;
+        }
+        self
     }
 }
 
@@ -370,7 +388,6 @@ mod tests {
 
     #[test]
     fn global_travels_beside_the_settings_and_older_backups_read_without_it() {
-        use crate::library::backup::BackupPayload;
         use crate::settings::user_settings::UserSettings;
         use crate::WisError;
 
@@ -399,6 +416,30 @@ mod tests {
             refused.validate(),
             Err(WisError::InvalidInput { message }) if message.contains("port")
         ));
+    }
+
+    #[test]
+    fn a_backup_without_lockdown_turns_it_on_nowhere_and_keeps_the_rest() {
+        let locked = Container::global()
+            .with_privacy_mode(PrivacyMode::Strict)
+            .with_lockdown(true);
+        let shared = shared_profile();
+        let payload = BackupPayload {
+            global: Some(GlobalBackup::from(&locked)),
+            profile: Some(shared.clone()),
+            ..Default::default()
+        }
+        .without_lockdown();
+
+        let unlocked = locked.with_lockdown(false);
+        assert_eq!(payload.global, Some(GlobalBackup::from(&unlocked)));
+        let profile = payload.profile.expect("profile");
+        let expected: Vec<Container> = shared
+            .containers
+            .iter()
+            .map(|c| c.with_lockdown(false))
+            .collect();
+        assert_eq!(profile.containers, expected);
     }
 
     #[test]
@@ -524,7 +565,6 @@ mod tests {
 
     #[test]
     fn an_old_backup_restores_its_routes_and_holds_the_weaker_ones() {
-        use crate::library::backup::BackupPayload;
         use crate::library::backup_checks::merged;
         use crate::state::BrowserState;
 
