@@ -34,10 +34,11 @@ pub(crate) fn start(app: &AppHandle) {
 }
 
 /// Snapshot a saved container's in-memory session cookies and save them to
-/// storage. Only a container restored this run is saved, so a store is never
-/// saved over before its restore, nor a deleted container's written back. An
-/// empty snapshot drops the saved one (signed out) only while a page holds the
-/// store: one no page holds may have lost its session. No-op off macOS.
+/// storage, unless they are what was saved last. Only a container restored
+/// this run is saved, so a store is never saved over before its restore, nor a
+/// deleted container's written back. An empty snapshot drops the saved one
+/// (signed out) only while the store is held: one let go may have lost its
+/// session. No-op off macOS.
 pub async fn persist_session_cookies(app: &AppHandle, container: ContainerId) {
     #[cfg(target_os = "macos")]
     {
@@ -53,6 +54,7 @@ pub async fn persist_session_cookies(app: &AppHandle, container: ContainerId) {
                 drop_snapshot(app, container, None).await
             }
             Ok(records) if records.is_empty() => Ok(()),
+            Ok(records) if restored.is_saved_as(container, digest_of(&records)) => Ok(()),
             Ok(records) => save(app, container, &records).await,
             Err(err) => Err(err),
         };
@@ -97,7 +99,28 @@ async fn save(
     tokio::task::spawn_blocking(move || storage.save_session_cookies(container, &sealed))
         .await
         .map_err(|err| err.to_string())?
-        .map_err(|err| err.to_string())
+        .map_err(|err| err.to_string())?;
+    state
+        .restored_cookies
+        .saved_as(container, Some(digest_of(records)));
+    Ok(())
+}
+
+/// The records' content, whatever their order. Keyed per run.
+#[cfg(any(target_os = "macos", test))]
+fn digest_of(records: &[super::SessionCookie]) -> u64 {
+    use std::hash::{BuildHasher, Hash, Hasher};
+    static KEYS: std::sync::LazyLock<std::collections::hash_map::RandomState> =
+        std::sync::LazyLock::new(std::collections::hash_map::RandomState::new);
+
+    let mut sorted: Vec<&super::SessionCookie> = records.iter().collect();
+    sorted.sort_by(|a, b| (&a.domain, &a.path, &a.name).cmp(&(&b.domain, &b.path, &b.name)));
+    let mut hasher = KEYS.build_hasher();
+    for cookie in sorted {
+        (&cookie.name, &cookie.value, &cookie.domain, &cookie.path).hash(&mut hasher);
+        cookie.secure.hash(&mut hasher);
+    }
+    hasher.finish()
 }
 
 /// What a cookie clear does to a container's saved snapshot.
@@ -166,6 +189,7 @@ pub async fn forget_snapshot(app: &AppHandle, container: ContainerId) {
     let state = app.state::<AppState>();
     let lock = state.restored_cookies.lock_of(container);
     let _held = lock.lock().await;
+    state.restored_cookies.saved_as(container, None);
     let storage = state.storage.clone();
     match tokio::task::spawn_blocking(move || storage.delete_session_cookies(container)).await {
         Ok(Ok(())) => {}
@@ -174,23 +198,13 @@ pub async fn forget_snapshot(app: &AppHandle, container: ContainerId) {
     }
 }
 
-/// Restored this run, with a page holding the store, so its session is the
-/// one the snapshot was taken from.
+/// Restored this run into a store held since, so its session is the one the
+/// snapshot was taken from.
 #[cfg(target_os = "macos")]
 async fn live(app: &AppHandle, container: ContainerId) -> bool {
     let state = app.state::<AppState>();
-    if !state.restored_cookies.is_restored(container).await {
-        return false;
-    }
-    let labels = super::tab_labels(
-        &state
-            .webview_containers
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
-        container,
-        crate::canvas::page::is_canvas_tab,
-    );
-    labels.iter().any(|label| app.get_webview(label).is_some())
+    state.restored_cookies.is_restored(container).await
+        && crate::data::kept_stores::is_held(container)
 }
 
 /// Saves the live store's session cookies over the snapshot; when none are
@@ -218,6 +232,9 @@ async fn resync(app: &AppHandle, container: ContainerId) -> Result<(), String> {
 /// or sealed again is dropped.
 #[cfg(target_os = "macos")]
 async fn drop_site(app: &AppHandle, container: ContainerId, site: &str) -> Result<(), String> {
+    app.state::<AppState>()
+        .restored_cookies
+        .saved_as(container, None);
     let storage = app.state::<AppState>().storage.clone();
     let loaded = tokio::task::spawn_blocking(move || {
         storage.load_session_cookies(container, super::SESSION_COOKIE_TTL_DAYS)
@@ -265,6 +282,9 @@ async fn drop_snapshot(
     container: ContainerId,
     since: Option<chrono::DateTime<chrono::Utc>>,
 ) -> Result<(), String> {
+    app.state::<AppState>()
+        .restored_cookies
+        .saved_as(container, None);
     let storage = app.state::<AppState>().storage.clone();
     let dropped = tokio::task::spawn_blocking(move || match since {
         None => storage.delete_session_cookies(container),
@@ -287,12 +307,14 @@ async fn drop_snapshot(
 #[cfg(target_os = "macos")]
 const SNAPSHOT_STAYED: &str = "the saved sign-ins could not be removed";
 
-/// Restore a container's saved session cookies into its WebKit data store.
-/// Call before the container's first page loads. False when saved cookies
-/// could not be put back. No-op off macOS / when none.
+/// Hold a saved container's store for the run (macOS), then restore its saved
+/// session cookies into it. Call before the container's first page loads. The
+/// hold comes before any early return: without it a session dies with its
+/// last page. False when saved cookies could not be put back.
 pub async fn restore_session_cookies(app: &AppHandle, container: ContainerId) -> bool {
     #[cfg(target_os = "macos")]
     {
+        crate::data::kept_stores::hold(app, container).await;
         if !super::persistence_enabled(app).await {
             return true;
         }
@@ -355,6 +377,17 @@ fn saved_stores(browser: &BrowserState) -> HashSet<ContainerId> {
         .collect()
 }
 
+pub async fn purge_all_sessions(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let restored = &state.restored_cookies;
+    restored
+        .while_all_held(|| async {
+            restored.forget_saved();
+            super::purge_persisted_sessions(app, true).await;
+        })
+        .await;
+}
+
 /// The containers whose saved session cookies were restored this run, once
 /// each. A tab opened while its container's restore runs waits for it. A
 /// restore that did not finish is never saved over.
@@ -365,6 +398,9 @@ pub struct RestoredCookies {
     /// clear with its change to the saved snapshot, and a deleted container's
     /// snapshot drop, so none of them interleave.
     locks: std::sync::Mutex<HashMap<ContainerId, Arc<Mutex<()>>>>,
+    /// What each container last saved this run, so an unchanged snapshot is
+    /// not sealed and written again. Gone when the saved row changed elsewhere.
+    saved: std::sync::Mutex<HashMap<ContainerId, u64>>,
 }
 
 impl RestoredCookies {
@@ -382,6 +418,50 @@ impl RestoredCookies {
             cell.clone()
         };
         cell.get_or_init(restore).await;
+    }
+
+    /// Runs `run` with every container's lock held, so no restore, snapshot,
+    /// save or clear runs alongside it.
+    pub async fn while_all_held<T, F: Future<Output = T>>(&self, run: impl FnOnce() -> F) -> T {
+        let mut locks: Vec<(ContainerId, Arc<Mutex<()>>)> = self
+            .locks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .map(|(id, lock)| (*id, lock.clone()))
+            .collect();
+        locks.sort_by_key(|(id, _)| *id);
+        let mut held = Vec::with_capacity(locks.len());
+        for (_, lock) in &locks {
+            held.push(lock.lock().await);
+        }
+        run().await
+    }
+
+    fn saved_as(&self, container: ContainerId, digest: Option<u64>) {
+        let mut saved = self
+            .saved
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match digest {
+            Some(digest) => saved.insert(container, digest),
+            None => saved.remove(&container),
+        };
+    }
+
+    fn is_saved_as(&self, container: ContainerId, digest: u64) -> bool {
+        self.saved
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&container)
+            == Some(&digest)
+    }
+
+    fn forget_saved(&self) {
+        self.saved
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
     }
 
     pub fn lock_of(&self, container: ContainerId) -> Arc<Mutex<()>> {
@@ -430,6 +510,63 @@ mod tests {
 
     async fn restore(restored: &RestoredCookies, container: ContainerId) {
         restored.once(container, || async { true }).await;
+    }
+
+    #[tokio::test]
+    async fn a_purge_waits_for_a_save_in_flight() {
+        let restored = Arc::new(RestoredCookies::default());
+        let saving = restored.lock_of(ContainerId::new());
+        let save = saving.lock().await;
+        let order = Arc::new(Mutex::new(Vec::new()));
+
+        let purge = {
+            let (restored, order) = (restored.clone(), order.clone());
+            tokio::spawn(async move {
+                restored
+                    .while_all_held(|| async { order.lock().unwrap().push("purge") })
+                    .await
+            })
+        };
+        for _ in 0..3 {
+            tokio::task::yield_now().await;
+        }
+        order.lock().unwrap().push("save");
+        drop(save);
+        purge.await.expect("purge");
+
+        assert_eq!(*order.lock().unwrap(), ["save", "purge"]);
+    }
+
+    #[test]
+    fn an_unchanged_snapshot_is_not_written_again() {
+        let cookie = |name: &str, value: &str| crate::data::cookies::SessionCookie {
+            name: name.into(),
+            value: value.into(),
+            domain: "example.com".into(),
+            path: "/".into(),
+            secure: true,
+        };
+        let one = [cookie("a", "1"), cookie("b", "2")];
+        let swapped = [cookie("b", "2"), cookie("a", "1")];
+        let changed = [cookie("a", "1"), cookie("b", "3")];
+        assert_eq!(
+            digest_of(&one),
+            digest_of(&swapped),
+            "order does not matter"
+        );
+        assert_ne!(digest_of(&one), digest_of(&changed));
+
+        let restored = RestoredCookies::default();
+        let container = ContainerId::new();
+        assert!(!restored.is_saved_as(container, digest_of(&one)));
+        restored.saved_as(container, Some(digest_of(&one)));
+        assert!(restored.is_saved_as(container, digest_of(&swapped)));
+        assert!(!restored.is_saved_as(container, digest_of(&changed)));
+        restored.saved_as(container, None);
+        assert!(
+            !restored.is_saved_as(container, digest_of(&one)),
+            "the row changed elsewhere"
+        );
     }
 
     #[test]

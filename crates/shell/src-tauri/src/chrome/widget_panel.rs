@@ -480,6 +480,12 @@ pub async fn open_widget_panel(
             );
         }
     } else {
+        state
+            .restored_cookies
+            .once(container_id, || {
+                crate::data::cookies::restore_session_cookies(&app, container_id)
+            })
+            .await;
         builder =
             builder.data_store_identifier(crate::data::site_store::store_identity(container_id));
         // WebView2 and WebKitGTK isolate by user-data folder, not

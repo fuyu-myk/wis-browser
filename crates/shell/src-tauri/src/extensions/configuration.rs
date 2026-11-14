@@ -41,16 +41,6 @@ pub(super) unsafe fn route_through_proxy(store: &WKWebsiteDataStore, port: u16) 
     true
 }
 
-/// The container's store, as wry opens it for `data_store_identifier`.
-pub(super) fn container_store(
-    container: ContainerId,
-    mtm: MainThreadMarker,
-) -> Retained<WKWebsiteDataStore> {
-    let id = NSUUID::from_bytes(crate::data::site_store::store_identity(container));
-    // SAFETY: a class factory with no preconditions (macOS 14+), on the main thread.
-    unsafe { WKWebsiteDataStore::dataStoreForIdentifier(&id, mtm) }
-}
-
 /// A saved container's controller configuration, keeping its extensions'
 /// storage apart from its site data.
 pub(super) fn persistent_configuration(

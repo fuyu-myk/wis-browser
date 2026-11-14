@@ -8,6 +8,8 @@ pub(crate) mod cookies;
 pub(crate) mod downloads;
 pub(crate) mod favicons;
 pub(crate) mod file_io;
+#[cfg(target_os = "macos")]
+pub(crate) mod kept_stores;
 pub(crate) mod site_store;
 pub(crate) mod suggest;
 pub(crate) mod themes;

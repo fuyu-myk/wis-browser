@@ -220,7 +220,7 @@ pub async fn update_settings(
 
     // Turning off "stay logged in" wipes any already-persisted sessions.
     if persistence_disabled {
-        crate::data::cookies::purge_persisted_sessions(&app, true).await;
+        crate::data::cookies::purge_all_sessions(&app).await;
     }
 
     Ok(settings)

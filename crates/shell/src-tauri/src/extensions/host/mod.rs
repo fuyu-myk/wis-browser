@@ -22,9 +22,10 @@ use tokio::sync::oneshot;
 use wis_core::{ContainerId, WorkspaceId};
 
 use super::adapters::{new_delegate, new_window, HostDelegate, HostTab, HostWindow};
-use super::configuration::{container_store, persistent_configuration, route_through_proxy};
+use super::configuration::{persistent_configuration, route_through_proxy};
 use super::reading::load_extension;
 use super::window_order::WindowOrder;
+use crate::data::site_store::container_store;
 
 mod tabs;
 

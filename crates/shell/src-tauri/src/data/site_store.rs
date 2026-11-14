@@ -7,6 +7,17 @@ pub(crate) fn store_identity(container: ContainerId) -> [u8; 16] {
     *container.as_uuid().as_bytes()
 }
 
+/// The container's store, as wry opens it for `data_store_identifier`.
+#[cfg(target_os = "macos")]
+pub(crate) fn container_store(
+    container: ContainerId,
+    mtm: objc2_06::MainThreadMarker,
+) -> objc2_06::rc::Retained<objc2_web_kit::WKWebsiteDataStore> {
+    let id = objc2_foundation::NSUUID::from_bytes(store_identity(container));
+    // SAFETY: a class factory with no preconditions (macOS 14+), on the main thread.
+    unsafe { objc2_web_kit::WKWebsiteDataStore::dataStoreForIdentifier(&id, mtm) }
+}
+
 /// The container's extension storage.
 #[cfg(any(target_os = "macos", test))]
 pub(crate) fn extension_store_identity(container: ContainerId) -> [u8; 16] {

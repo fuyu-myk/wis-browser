@@ -59,7 +59,7 @@ async fn jar_of(app: &AppHandle, container: ContainerId) -> WisResult<Jar> {
 
 /// The container's tab labels, sorted, canvas tabs aside: those keep a store
 /// of their own.
-#[cfg(any(target_os = "macos", windows, test))]
+#[cfg(any(windows, test))]
 fn tab_labels(
     registry: &std::collections::HashMap<String, ContainerId>,
     container: ContainerId,
@@ -310,7 +310,11 @@ pub async fn purge_persisted_sessions(app: &AppHandle, all: bool) {
     use tauri::Manager;
     let storage = app.state::<AppState>().storage.clone();
     let max_age = if all { 0 } else { SESSION_COOKIE_TTL_DAYS };
-    let _ = tokio::task::spawn_blocking(move || storage.purge_stale_session_cookies(max_age)).await;
+    match tokio::task::spawn_blocking(move || storage.purge_stale_session_cookies(max_age)).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(err)) => log::warn!("saved sessions were not purged: {err}"),
+        Err(err) => log::warn!("purging saved sessions panicked: {err}"),
+    }
 }
 
 /// On-disk sealed form: the AEAD nonce + ciphertext (each a byte array in JSON).
@@ -552,7 +556,7 @@ mod imp_mac;
 mod imp_win;
 pub(crate) mod snapshots;
 
-pub use snapshots::{persist_session_cookies, restore_session_cookies};
+pub use snapshots::{persist_session_cookies, purge_all_sessions, restore_session_cookies};
 
 #[cfg(test)]
 mod tests {

@@ -452,6 +452,8 @@ async fn delete_queued_container(
 /// Drops what the app holds for a container that is gone.
 async fn forget_container(app: &AppHandle, state: &AppState, container: ContainerId) {
     crate::protection::private_store::release(app, container);
+    #[cfg(target_os = "macos")]
+    crate::data::kept_stores::release(app, container);
     crate::data::favicons::release_private(container);
     crate::protection::uncloak::forget_container(state, container);
     state.restored_cookies.forget(container).await;
