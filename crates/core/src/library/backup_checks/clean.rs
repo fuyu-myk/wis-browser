@@ -10,6 +10,7 @@ use crate::ids::{CanvasId, WorkspaceId};
 use crate::library::backup::ProfileBackup;
 use crate::library::netscape::{accept_web_url, clamp, MAX_URL_BYTES};
 use crate::tabs::tab::placeholder_title;
+use crate::workspaces::container::clean_container_name;
 
 const LAST_ESSENTIAL_SLOT: u8 = 3;
 const CANVAS_ROOT: &str = "wis-canvas://localhost/";
@@ -62,14 +63,14 @@ pub(in crate::library) fn cleaned(mut profile: ProfileBackup) -> ProfileBackup {
             .collect();
     }
     for container in &mut profile.containers {
-        let own = profile
+        let linked = profile
             .workspaces
             .iter()
-            .find(|w| w.container_id == container.id);
-        container.name = own.map_or_else(
-            || named(&container.name, "New container"),
-            |w| w.name.clone(),
-        );
+            .find(|w| w.container_id == container.id)
+            .map(|w| w.name.as_str());
+        container.name = clean_container_name(&clamp(&container.name))
+            .or_else(|| linked.and_then(clean_container_name))
+            .unwrap_or_else(|| "New container".to_owned());
     }
     for set in &mut profile.bookmarks {
         set.folders = set.folders.iter().map(|name| clamp(name)).collect();
@@ -486,9 +487,9 @@ mod tests {
     }
 
     #[test]
-    fn a_container_takes_its_workspace_s_cleaned_name() {
+    fn a_container_name_is_cleaned_and_cut_to_a_container_s_length() {
         use crate::privacy::policy::PrivacyMode;
-        use crate::workspaces::container::Container;
+        use crate::workspaces::container::{Container, MAX_CONTAINER_NAME_CHARS};
 
         let raw = format!("  evil\u{7}{}", "x".repeat(5000));
         let ws = workspace(&raw);
@@ -499,7 +500,31 @@ mod tests {
             ..Default::default()
         });
         let name = &profile.containers[0].name;
-        assert_eq!(name, &profile.workspaces[0].name);
-        assert!(name.chars().count() <= NAME_CAP && !name.contains('\u{7}'));
+        assert!(profile.workspaces[0].name.starts_with(name.as_str()));
+        assert!(name.chars().count() <= MAX_CONTAINER_NAME_CHARS && !name.contains('\u{7}'));
+    }
+
+    #[test]
+    fn a_shared_container_keeps_its_own_name_and_a_blank_one_takes_a_workspace_s() {
+        use crate::privacy::policy::PrivacyMode;
+        use crate::workspaces::container::Container;
+
+        let (mail, docs) = (workspace("Mail"), workspace("Docs"));
+        let shared = |name: &str| Container {
+            name: name.into(),
+            ..Container::own(mail.id, "", false, PrivacyMode::Balanced)
+        };
+        let named = |name: &str| {
+            cleaned(ProfileBackup {
+                workspaces: vec![mail.clone(), docs.clone()],
+                containers: vec![shared(name)],
+                ..Default::default()
+            })
+            .containers[0]
+                .name
+                .clone()
+        };
+        assert_eq!(named(" Work\u{7} "), "Work");
+        assert_eq!(named(" \u{7} "), "Mail");
     }
 }

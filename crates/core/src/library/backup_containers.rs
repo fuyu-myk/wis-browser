@@ -1,5 +1,7 @@
-//! A backup's workspaces carry their container's protection inline, in the
-//! shape backups had before containers.
+//! A backup's containers. Each workspace also carries its container's
+//! protection inline, with the shape backups had before containers.
+
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize, Serializer};
 
@@ -9,7 +11,7 @@ use crate::library::backup::{
 };
 use crate::privacy::policy::PrivacyMode;
 use crate::tabs::tab::Tab;
-use crate::workspaces::container::Container;
+use crate::workspaces::container::{Container, ContainerKind, GLOBAL_CONTAINER_ID};
 use crate::workspaces::proxy::UpstreamProxy;
 use crate::workspaces::workspace::Workspace;
 
@@ -17,6 +19,9 @@ use crate::workspaces::workspace::Workspace;
 pub(crate) struct ProfileBackupShape {
     #[serde(default)]
     workspaces: Vec<BackupWorkspace>,
+    /// Absent from backups made before they carried containers.
+    #[serde(default)]
+    containers: Option<Vec<BackupContainer>>,
     #[serde(default)]
     tabs: Vec<Tab>,
     #[serde(default)]
@@ -39,26 +44,102 @@ struct BackupWorkspace {
     lockdown: bool,
 }
 
+/// A container as a backup holds it. Its kind follows from its id: Global's
+/// is fixed, and a restore makes every other one saved.
+#[derive(Deserialize)]
+struct BackupContainer {
+    id: ContainerId,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    privacy_mode: PrivacyMode,
+    #[serde(default)]
+    upstream_proxy: Option<UpstreamProxy>,
+    #[serde(default)]
+    lockdown: bool,
+}
+
+impl From<BackupContainer> for Container {
+    fn from(backed: BackupContainer) -> Self {
+        let kind = if backed.id == GLOBAL_CONTAINER_ID {
+            ContainerKind::Global
+        } else {
+            ContainerKind::Regular
+        };
+        Self {
+            id: backed.id,
+            name: backed.name,
+            kind,
+            privacy_mode: backed.privacy_mode,
+            upstream_proxy: backed.upstream_proxy,
+            lockdown: backed.lockdown,
+        }
+    }
+}
+
+/// Global's route and protection as a backup holds them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GlobalBackup {
+    #[serde(default)]
+    pub privacy_mode: PrivacyMode,
+    #[serde(default)]
+    pub upstream_proxy: Option<UpstreamProxy>,
+    #[serde(default)]
+    pub lockdown: bool,
+}
+
+impl From<&Container> for GlobalBackup {
+    fn from(global: &Container) -> Self {
+        Self {
+            privacy_mode: global.privacy_mode,
+            upstream_proxy: global.upstream_proxy.clone(),
+            lockdown: global.lockdown,
+        }
+    }
+}
+
+impl From<GlobalBackup> for Container {
+    fn from(backed: GlobalBackup) -> Self {
+        Self {
+            privacy_mode: backed.privacy_mode,
+            upstream_proxy: backed.upstream_proxy,
+            lockdown: backed.lockdown,
+            ..Container::global()
+        }
+    }
+}
+
 impl From<ProfileBackupShape> for ProfileBackup {
     fn from(shape: ProfileBackupShape) -> Self {
-        let (workspaces, containers) = shape
-            .workspaces
+        let containers_unlisted = shape.containers.is_none();
+        let mut containers: Vec<Container> = shape
+            .containers
+            .unwrap_or_default()
             .into_iter()
-            .map(|backed| {
-                let workspace = Workspace {
-                    container_id: ContainerId::of_workspace(backed.workspace.id),
-                    ..backed.workspace
-                };
-                let container =
-                    Container::own(workspace.id, &workspace.name, false, backed.privacy_mode)
-                        .with_upstream_proxy(backed.upstream_proxy)
-                        .with_lockdown(backed.lockdown);
-                (workspace, container)
-            })
-            .unzip();
+            .map(Container::from)
+            .collect();
+        let carried: HashSet<ContainerId> = containers.iter().map(|c| c.id).collect();
+        let mut workspaces = Vec::with_capacity(shape.workspaces.len());
+        for backed in shape.workspaces {
+            if carried.contains(&backed.workspace.container_id) {
+                workspaces.push(backed.workspace);
+                continue;
+            }
+            let workspace = Workspace {
+                container_id: ContainerId::of_workspace(backed.workspace.id),
+                ..backed.workspace
+            };
+            containers.push(
+                Container::own(workspace.id, &workspace.name, false, backed.privacy_mode)
+                    .with_upstream_proxy(backed.upstream_proxy)
+                    .with_lockdown(backed.lockdown),
+            );
+            workspaces.push(workspace);
+        }
         Self {
             workspaces,
             containers,
+            containers_unlisted,
             tabs: shape.tabs,
             bookmarks: shape.bookmarks,
             history: shape.history,
@@ -71,6 +152,7 @@ impl From<ProfileBackupShape> for ProfileBackup {
 #[derive(Serialize)]
 struct ProfileBackupView<'a> {
     workspaces: Vec<BackupWorkspaceView<'a>>,
+    containers: &'a [Container],
     tabs: &'a [Tab],
     bookmarks: &'a [WorkspaceBookmarks],
     history: &'a [WorkspaceHistory],
@@ -103,6 +185,7 @@ impl Serialize for ProfileBackup {
             .collect();
         ProfileBackupView {
             workspaces,
+            containers: &self.containers,
             tabs: &self.tabs,
             bookmarks: &self.bookmarks,
             history: &self.history,
@@ -112,16 +195,24 @@ impl Serialize for ProfileBackup {
     }
 }
 
-/// Each reminted workspace's own container follows it to its fresh id.
+/// Every container but Global takes a fresh id, a reminted workspace's own
+/// container following it to its fresh id.
 pub(crate) fn remint_containers(
     profile: &mut ProfileBackup,
-    fresh: &std::collections::HashMap<WorkspaceId, WorkspaceId>,
+    fresh: &HashMap<WorkspaceId, WorkspaceId>,
 ) {
-    let moved = |id: ContainerId| {
+    let own = |id: ContainerId| {
         fresh
             .get(&WorkspaceId::from_uuid(*id.as_uuid()))
-            .map_or(id, |new| ContainerId::of_workspace(*new))
+            .map(|new| ContainerId::of_workspace(*new))
     };
+    let reminted: HashMap<ContainerId, ContainerId> = profile
+        .containers
+        .iter()
+        .filter(|c| c.id != GLOBAL_CONTAINER_ID)
+        .map(|c| (c.id, own(c.id).unwrap_or_else(ContainerId::new)))
+        .collect();
+    let moved = |id: ContainerId| reminted.get(&id).copied().or_else(|| own(id)).unwrap_or(id);
     for container in profile.containers.iter_mut() {
         container.id = moved(container.id);
     }
@@ -147,7 +238,6 @@ pub(crate) fn container_for(profile: &ProfileBackup, workspace: &Workspace) -> C
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workspaces::container::ContainerKind;
     use crate::workspaces::workspace::AccentColor;
 
     fn tor_profile() -> (ProfileBackup, Workspace) {
@@ -163,22 +253,176 @@ mod tests {
         (profile, ws)
     }
 
+    /// Two workspaces sharing "Work", one in Global.
+    fn shared_profile() -> ProfileBackup {
+        let work = Container {
+            id: ContainerId::new(),
+            name: "Work".into(),
+            kind: ContainerKind::Regular,
+            privacy_mode: PrivacyMode::Strict,
+            upstream_proxy: Some(UpstreamProxy::Tor),
+            lockdown: true,
+        };
+        let global = Container::global().with_privacy_mode(PrivacyMode::Permissive);
+        let linked = |name: &str, container: ContainerId| Workspace {
+            container_id: container,
+            ..Workspace::new(name.into(), AccentColor::Mint)
+        };
+        ProfileBackup {
+            workspaces: vec![
+                linked("Mail", work.id),
+                linked("Docs", work.id),
+                linked("News", global.id),
+            ],
+            containers: vec![work, global],
+            ..Default::default()
+        }
+    }
+
+    fn without_containers(profile: &ProfileBackup) -> serde_json::Value {
+        let mut json = serde_json::to_value(profile).expect("json");
+        json.as_object_mut().expect("profile").remove("containers");
+        json
+    }
+
     #[test]
-    fn a_backup_s_workspaces_carry_their_protection_in_the_old_shape() {
-        let (profile, _) = tor_profile();
+    fn a_backup_carries_its_containers_and_each_workspace_s_protection_inline() {
+        let profile = shared_profile();
         let json = serde_json::to_value(&profile).expect("json");
-        let ws = &json["workspaces"][0];
-        assert_eq!(ws["name"], "Tor");
-        assert_eq!(ws["privacy_mode"], "strict");
-        assert_eq!(ws["upstream_proxy"]["kind"], "tor");
-        assert_eq!(ws["lockdown"], true);
-        assert!(json.get("containers").is_none());
+
+        let containers = json["containers"].as_array().expect("containers");
+        assert_eq!(containers.len(), 2);
+        assert_eq!(containers[0]["name"], "Work");
+        assert_eq!(containers[0]["upstream_proxy"]["kind"], "tor");
+        let id = |id: ContainerId| serde_json::to_value(id).expect("id");
+        assert_eq!(containers[1]["id"], id(GLOBAL_CONTAINER_ID));
+
+        let mail = &json["workspaces"][0];
+        assert_eq!(mail["container_id"], id(profile.containers[0].id));
+        assert_eq!(mail["privacy_mode"], "strict");
+        assert_eq!(mail["upstream_proxy"]["kind"], "tor");
+        assert_eq!(mail["lockdown"], true);
+        assert_eq!(json["workspaces"][2]["privacy_mode"], "permissive");
+    }
+
+    #[test]
+    fn workspaces_sharing_a_backed_container_read_back_sharing_it() {
+        let profile = shared_profile();
+        let json = serde_json::to_value(&profile).expect("json");
+        let read: ProfileBackup = serde_json::from_value(json).expect("read");
+
+        assert_eq!(read.containers, profile.containers);
+        let linked: Vec<ContainerId> = read.workspaces.iter().map(|w| w.container_id).collect();
+        assert_eq!(
+            linked,
+            [
+                profile.containers[0].id,
+                profile.containers[0].id,
+                GLOBAL_CONTAINER_ID
+            ]
+        );
+    }
+
+    #[test]
+    fn a_backed_container_s_kind_follows_its_id() {
+        let mut json = serde_json::to_value(shared_profile()).expect("json");
+        json["containers"][0]["kind"] = "private".into();
+        json["containers"][1]["kind"] = "regular".into();
+        let read: ProfileBackup = serde_json::from_value(json).expect("read");
+        assert_eq!(read.containers[0].kind, ContainerKind::Regular);
+        assert_eq!(read.containers[1].kind, ContainerKind::Global);
+
+        let mut json = serde_json::to_value(shared_profile()).expect("json");
+        json["containers"][0]["kind"] = "global".into();
+        let read: ProfileBackup = serde_json::from_value(json).expect("read");
+        assert_eq!(read.containers[0].kind, ContainerKind::Regular);
+    }
+
+    #[test]
+    fn a_backup_says_whether_it_listed_its_containers() {
+        let read = |json| serde_json::from_value::<ProfileBackup>(json).expect("read");
+        let listed = serde_json::to_value(ProfileBackup::default()).expect("json");
+        assert!(!read(listed).containers_unlisted);
+        assert!(read(without_containers(&shared_profile())).containers_unlisted);
+    }
+
+    #[test]
+    fn global_travels_as_its_route_and_protection() {
+        let global = Container::global()
+            .with_privacy_mode(PrivacyMode::Strict)
+            .with_upstream_proxy(Some(UpstreamProxy::Tor))
+            .with_lockdown(true);
+        let json = serde_json::to_value(GlobalBackup::from(&global)).expect("json");
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "privacy_mode": "strict",
+                "upstream_proxy": { "kind": "tor" },
+                "lockdown": true,
+            })
+        );
+
+        let read =
+            |json| Container::from(serde_json::from_value::<GlobalBackup>(json).expect("read"));
+        assert_eq!(read(json), global);
+        assert_eq!(read(serde_json::json!({})), Container::global());
+    }
+
+    #[test]
+    fn global_travels_beside_the_settings_and_older_backups_read_without_it() {
+        use crate::library::backup::BackupPayload;
+        use crate::settings::user_settings::UserSettings;
+        use crate::WisError;
+
+        let tor = Container::global().with_upstream_proxy(Some(UpstreamProxy::Tor));
+        let payload = BackupPayload {
+            settings: Some(UserSettings::default()),
+            global: Some(GlobalBackup::from(&tor)),
+            ..Default::default()
+        };
+        let read: BackupPayload =
+            serde_json::from_slice(&serde_json::to_vec(&payload).expect("json")).expect("read");
+        assert_eq!(read.global, payload.global);
+
+        let older: BackupPayload = serde_json::from_str(r#"{"settings":null}"#).expect("older");
+        assert_eq!(older.global, None);
+
+        let unreachable = Container::global().with_upstream_proxy(Some(UpstreamProxy::Socks5 {
+            host: "10.0.0.9".into(),
+            port: 0,
+        }));
+        let refused = BackupPayload {
+            global: Some(GlobalBackup::from(&unreachable)),
+            ..Default::default()
+        };
+        assert!(matches!(
+            refused.validate(),
+            Err(WisError::InvalidInput { message }) if message.contains("port")
+        ));
+    }
+
+    #[test]
+    fn a_workspace_whose_container_the_backup_lacks_keeps_its_inline_protection() {
+        let profile = shared_profile();
+        let mut json = serde_json::to_value(&profile).expect("json");
+        json["containers"]
+            .as_array_mut()
+            .expect("containers")
+            .remove(0);
+        let read: ProfileBackup = serde_json::from_value(json).expect("read");
+
+        let mail = &read.workspaces[0];
+        assert_eq!(mail.container_id, ContainerId::of_workspace(mail.id));
+        let own = container_for(&read, mail);
+        assert_eq!(own.name, "Mail");
+        assert_eq!(own.upstream_proxy, Some(UpstreamProxy::Tor));
+        assert_eq!(read.workspaces[2].container_id, GLOBAL_CONTAINER_ID);
     }
 
     #[test]
     fn a_backup_from_before_containers_restores_each_route() {
         let (profile, ws) = tor_profile();
-        let mut json = serde_json::to_value(&profile).expect("json");
+        let mut json = without_containers(&profile);
         json["workspaces"][0]
             .as_object_mut()
             .expect("workspace")
@@ -198,9 +442,23 @@ mod tests {
     }
 
     #[test]
+    fn a_backup_listing_no_containers_gives_each_workspace_its_own() {
+        let json = without_containers(&shared_profile());
+        let read: ProfileBackup = serde_json::from_value(json).expect("read");
+        assert_eq!(read.containers.len(), 3);
+        for ws in &read.workspaces {
+            assert_eq!(ws.container_id, ContainerId::of_workspace(ws.id));
+        }
+        assert_eq!(
+            container_for(&read, &read.workspaces[2]).privacy_mode,
+            PrivacyMode::Permissive
+        );
+    }
+
+    #[test]
     fn a_backup_marking_a_workspace_private_restores_a_saved_one() {
         let (profile, _) = tor_profile();
-        let mut json = serde_json::to_value(&profile).expect("json");
+        let mut json = without_containers(&profile);
         json["workspaces"][0]
             .as_object_mut()
             .expect("workspace")
@@ -208,13 +466,16 @@ mod tests {
         let read: ProfileBackup = serde_json::from_value(json).expect("read");
         assert!(read.containers.iter().all(|c| !c.is_private()));
 
-        let (merged, added) = crate::library::backup::merge_profile(
+        let merged = crate::library::backup_merge::merge_profile(
             crate::state::BrowserState::new_with_defaults(),
             &read,
         );
-        assert_eq!(added.len(), 1);
-        assert!(matches!(merged.is_private(added[0]), Ok(false)));
-        assert!(merged.invariant_violations().is_empty());
+        assert_eq!(merged.added.len(), 1);
+        assert!(matches!(
+            merged.state.is_private(merged.added[0]),
+            Ok(false)
+        ));
+        assert!(merged.state.invariant_violations().is_empty());
     }
 
     #[test]
@@ -227,6 +488,25 @@ mod tests {
         let container = container_for(&profile, &profile.workspaces[0]);
         assert_eq!(container.id, ContainerId::of_workspace(fresh));
         assert_eq!(container.upstream_proxy, Some(UpstreamProxy::Tor));
+    }
+
+    #[test]
+    fn a_shared_container_takes_one_fresh_id_and_global_keeps_its_own() {
+        let mut profile = shared_profile();
+        let work = profile.containers[0].id;
+        let fresh = profile
+            .workspaces
+            .iter()
+            .map(|w| (w.id, WorkspaceId::new()))
+            .collect();
+        remint_containers(&mut profile, &fresh);
+
+        let moved = profile.containers[0].id;
+        assert_ne!(moved, work);
+        assert_eq!(profile.workspaces[0].container_id, moved);
+        assert_eq!(profile.workspaces[1].container_id, moved);
+        assert_eq!(profile.containers[1].id, GLOBAL_CONTAINER_ID);
+        assert_eq!(profile.workspaces[2].container_id, GLOBAL_CONTAINER_ID);
     }
 
     #[test]
@@ -245,7 +525,7 @@ mod tests {
     #[test]
     fn an_old_backup_restores_its_routes_and_holds_the_weaker_ones() {
         use crate::library::backup::BackupPayload;
-        use crate::library::backup_checks::{hold_workspaces, merged};
+        use crate::library::backup_checks::merged;
         use crate::state::BrowserState;
 
         let socks = UpstreamProxy::Socks5 {
@@ -259,12 +539,11 @@ mod tests {
         };
         let (tor, tor_in) = backed("Tor", PrivacyMode::Strict, Some(UpstreamProxy::Tor));
         let (open, open_in) = backed("Open", PrivacyMode::Permissive, Some(socks));
-        let mut json = serde_json::to_value(ProfileBackup {
+        let mut json = without_containers(&ProfileBackup {
             workspaces: vec![tor, open],
             containers: vec![tor_in, open_in],
             ..Default::default()
-        })
-        .expect("json");
+        });
         for ws in json["workspaces"].as_array_mut().expect("workspaces") {
             ws.as_object_mut()
                 .expect("workspace")
@@ -277,8 +556,8 @@ mod tests {
         };
         payload.validate().expect("valid");
         let profile = payload.cleaned().reminted().profile.expect("profile");
-        let (profile, held) = hold_workspaces(profile, PrivacyMode::Balanced);
-        let (state, added) = merged(BrowserState::new_with_defaults(), &profile).expect("merged");
+        let merged = merged(BrowserState::new_with_defaults(), &profile).expect("merged");
+        let (state, added) = (&merged.state, &merged.added);
 
         assert_eq!(added.len(), 2);
         assert!(state.invariant_violations().is_empty());
@@ -293,6 +572,10 @@ mod tests {
             (open.privacy_mode, open.upstream_proxy.clone()),
             (PrivacyMode::Balanced, None)
         );
-        assert_eq!(held.len(), 1, "the SOCKS route and the weaker mode wait");
+        assert_eq!(
+            merged.held.len(),
+            1,
+            "the SOCKS route and the weaker mode wait"
+        );
     }
 }

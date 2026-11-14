@@ -5,8 +5,8 @@ use std::hash::Hash;
 
 use crate::appearance::background::is_valid_hex_color;
 use crate::appearance::icon::parse_icon_ref;
-use crate::ids::WorkspaceId;
-use crate::library::backup::{merge_profile, ProfileBackup};
+use crate::library::backup::ProfileBackup;
+use crate::library::backup_merge::{merge_profile, Merged};
 use crate::state::BrowserState;
 use crate::workspaces::workspace::Workspace;
 use crate::{WisError, WisResult};
@@ -15,9 +15,12 @@ mod clean;
 mod sensitive;
 
 pub(super) use clean::cleaned;
-pub use sensitive::{held, hold_settings, hold_workspaces, Held, HeldWorkspace};
+pub use sensitive::{
+    held, hold_global, hold_joined, hold_new, hold_settings, without_lockdown, Held, HeldContainer,
+};
 
 pub const MAX_BACKUP_WORKSPACES: usize = 100;
+pub const MAX_BACKUP_CONTAINERS: usize = 1_000;
 pub const MAX_BACKUP_TABS: usize = 10_000;
 pub const MAX_BACKUP_TAB_FOLDERS: usize = 10_000;
 pub const MAX_BACKUP_CANVASES: usize = 1_000;
@@ -47,6 +50,11 @@ pub fn check_counts(profile: &ProfileBackup) -> WisResult<()> {
             profile.workspaces.len(),
             MAX_BACKUP_WORKSPACES,
             "workspaces",
+        ),
+        (
+            profile.containers.len(),
+            MAX_BACKUP_CONTAINERS,
+            "containers",
         ),
         (profile.tabs.len(), MAX_BACKUP_TABS, "tabs"),
         (folders, MAX_BACKUP_TAB_FOLDERS, "tab folders"),
@@ -81,6 +89,7 @@ pub(super) fn check_profile(profile: &ProfileBackup) -> WisResult<()> {
     check_counts(profile)?;
     let workspaces = &profile.workspaces;
     let once = unique(workspaces.iter().map(|w| w.id))
+        && unique(profile.containers.iter().map(|c| c.id))
         && unique(profile.tabs.iter().map(|t| t.id))
         && unique(workspaces.iter().flat_map(|w| &w.tab_folders).map(|f| f.id))
         && workspaces
@@ -111,18 +120,15 @@ pub(super) fn check_profile(profile: &ProfileBackup) -> WisResult<()> {
 
 /// Merges a cleaned, re-minted profile, refusing one that would leave the
 /// state broken.
-pub fn merged(
-    state: BrowserState,
-    profile: &ProfileBackup,
-) -> WisResult<(BrowserState, Vec<WorkspaceId>)> {
+pub fn merged(state: BrowserState, profile: &ProfileBackup) -> WisResult<Merged> {
     let before = state.invariant_violations().len();
-    let (next, added) = merge_profile(state, profile);
-    if next.invariant_violations().len() > before {
+    let merged = merge_profile(state, profile);
+    if merged.state.invariant_violations().len() > before {
         return Err(WisError::InvalidInput {
             message: "the backup is damaged: its workspaces do not hold together".to_string(),
         });
     }
-    Ok((next, added))
+    Ok(merged)
 }
 
 fn check_workspace(ws: &Workspace) -> WisResult<()> {
@@ -478,13 +484,13 @@ mod tests {
             change(&mut ws);
             ws
         };
-        let (merged_state, added) = merged(
+        let restored = merged(
             state.clone(),
             &profile(vec![sound.clone()], vec![one.clone(), two.clone()]),
         )
         .unwrap();
-        assert_eq!(added.len(), 1);
-        assert!(merged_state.invariant_violations().is_empty());
+        assert_eq!(restored.added.len(), 1);
+        assert!(restored.state.invariant_violations().is_empty());
 
         let folder = TabFolder::new("F".into(), AccentColor::Primary, 0);
         let skipped = Workspace {
@@ -613,6 +619,28 @@ mod tests {
         check_profile(&profile(MAX_BACKUP_WORKSPACES, MAX_BACKUP_TABS)).unwrap();
         assert!(refused(check_profile(&profile(MAX_BACKUP_WORKSPACES + 1, 0))).contains("100"));
         assert!(refused(check_profile(&profile(1, MAX_BACKUP_TABS + 1))).contains("10,000"));
+    }
+
+    #[test]
+    fn a_backup_names_each_container_once_and_holds_at_most_a_thousand() {
+        use crate::workspaces::container::Container;
+
+        let containers = |n: usize| -> Vec<Container> {
+            (0..n)
+                .map(|_| Container::own(WorkspaceId::new(), "Work", false, Default::default()))
+                .collect()
+        };
+        let profile = |containers: Vec<Container>| ProfileBackup {
+            containers,
+            ..Default::default()
+        };
+
+        check_profile(&profile(containers(1_000))).unwrap();
+        let crowded = refused(check_profile(&profile(containers(1_001))));
+        assert!(crowded.contains("1,000 containers"), "{crowded}");
+        let one = containers(1);
+        let twice = [one.clone(), one].concat();
+        assert!(refused(check_profile(&profile(twice))).contains("twice"));
     }
 
     #[test]

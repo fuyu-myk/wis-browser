@@ -6,6 +6,17 @@ use crate::workspaces::container::{
 };
 use crate::workspaces::proxy::UpstreamProxy;
 
+/// `name` (already cleaned) or, when `taken`, `name 2`, `name 3` and so on.
+pub(crate) fn free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
+    (1..)
+        .map(|n| match n {
+            1 => name.to_owned(),
+            n => numbered(name, n),
+        })
+        .find(|candidate| !taken(candidate))
+        .expect("some numbered name is free")
+}
+
 /// `name n`, cut so it stays within [`MAX_CONTAINER_NAME_CHARS`].
 fn numbered(name: &str, n: u32) -> String {
     let suffix = format!(" {n}");
@@ -38,17 +49,9 @@ impl BrowserState {
     /// taken, `name 2`, `name 3` and so on.
     pub fn with_new_container(&self, name: &str) -> (Self, Container) {
         let name = clean_container_name(name).unwrap_or_else(|| "New container".to_owned());
-        let taken = |candidate: &str| self.containers.iter().any(|c| c.name == candidate);
-        let name = (1..)
-            .map(|n| match n {
-                1 => name.to_owned(),
-                n => numbered(&name, n),
-            })
-            .find(|candidate| !taken(candidate))
-            .expect("some numbered name is free");
         let container = Container {
             id: ContainerId::new(),
-            name,
+            name: self.free_container_name(&name),
             kind: ContainerKind::Regular,
             privacy_mode: self.settings.default_privacy_mode,
             upstream_proxy: None,
@@ -63,6 +66,14 @@ impl BrowserState {
             },
             container,
         )
+    }
+
+    /// `name` (already cleaned) or, when a container has it, `name 2`,
+    /// `name 3` and so on.
+    pub(crate) fn free_container_name(&self, name: &str) -> String {
+        free_name(name, |candidate| {
+            self.containers.iter().any(|c| c.name == candidate)
+        })
     }
 
     /// Gives a regular workspace a new container named after it. Its previous

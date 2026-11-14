@@ -2,13 +2,11 @@ use std::collections::HashMap;
 
 use super::*;
 use crate::appearance::widget::{Widget, WidgetKind};
-use crate::ids::{UserscriptId, WidgetId};
+use crate::ids::{UserscriptId, WidgetId, WorkspaceId};
 use crate::navigation::search::CustomSearchEngine;
 use crate::sites::protection::SiteProtection;
 use crate::workspaces::container::Container;
 use crate::workspaces::link_routing::LinkRoute;
-use crate::workspaces::workspace::Workspace;
-use crate::AccentColor;
 
 fn script(name: &str) -> Userscript {
     let source = format!(
@@ -472,86 +470,198 @@ fn long_lists_name_ten_and_count_the_rest() {
     );
 }
 
-#[test]
-fn workspace_proxies_and_weaker_protection_wait() {
-    let socks = UpstreamProxy::Socks5 {
-        host: "10.0.0.9".into(),
+fn socks(host: &str) -> UpstreamProxy {
+    UpstreamProxy::Socks5 {
+        host: host.into(),
         port: 1080,
-    };
+    }
+}
+
+#[test]
+fn a_new_container_s_socks_route_and_weaker_protection_wait() {
     let backed = |name: &str, mode: PrivacyMode, upstream: Option<UpstreamProxy>| {
-        let workspace = Workspace::new(name.into(), AccentColor::Primary);
-        let container =
-            Container::own(workspace.id, name, false, mode).with_upstream_proxy(upstream);
-        (workspace, container)
+        Container::own(WorkspaceId::new(), name, false, mode)
+            .with_upstream_proxy(upstream)
+            .with_lockdown(true)
     };
-    let (proxied, proxied_in) = backed("Work", PrivacyMode::Balanced, Some(socks.clone()));
-    let (open, open_in) = backed("Open", PrivacyMode::Permissive, None);
-    let (tor, tor_in) = backed("Tor", PrivacyMode::Permissive, Some(UpstreamProxy::Tor));
-    let profile = ProfileBackup {
-        workspaces: vec![proxied.clone(), open.clone(), tor.clone()],
-        containers: vec![proxied_in, open_in, tor_in],
-        ..ProfileBackup::default()
-    };
-
-    let (profile, workspaces) = hold_workspaces(profile, PrivacyMode::Balanced);
-    assert_eq!(profile.containers[0].upstream_proxy, None);
-    assert_eq!(profile.containers[1].privacy_mode, PrivacyMode::Balanced);
+    let proxied = backed("Work", PrivacyMode::Balanced, Some(socks("10.0.0.9")));
+    let (made, held) = hold_new(proxied.clone(), PrivacyMode::Balanced);
+    assert_eq!(made, proxied.with_upstream_proxy(None));
+    let held = held.expect("held");
     assert_eq!(
-        profile.containers[2].upstream_proxy,
-        Some(UpstreamProxy::Tor)
-    );
-    assert_eq!(profile.containers[2].privacy_mode, PrivacyMode::Balanced);
-    assert_eq!(
-        workspaces,
-        [
-            HeldWorkspace {
-                id: proxied.id,
-                name: "Work".into(),
-                upstream: Some(socks),
-                privacy_mode: None,
-            },
-            HeldWorkspace {
-                id: open.id,
-                name: "Open".into(),
-                upstream: None,
-                privacy_mode: Some(PrivacyMode::Permissive),
-            },
-            HeldWorkspace {
-                id: tor.id,
-                name: "Tor".into(),
-                upstream: None,
-                privacy_mode: Some(PrivacyMode::Permissive),
-            },
-        ]
+        (held.upstream, held.privacy_mode, held.lockdown),
+        (Some(Some(socks("10.0.0.9"))), None, None)
     );
 
-    let held = held(UserSettingsPatch::default(), Vec::new(), workspaces).expect("held");
+    let tor = backed("Tor", PrivacyMode::Permissive, Some(UpstreamProxy::Tor));
+    let (made, held) = hold_new(tor.clone(), PrivacyMode::Balanced);
+    assert_eq!(made, tor.with_privacy_mode(PrivacyMode::Balanced));
+    let held = held.expect("held");
+    assert_eq!(
+        (held.id, held.name.as_str()),
+        (tor.id, "Tor"),
+        "the change is for the container made"
+    );
+    assert_eq!(
+        (held.upstream, held.privacy_mode),
+        (None, Some(PrivacyMode::Permissive))
+    );
+
+    let strict = backed("Strict", PrivacyMode::Strict, Some(UpstreamProxy::Tor));
+    assert_eq!(
+        hold_new(strict.clone(), PrivacyMode::Balanced),
+        (strict, None)
+    );
+}
+
+#[test]
+fn a_joined_container_keeps_its_own_wherever_the_backup_differs() {
+    let here = Container::global()
+        .with_upstream_proxy(Some(UpstreamProxy::Tor))
+        .with_lockdown(true);
+    assert_eq!(hold_joined(&here, &here.clone()), None);
+
+    let weaker = Container::global().with_privacy_mode(PrivacyMode::Permissive);
+    assert_eq!(
+        hold_joined(&here, &weaker),
+        Some(HeldContainer {
+            id: here.id,
+            name: "Global".into(),
+            upstream: Some(None),
+            privacy_mode: Some(PrivacyMode::Permissive),
+            lockdown: Some(false),
+        })
+    );
+    let stronger = here.with_privacy_mode(PrivacyMode::Strict);
+    assert_eq!(
+        hold_joined(&here, &stronger).map(|held| held.privacy_mode),
+        Some(Some(PrivacyMode::Strict))
+    );
+}
+
+#[test]
+fn each_held_container_change_reads_as_one_line() {
+    let container = |name: &str, upstream, privacy_mode, lockdown| HeldContainer {
+        id: Container::global().id,
+        name: name.into(),
+        upstream,
+        privacy_mode,
+        lockdown,
+    };
+    let held = held(
+        UserSettingsPatch::default(),
+        Vec::new(),
+        vec![
+            container("Work", Some(Some(socks("10.0.0.9"))), None, None),
+            container("Open", None, Some(PrivacyMode::Permissive), None),
+            container(
+                "Global",
+                Some(Some(UpstreamProxy::Tor)),
+                Some(PrivacyMode::Strict),
+                Some(true),
+            ),
+            container("Home", Some(None), None, Some(false)),
+        ],
+    )
+    .expect("held");
     assert_eq!(
         held.changes,
         [
-            "“Work” workspace: proxy 10.0.0.9:1080",
-            "“Open” workspace: Permissive protection",
-            "“Tor” workspace: Permissive protection",
+            "“Work” container: proxy 10.0.0.9:1080",
+            "“Open” container: Permissive protection",
+            "“Global” container: Tor",
+            "“Global” container: Strict protection",
+            "“Global” container: Lockdown Mode on",
+            "“Home” container: direct connection",
+            "“Home” container: Lockdown Mode off",
         ]
     );
 }
 
 #[test]
-fn settings_lines_come_before_workspace_lines() {
+fn a_held_proxy_shows_its_whole_host() {
+    let host = format!("{}.attacker.example", "a".repeat(200));
+    UpstreamProxy::Socks5 {
+        host: host.clone(),
+        port: 1080,
+    }
+    .validate()
+    .expect("a host a proxy may have");
+    let held = held(
+        UserSettingsPatch::default(),
+        Vec::new(),
+        vec![HeldContainer {
+            id: Container::global().id,
+            name: "Work".into(),
+            upstream: Some(Some(socks(&host))),
+            privacy_mode: None,
+            lockdown: None,
+        }],
+    )
+    .expect("held");
+    assert_eq!(
+        held.changes,
+        [format!("“Work” container: proxy {host}:1080")]
+    );
+}
+
+#[test]
+fn without_lockdown_only_what_else_waits_is_left() {
+    let container = |name: &str, privacy_mode| HeldContainer {
+        id: Container::global().id,
+        name: name.into(),
+        upstream: None,
+        privacy_mode,
+        lockdown: Some(true),
+    };
+    let left = without_lockdown(vec![
+        container("Only Lockdown", None),
+        container("Strict too", Some(PrivacyMode::Strict)),
+    ]);
+    assert_eq!(
+        left,
+        [HeldContainer {
+            lockdown: None,
+            ..container("Strict too", Some(PrivacyMode::Strict))
+        }]
+    );
+}
+
+#[test]
+fn a_held_route_left_alone_is_left_out_and_a_direct_one_is_null() {
+    let held = |upstream| HeldContainer {
+        id: Container::global().id,
+        name: "Global".into(),
+        upstream,
+        privacy_mode: None,
+        lockdown: None,
+    };
+    let json = |upstream| serde_json::to_value(held(upstream)).expect("json");
+    assert!(json(None).get("upstream").is_none());
+    assert!(json(Some(None))["upstream"].is_null());
+    assert_eq!(
+        json(Some(Some(UpstreamProxy::Tor)))["upstream"]["kind"],
+        "tor"
+    );
+}
+
+#[test]
+fn settings_lines_come_before_container_lines() {
     let held = held(
         UserSettingsPatch {
             fraud_warning_enabled: Some(false),
             ..UserSettingsPatch::default()
         },
         vec!["Fraudulent website warning: off".into()],
-        vec![HeldWorkspace {
-            id: WorkspaceId::new(),
+        vec![HeldContainer {
+            id: Container::global().id,
             name: "V6".into(),
-            upstream: Some(UpstreamProxy::Socks5 {
+            upstream: Some(Some(UpstreamProxy::Socks5 {
                 host: "::1".into(),
                 port: 9050,
-            }),
+            })),
             privacy_mode: None,
+            lockdown: None,
         }],
     )
     .expect("held");
@@ -559,8 +669,39 @@ fn settings_lines_come_before_workspace_lines() {
         held.changes,
         [
             "Fraudulent website warning: off",
-            "“V6” workspace: proxy [::1]:9050"
+            "“V6” container: proxy [::1]:9050"
         ]
     );
     assert_eq!(held.settings.fraud_warning_enabled, Some(false));
+}
+
+#[test]
+fn global_from_the_settings_waits_wherever_it_differs() {
+    use crate::library::backup_containers::GlobalBackup;
+    use crate::state::BrowserState;
+    use crate::workspaces::container::GLOBAL_CONTAINER_ID;
+
+    let live = BrowserState::new_with_defaults();
+    let backed = GlobalBackup::from(&Container::global());
+    let global = |state: &BrowserState| {
+        state
+            .container(GLOBAL_CONTAINER_ID)
+            .expect("global")
+            .clone()
+    };
+    assert_eq!(hold_global(&global(&live), backed.clone()), None);
+
+    let strict = live
+        .with_container_privacy_mode(GLOBAL_CONTAINER_ID, PrivacyMode::Strict)
+        .expect("strict");
+    assert_eq!(
+        hold_global(&global(&strict), backed),
+        Some(HeldContainer {
+            id: GLOBAL_CONTAINER_ID,
+            name: "Global".into(),
+            upstream: None,
+            privacy_mode: Some(PrivacyMode::Balanced),
+            lockdown: None,
+        })
+    );
 }

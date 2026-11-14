@@ -3,6 +3,7 @@
 pub mod backup;
 pub mod backup_checks;
 pub mod backup_containers;
+pub mod backup_merge;
 pub mod bookmark_tree;
 pub mod chain_cookies;
 pub mod download;

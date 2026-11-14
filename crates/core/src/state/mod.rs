@@ -20,6 +20,7 @@ pub(crate) use std::collections::HashSet;
 pub(crate) use url::Url;
 
 mod container;
+pub(crate) use container::free_name;
 mod folder;
 mod pane;
 mod tab;

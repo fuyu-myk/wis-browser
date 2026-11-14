@@ -23,7 +23,10 @@ use wis_core::library::backup::{
     WorkspaceCanvases, WorkspaceHistory,
 };
 use wis_core::library::backup_checks::{self, Held};
-use wis_core::{Tab, UserSettings, WisError, WisResult, Workspace, WorkspaceId};
+use wis_core::library::backup_containers::GlobalBackup;
+use wis_core::{
+    Tab, UserSettings, WisError, WisResult, Workspace, WorkspaceId, GLOBAL_CONTAINER_ID,
+};
 use wis_secrets::password_vault::Cost;
 
 use crate::commands::mutate_immediate;
@@ -62,6 +65,7 @@ pub struct ImportSummary {
     pub settings: Option<UserSettings>,
     pub held: Option<Held>,
     pub workspaces_added: usize,
+    pub containers_added: usize,
     pub bookmarks_added: usize,
     pub history_added: usize,
     pub canvases_added: usize,
@@ -101,12 +105,16 @@ pub async fn export_backup(
     } else {
         (None, None, None)
     };
+    let (settings, global) = if options.settings {
+        let browser = state.browser.lock().await;
+        let global = GlobalBackup::from(browser.container(GLOBAL_CONTAINER_ID)?);
+        (Some(browser.settings.clone()), Some(global))
+    } else {
+        (None, None)
+    };
     let payload = BackupPayload {
-        settings: if options.settings {
-            Some(state.browser.lock().await.settings.clone())
-        } else {
-            None
-        },
+        settings,
+        global,
         profile: if options.profile {
             Some(build_profile(&state, options.history, options.canvases).await?)
         } else {
@@ -200,6 +208,7 @@ pub async fn import_backup(
         settings: payload.settings.clone(),
         held: None,
         workspaces_added: 0,
+        containers_added: 0,
         bookmarks_added: 0,
         history_added: 0,
         canvases_added: 0,
@@ -237,15 +246,15 @@ pub async fn import_backup(
         .as_ref()
         .map(|profile| profile.workspaces.clone())
         .unwrap_or_default();
-    let mut held_workspaces = Vec::new();
+    let mut held_containers = Vec::new();
+    if let Some(global) = payload.global {
+        let live = state.browser.lock().await;
+        let here = live.container(GLOBAL_CONTAINER_ID)?;
+        held_containers.extend(backup_checks::hold_global(here, global));
+    }
     if let Some(profile) = payload.profile {
-        let default_mode = state.browser.lock().await.settings.default_privacy_mode;
-        let (profile, holding) = backup_checks::hold_workspaces(profile, default_mode);
         let applied = apply_profile(&app, &state, profile, &mut summary).await?;
-        held_workspaces = holding
-            .into_iter()
-            .filter(|workspace| applied.workspaces.contains(&workspace.id))
-            .collect();
+        held_containers.extend(applied.held);
         summary.bookmarks_added = applied.bookmarks;
         summary.history_added = applied.history;
         summary.canvases_added = applied.canvases;
@@ -276,7 +285,10 @@ pub async fn import_backup(
         }
         None => Default::default(),
     };
-    summary.held = backup_checks::held(patch, changes, held_workspaces);
+    if !cfg!(target_os = "macos") {
+        held_containers = backup_checks::without_lockdown(held_containers);
+    }
+    summary.held = backup_checks::held(patch, changes, held_containers);
 
     Ok(Some(summary))
 }
@@ -304,33 +316,39 @@ fn sealed_json(payload: &BackupPayload) -> WisResult<zeroize::Zeroizing<Vec<u8>>
     Ok(json)
 }
 
-/// What a merged profile wrote, and the images its canvases name.
+/// What a merged profile wrote, the images its canvases name and the
+/// container changes waiting for the user.
 #[derive(Default)]
 struct Applied {
     bookmarks: usize,
     history: usize,
     canvases: usize,
     images: BTreeMap<String, Vec<WorkspaceId>>,
-    workspaces: std::collections::HashSet<WorkspaceId>,
+    held: Vec<backup_checks::HeldContainer>,
 }
 
-/// Merge a re-minted profile: splice its non-clashing workspaces + tabs into the
-/// live state, then write those workspaces' bookmarks + history to storage. Sets
-/// `summary.workspaces_added`.
+/// Merge a re-minted profile: splice its containers and its non-clashing
+/// workspaces and tabs into the live state, then write those workspaces'
+/// bookmarks + history to storage. Sets `summary.workspaces_added` and
+/// `summary.containers_added`.
 async fn apply_profile(
     app: &AppHandle,
     state: &State<'_, AppState>,
     profile: ProfileBackup,
     summary: &mut ImportSummary,
 ) -> WisResult<Applied> {
-    let graph = profile.clone();
-    let added: Vec<WorkspaceId> = mutate_immediate(app, state, move |s| {
-        backup_checks::merged(s.clone(), &graph)
+    let (added, made, held) = mutate_immediate(app, state, |s| {
+        let merged = backup_checks::merged(s.clone(), &profile)?;
+        Ok((merged.state, (merged.added, merged.made, merged.held)))
     })
     .await?;
     summary.workspaces_added = added.len();
+    summary.containers_added = made;
     if added.is_empty() {
-        return Ok(Applied::default());
+        return Ok(Applied {
+            held,
+            ..Applied::default()
+        });
     }
 
     let added: std::collections::HashSet<WorkspaceId> = added.into_iter().collect();
@@ -398,13 +416,13 @@ async fn apply_profile(
         history,
         canvases,
         images,
-        workspaces: added,
+        held,
     })
 }
 
 /// Snapshot the workspace graph for export: non-private workspaces and their
-/// tabs from the live state, plus each workspace's bookmarks (and history, when
-/// `include_history`) from storage.
+/// tabs and every saved container from the live state, plus each workspace's
+/// bookmarks (and history, when `include_history`) from storage.
 async fn build_profile(
     state: &State<'_, AppState>,
     include_history: bool,
@@ -419,13 +437,12 @@ async fn build_profile(
             .cloned()
             .collect();
         let ws_ids: Vec<WorkspaceId> = workspaces.iter().map(|w| w.id).collect();
-        let mut containers: Vec<wis_core::Container> = Vec::new();
-        for workspace in &workspaces {
-            let container = browser.container_of(workspace.id)?;
-            if !containers.iter().any(|c| c.id == container.id) {
-                containers.push(container.clone());
-            }
-        }
+        let containers: Vec<wis_core::Container> = browser
+            .containers
+            .iter()
+            .filter(|c| !c.is_private())
+            .cloned()
+            .collect();
         let tabs: Vec<Tab> = browser
             .tabs
             .iter()
@@ -498,6 +515,7 @@ async fn build_profile(
     Ok(ProfileBackup {
         workspaces,
         containers,
+        containers_unlisted: false,
         tabs,
         bookmarks,
         history,

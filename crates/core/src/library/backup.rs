@@ -5,12 +5,13 @@
 //! never collide with existing data. Every section is optional so an export
 //! carries only the categories the user toggled on.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
 use crate::canvas::board::{canvas_in_url, canvas_name, canvas_url, check_doc};
 use crate::ids::{CanvasId, TabFolderId, TabId, ThemeId, WorkspaceId};
+use crate::library::backup_containers::GlobalBackup;
 use crate::settings::user_settings::UserSettings;
 use crate::state::BrowserState;
 use crate::tabs::pane::PaneNode;
@@ -90,6 +91,7 @@ pub struct WorkspaceCanvases {
 pub struct ProfileBackup {
     pub workspaces: Vec<Workspace>,
     pub containers: Vec<Container>,
+    pub containers_unlisted: bool,
     pub tabs: Vec<Tab>,
     pub bookmarks: Vec<WorkspaceBookmarks>,
     pub history: Vec<WorkspaceHistory>,
@@ -127,6 +129,9 @@ pub struct BackupPayload {
     /// Full `UserSettings` (layout, shortcuts, new-tab config, custom themes).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<UserSettings>,
+    /// Global's route and protection, taken with the settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub global: Option<GlobalBackup>,
     /// Workspaces + tabs + bookmarks, and (separately toggled) history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<ProfileBackup>,
@@ -160,6 +165,9 @@ impl BackupPayload {
             for theme in &settings.custom_themes {
                 theme.validate()?;
             }
+        }
+        if let Some(proxy) = self.global.as_ref().and_then(|g| g.upstream_proxy.as_ref()) {
+            proxy.validate()?;
         }
         if let Some(profile) = &self.profile {
             crate::library::backup_checks::check_profile(profile)?;
@@ -237,8 +245,8 @@ impl BackupPayload {
 
 /// Imported link rules pointed at the live workspace standing for each
 /// backup workspace: itself when it was added, the lasting one of the same
-/// name when [`merge_profile`] skipped it. Rules left without a lasting
-/// workspace here are dropped.
+/// name when [`crate::library::backup_merge::merge_profile`] skipped it.
+/// Rules left without a lasting workspace here are dropped.
 #[must_use]
 pub fn link_routes_onto(
     routes: Vec<LinkRoute>,
@@ -362,43 +370,13 @@ fn remap_pane(node: PaneNode, tab_map: &HashMap<TabId, TabId>) -> PaneNode {
     }
 }
 
-/// Splice a (already re-minted) profile's workspaces + tabs into `state`,
-/// **skipping any workspace whose name already exists**. Returns the new
-/// state and the ids of the workspaces actually added, so the caller can
-/// attach their bookmarks/history.
-#[must_use]
-pub fn merge_profile(
-    mut state: BrowserState,
-    profile: &ProfileBackup,
-) -> (BrowserState, Vec<WorkspaceId>) {
-    let existing: HashSet<String> = state.workspaces.iter().map(|w| w.name.clone()).collect();
-    let mut added = Vec::new();
-    for ws in &profile.workspaces {
-        if existing.contains(&ws.name) {
-            continue;
-        }
-
-        let ws_id = ws.id;
-        state.workspaces.push(ws.clone());
-        if state.container(ws.container_id).is_err() {
-            let container = crate::library::backup_containers::container_for(profile, ws);
-            state.containers.push(container);
-        }
-        for tab in profile.tabs.iter().filter(|t| t.workspace_id == ws_id) {
-            state.tabs.push(tab.touched());
-        }
-
-        added.push(ws_id);
-    }
-
-    (state, added)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::appearance::theme::{ModeTokens, ThemeTokens};
+    use crate::library::backup_merge::merge_profile;
     use crate::workspaces::workspace::AccentColor;
+    use std::collections::HashSet;
 
     fn mode() -> ModeTokens {
         let c = || "#000000".to_string();
@@ -694,13 +672,14 @@ mod tests {
         added.id = WorkspaceId::new();
         added.name = "Imported".to_string();
         let imported = vec![namesake.clone(), secret.clone(), added.clone()];
-        let (live, _) = merge_profile(
+        let live = merge_profile(
             live,
             &ProfileBackup {
                 workspaces: imported.clone(),
                 ..Default::default()
             },
-        );
+        )
+        .state;
 
         let routes = link_routes_onto(
             vec![
@@ -748,29 +727,29 @@ mod tests {
         let mut clash = state.workspaces[0].clone();
         clash.id = WorkspaceId::new();
         clash.name = existing_name;
-        let (merged, added) = merge_profile(
+        let merged = merge_profile(
             state.clone(),
             &ProfileBackup {
                 workspaces: vec![clash],
                 ..Default::default()
             },
         );
-        assert!(added.is_empty());
-        assert_eq!(merged.workspaces.len(), 1);
+        assert!(merged.added.is_empty());
+        assert_eq!(merged.state.workspaces.len(), 1);
 
         // A fresh name is added alongside.
         let mut fresh = state.workspaces[0].clone();
         fresh.id = WorkspaceId::new();
         fresh.name = "Imported".to_string();
-        let (merged, added) = merge_profile(
+        let merged = merge_profile(
             state,
             &ProfileBackup {
                 workspaces: vec![fresh],
                 ..Default::default()
             },
         );
-        assert_eq!(added.len(), 1);
-        assert_eq!(merged.workspaces.len(), 2);
+        assert_eq!(merged.added.len(), 1);
+        assert_eq!(merged.state.workspaces.len(), 2);
     }
 
     #[test]
@@ -786,14 +765,15 @@ mod tests {
             ..crate::tabs::tab::Tab::new(workspace.id, "https://saved.test/".parse().unwrap())
         };
 
-        let (merged, _) = merge_profile(
+        let merged = merge_profile(
             state,
             &ProfileBackup {
                 workspaces: vec![workspace],
                 tabs: vec![tab.clone()],
                 ..Default::default()
             },
-        );
+        )
+        .state;
         assert!(merged.tab(tab.id).unwrap().last_active_at > long_ago);
     }
 }

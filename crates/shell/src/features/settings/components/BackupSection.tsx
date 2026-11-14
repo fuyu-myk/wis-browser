@@ -11,7 +11,6 @@ import { useQueryClient } from '@tanstack/react-query'
 
 import { commands } from '@/bindings/commands'
 import type {
-  BrowserState,
   CustomTheme,
   Held,
   ImportSummary,
@@ -24,12 +23,11 @@ import { cx } from '@/lib/cx'
 import { errorMessage } from '@/lib/errors'
 import { withImportedRoutes } from '@/features/site/lib/linkRoutes'
 import { MIN_PASSPHRASE_CHARS, passphraseTooShort } from '@/features/settings/lib/backupPassphrase'
-import { heldPatch } from '@/features/settings/lib/backupHeld'
+import { heldPatch, restoreContainers } from '@/features/settings/lib/backupHeld'
 import { BackupHeld } from '@/features/settings/components/BackupHeld'
 import { BROWSER_STATE_KEY } from '@/hooks/useBrowserState'
 import { useAnnounce } from '@/hooks/useAnnounce'
 import { SettingsGroup } from '@/components/SettingsGroup'
-import { containerOf } from '@/features/workspaces/lib/containers'
 
 interface BackupSectionProps {
   settings: UserSettings
@@ -46,38 +44,11 @@ function sameTheme(a: CustomTheme, b: CustomTheme): boolean {
   return a.name === b.name && JSON.stringify(a.tokens) === JSON.stringify(b.tokens)
 }
 
-/** Applies each held workspace proxy and protection to the workspace's
- *  container, counting the ones that fail. */
-async function restoreWorkspaces(held: Held): Promise<{ missed: number; failure: unknown }> {
-  let missed = 0
-  let failure: unknown = null
-  let restored: BrowserState
-  try {
-    restored = await commands.getBrowserState()
-  } catch (error: unknown) {
-    return { missed: held.workspaces.length, failure: error }
-  }
-  for (const workspace of held.workspaces) {
-    try {
-      const container = containerOf(restored, workspace.id)
-      if (!container) throw new Error('This workspace is no longer here.')
-      if (workspace.upstream) await commands.setContainerUpstream(container.id, workspace.upstream)
-      if (workspace.privacy_mode) {
-        await commands.setContainerPrivacyMode(container.id, workspace.privacy_mode)
-      }
-    } catch (error: unknown) {
-      missed += 1
-      failure ??= error
-    }
-  }
-  return { missed, failure }
-}
-
 export function BackupSection({ settings }: BackupSectionProps) {
   const qc = useQueryClient()
   const { confirm, prompt } = useVaultConfirm()
   const [includeSettings, setIncludeSettings] = useState(true)
-  const [includeProfile, setIncludeProfile] = useState(false)
+  const [includeProfile, setIncludeProfile] = useState(true)
   const [includeHistory, setIncludeHistory] = useState(false)
   const [includeCanvases, setIncludeCanvases] = useState(true)
   const [includeVault, setIncludeVault] = useState(false)
@@ -172,8 +143,11 @@ export function BackupSection({ settings }: BackupSectionProps) {
         if (active) await commands.setActiveTheme(active)
         applied.push('settings & themes')
       }
-      if (summary.workspaces_added > 0) {
-        const bits = [`${summary.workspaces_added} workspace${summary.workspaces_added === 1 ? '' : 's'}`]
+      if (summary.workspaces_added > 0 || summary.containers_added > 0) {
+        const bits: string[] = []
+        const { workspaces_added: spaces, containers_added: containers } = summary
+        if (spaces > 0) bits.push(`${spaces} workspace${spaces === 1 ? '' : 's'}`)
+        if (containers > 0) bits.push(`${containers} container${containers === 1 ? '' : 's'}`)
         if (summary.bookmarks_added > 0) bits.push(`${summary.bookmarks_added} bookmarks`)
         if (summary.history_added > 0) bits.push(`${summary.history_added} history entries`)
         if (summary.canvases_added > 0) {
@@ -236,15 +210,15 @@ export function BackupSection({ settings }: BackupSectionProps) {
     try {
       const { link_routes: routes } = await commands.getSettings()
       await commands.updateSettings(heldPatch(held, routes))
-      const { missed, failure } = await restoreWorkspaces(held)
+      const { missed, failure } = await restoreContainers(held, commands)
       await qc.invalidateQueries({ queryKey: BROWSER_STATE_KEY })
       setHeld(null)
-      const kept = missed === 1 ? '1 workspace kept its' : `${missed} workspaces kept their`
+      const kept = missed === 1 ? '1 container kept its' : `${missed} containers kept their`
       setStatus(
         missed
           ? {
               kind: 'err',
-              text: `Restored the listed settings, but ${kept} current proxy and protection: ${errorMessage(failure)}`,
+              text: `Restored the listed settings, but ${kept} current route and protection: ${errorMessage(failure)}`,
             }
           : { kind: 'ok', text: 'Restored the listed settings too.' },
       )
@@ -264,7 +238,10 @@ export function BackupSection({ settings }: BackupSectionProps) {
         <div className="row">
           <div className="l">
             <span>Settings, shortcuts &amp; themes</span>
-            <span>Layout, keyboard shortcuts, new-tab setup, and custom themes.</span>
+            <span>
+              Layout, keyboard shortcuts, new-tab setup, custom themes, and the Global container’s
+              route and protection.
+            </span>
           </div>
           <Switch
             checked={includeSettings}
@@ -276,7 +253,10 @@ export function BackupSection({ settings }: BackupSectionProps) {
         <div className="row">
           <div className="l">
             <span>Workspaces, tabs &amp; bookmarks</span>
-            <span>Your workspaces with their tabs, split layout, folders, and bookmarks. Imported as new workspaces; same-named ones are skipped.</span>
+            <span>
+              Your workspaces and containers, with tabs, split layout, folders, and bookmarks.
+              Same-named workspaces are skipped; same-named containers are joined.
+            </span>
           </div>
           <Switch
             checked={includeProfile}

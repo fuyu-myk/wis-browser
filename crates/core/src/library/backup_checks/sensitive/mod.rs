@@ -9,13 +9,14 @@ use url::Url;
 
 use crate::ai::chat::AiProvider;
 use crate::extensions::userscript::Userscript;
-use crate::ids::WorkspaceId;
-use crate::library::backup::ProfileBackup;
+use crate::ids::ContainerId;
+use crate::library::backup_containers::GlobalBackup;
 use crate::library::download::is_format_char;
 use crate::navigation::search::SEARCH_TERMS_TOKEN;
 use crate::privacy::policy::PrivacyMode;
 use crate::settings::user_settings::{AiSettings, UserSettings, UserSettingsPatch};
-use crate::workspaces::proxy::UpstreamProxy;
+use crate::workspaces::container::Container;
+use crate::workspaces::proxy::{UpstreamProxy, MAX_PROXY_HOST_BYTES};
 
 #[cfg(test)]
 mod tests;
@@ -29,16 +30,22 @@ const ITEM_CHARS: usize = 160;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Held {
     pub settings: UserSettingsPatch,
-    pub workspaces: Vec<HeldWorkspace>,
+    pub containers: Vec<HeldContainer>,
     pub changes: Vec<String>,
 }
 
+/// A container's route, protection or Lockdown Mode as the backup had them,
+/// each `None` when nothing waits.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct HeldWorkspace {
-    pub id: WorkspaceId,
+pub struct HeldContainer {
+    /// The container here.
+    pub id: ContainerId,
     pub name: String,
-    pub upstream: Option<UpstreamProxy>,
+    /// Left out when nothing waits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upstream: Option<Option<UpstreamProxy>>,
     pub privacy_mode: Option<PrivacyMode>,
+    pub lockdown: Option<bool>,
 }
 
 #[derive(Default)]
@@ -327,63 +334,94 @@ fn hold_ai(current: &UserSettings, imported: &mut UserSettings, holding: &mut Ho
     }
 }
 
-/// Takes SOCKS5 proxies, and protection weaker than `default_mode`, off the
-/// backup's workspaces.
-pub fn hold_workspaces(
-    mut profile: ProfileBackup,
+/// A container a restore makes, without its SOCKS5 proxy or protection
+/// weaker than `default_mode`, and what it holds of them.
+pub fn hold_new(
+    mut container: Container,
     default_mode: PrivacyMode,
-) -> (ProfileBackup, Vec<HeldWorkspace>) {
-    let ProfileBackup {
-        workspaces,
-        containers,
-        ..
-    } = &mut profile;
-    let held = workspaces
-        .iter()
-        .filter_map(|workspace| {
-            let container = containers
-                .iter_mut()
-                .find(|c| c.id == workspace.container_id)?;
-            let upstream = container
-                .upstream_proxy
-                .take_if(|proxy| matches!(proxy, UpstreamProxy::Socks5 { .. }));
-            let privacy_mode = weaker(container.privacy_mode, default_mode)
-                .then(|| replace(&mut container.privacy_mode, default_mode));
-            (upstream.is_some() || privacy_mode.is_some()).then(|| HeldWorkspace {
-                id: workspace.id,
-                name: workspace.name.clone(),
-                upstream,
-                privacy_mode,
-            })
+) -> (Container, Option<HeldContainer>) {
+    let upstream = container
+        .upstream_proxy
+        .take_if(|proxy| matches!(proxy, UpstreamProxy::Socks5 { .. }))
+        .map(Some);
+    let privacy_mode = weaker(container.privacy_mode, default_mode)
+        .then(|| replace(&mut container.privacy_mode, default_mode));
+    let held = (upstream.is_some() || privacy_mode.is_some()).then(|| HeldContainer {
+        id: container.id,
+        name: container.name.clone(),
+        upstream,
+        privacy_mode,
+        lockdown: None,
+    });
+    (container, held)
+}
+
+/// Wherever the backup's `backed` differs from `here`, a container the
+/// restore joins, which keeps its own until user confirmation.
+pub fn hold_joined(here: &Container, backed: &Container) -> Option<HeldContainer> {
+    let upstream =
+        (here.upstream_proxy != backed.upstream_proxy).then(|| backed.upstream_proxy.clone());
+    let privacy_mode = (here.privacy_mode != backed.privacy_mode).then_some(backed.privacy_mode);
+    let lockdown = (here.lockdown != backed.lockdown).then_some(backed.lockdown);
+    (upstream.is_some() || privacy_mode.is_some() || lockdown.is_some()).then(|| HeldContainer {
+        id: here.id,
+        name: here.name.clone(),
+        upstream,
+        privacy_mode,
+        lockdown,
+    })
+}
+
+/// Wherever the settings' Global differs from Global `here`.
+pub fn hold_global(here: &Container, backed: GlobalBackup) -> Option<HeldContainer> {
+    hold_joined(here, &backed.into())
+}
+
+/// The held changes without Lockdown Mode.
+pub fn without_lockdown(containers: Vec<HeldContainer>) -> Vec<HeldContainer> {
+    containers
+        .into_iter()
+        .map(|held| HeldContainer {
+            lockdown: None,
+            ..held
         })
-        .collect();
-    (profile, held)
+        .filter(|held| held.upstream.is_some() || held.privacy_mode.is_some())
+        .collect()
 }
 
 /// `None` when nothing was held.
 pub fn held(
     settings: UserSettingsPatch,
     mut changes: Vec<String>,
-    workspaces: Vec<HeldWorkspace>,
+    containers: Vec<HeldContainer>,
 ) -> Option<Held> {
-    for workspace in &workspaces {
-        let name = quoted(&workspace.name);
-        if let Some(UpstreamProxy::Socks5 { host, port }) = &workspace.upstream {
-            let host = plain(host, ADDRESS_CHARS);
-            let host = if host.contains(':') {
-                format!("[{host}]")
-            } else {
-                host
-            };
-            changes.push(format!("{name} workspace: proxy {host}:{port}"));
+    for container in &containers {
+        let name = quoted(&container.name);
+        match &container.upstream {
+            Some(Some(UpstreamProxy::Socks5 { host, port })) => {
+                let host = plain(host, MAX_PROXY_HOST_BYTES);
+                let host = if host.contains(':') {
+                    format!("[{host}]")
+                } else {
+                    host
+                };
+                changes.push(format!("{name} container: proxy {host}:{port}"));
+            }
+            Some(Some(UpstreamProxy::Tor)) => changes.push(format!("{name} container: Tor")),
+            Some(None) => changes.push(format!("{name} container: direct connection")),
+            None => {}
         }
-        if let Some(mode) = workspace.privacy_mode {
-            changes.push(format!("{name} workspace: {} protection", mode_name(mode)));
+        if let Some(mode) = container.privacy_mode {
+            changes.push(format!("{name} container: {} protection", mode_name(mode)));
+        }
+        if let Some(on) = container.lockdown {
+            let state = if on { "on" } else { "off" };
+            changes.push(format!("{name} container: Lockdown Mode {state}"));
         }
     }
     (!changes.is_empty()).then_some(Held {
         settings,
-        workspaces,
+        containers,
         changes,
     })
 }

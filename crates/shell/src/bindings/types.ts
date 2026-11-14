@@ -437,18 +437,22 @@ export type SentItem =
   | { kind: 'quote'; text: string; url: string; title: string }
   | { kind: 'image'; id: string; w: number; h: number; name: string }
 
-/** A restored workspace's proxy or protection, held until the user agrees. */
-export interface HeldWorkspace {
-  id: WorkspaceId
+/** A container's route, protection or Lockdown Mode as a restored backup had
+ *  them, each `null` when nothing waits. */
+export interface HeldContainer {
+  /** The container here. */
+  id: ContainerId
   name: string
+  /** Left out when nothing waits; `null` connects directly. */
   upstream?: UpstreamProxy | null
-  privacy_mode?: PrivacyMode | null
+  privacy_mode: PrivacyMode | null
+  lockdown: boolean | null
 }
 
 /** What a restore held back (mirror of `wis_core::library::backup_checks::Held`). */
 export interface Held {
   settings: UserSettingsPatch
-  workspaces: HeldWorkspace[]
+  containers: HeldContainer[]
   changes: string[]
 }
 
@@ -461,6 +465,7 @@ export interface ImportSummary {
   settings?: UserSettings | null
   held?: Held | null
   workspaces_added: number
+  containers_added: number
   bookmarks_added: number
   history_added: number
   canvases_added: number
