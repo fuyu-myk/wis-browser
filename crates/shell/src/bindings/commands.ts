@@ -469,8 +469,9 @@ export const commands = {
     return invoke('rename_workspace', { id, name })
   },
 
-  async deleteWorkspace(id: WorkspaceId): Promise<void> {
-    return invoke('delete_workspace', { id })
+  /** `container`, the saved one only this workspace uses, is deleted with it. */
+  async deleteWorkspace(id: WorkspaceId, container: ContainerId | null): Promise<void> {
+    return invoke('delete_workspace', { id, container })
   },
 
   async recolorWorkspace(id: WorkspaceId, accent: AccentColor): Promise<Workspace> {

@@ -7,6 +7,7 @@ import {
   containerEntries,
   containerMarks,
   containerOf,
+  containerOnlyFor,
   containerOption,
   containerPointer,
   isPrivate,
@@ -155,4 +156,25 @@ test('a picker names a private container as private', () => {
   assert.equal(containerOption(global), 'Global')
   assert.equal(containerOption(own), 'Work')
   assert.equal(containerOption({ ...own, name: 'Research', kind: 'private' }), 'Research (private)')
+})
+
+test('deleting a workspace can take along only a saved container nothing else uses', () => {
+  const work = { ...own, id: 'c2', name: 'Shared' }
+  const secret = { ...own, id: 'p1', name: 'Private', kind: 'private' }
+  const profile = {
+    workspaces: [
+      { id: 'w1', container_id: 'c1' },
+      { id: 'w2', container_id: 'c2' },
+      { id: 'w3', container_id: 'c2' },
+      { id: 'w4', container_id: 'g' },
+      { id: 'w5', container_id: 'p1' },
+    ],
+    containers: [global, own, work, secret],
+  }
+  assert.equal(containerOnlyFor(profile, 'w1'), own)
+  assert.equal(containerOnlyFor(profile, 'w2'), undefined, 'shared with w3')
+  assert.equal(containerOnlyFor(profile, 'w4'), undefined, 'never Global')
+  assert.equal(containerOnlyFor(profile, 'w5'), undefined, 'a private one goes with it anyway')
+  assert.equal(containerOnlyFor(profile, 'nope'), undefined)
+  assert.equal(containerOnlyFor(undefined, 'w1'), undefined)
 })

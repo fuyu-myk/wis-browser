@@ -42,17 +42,33 @@ pub async fn rename_workspace(
     .await
 }
 
+/// Deletes a workspace, and `container` with it when that is the saved
+/// container only this workspace uses. Nothing is deleted when it is not.
 #[tauri::command]
 pub async fn delete_workspace(
     app: AppHandle,
     state: State<'_, AppState>,
     id: WorkspaceId,
+    container: Option<ContainerId>,
 ) -> WisResult<()> {
-    remove_workspace(&app, &state, id).await
+    if let Some(container) = container {
+        if state.browser.lock().await.container_only_for(id) != Some(container) {
+            return Err(WisError::InvalidInput {
+                message: "the workspace’s container changed, so nothing was deleted".into(),
+            });
+        }
+        queue_removal(&app, container).await?;
+    }
+    remove_workspace(&app, &state, id).await?;
+    if let Some(container) = container {
+        crate::chrome::popup::close_all(&app);
+        delete_queued_container(&app, &state, container, Linked::Refused).await?;
+    }
+    Ok(())
 }
 
-/// Removes a workspace with only what it used: its container when no other
-/// workspace links to it, its tabs' state, closed tabs and usage.
+/// Removes a workspace with only what it used: its private container, its
+/// tabs' state, closed tabs and usage. A saved container stays.
 pub(crate) async fn remove_workspace(
     app: &AppHandle,
     state: &State<'_, AppState>,
@@ -65,9 +81,6 @@ pub(crate) async fn remove_workspace(
         .workspace(id)
         .map(|w| (w.tab_order.clone(), Some(w.container_id)))
         .unwrap_or_default();
-
-    #[cfg(target_os = "macos")]
-    let private = state.browser.lock().await.is_private(id).unwrap_or(false);
 
     let window = crate::chrome::multi_window::window_showing(app, state, id);
     let home = mutate_with(app, state, Persist::Immediate, |s| {
@@ -94,12 +107,7 @@ pub(crate) async fn remove_workspace(
     }
 
     #[cfg(target_os = "macos")]
-    {
-        crate::extensions::release(app, id);
-        if let Some(container) = dropped.filter(|_| !private) {
-            crate::extensions::forget_container(app, container);
-        }
-    }
+    crate::extensions::release(app, id);
 
     // What `close_tab` drops for each tab it closes.
     for tab in tabs {
@@ -367,18 +375,47 @@ pub async fn delete_container(
     state: State<'_, AppState>,
     id: ContainerId,
 ) -> WisResult<()> {
-    if !crate::data::container_data::queue(&app, id).await {
-        return Err(WisError::PersistenceFailed {
-            reason: "the container's data could not be queued for removal".into(),
-        });
-    }
+    queue_removal(&app, id).await?;
+    delete_queued_container(&app, &state, id, Linked::MoveToGlobal).await
+}
 
-    let (moved, pages) = mutate_with(&app, &state, Persist::Immediate, |s| {
+async fn queue_removal(app: &AppHandle, id: ContainerId) -> WisResult<()> {
+    if crate::data::container_data::queue(app, id).await {
+        return Ok(());
+    }
+    Err(WisError::PersistenceFailed {
+        reason: "the container's data could not be queued for removal".into(),
+    })
+}
+
+/// What deleting a container does with workspaces still linked to it.
+#[derive(Clone, Copy, PartialEq)]
+enum Linked {
+    MoveToGlobal,
+    Refused,
+}
+
+async fn delete_queued_container(
+    app: &AppHandle,
+    state: &State<'_, AppState>,
+    id: ContainerId,
+    linked: Linked,
+) -> WisResult<()> {
+    let (moved, pages) = mutate_with(app, state, Persist::Immediate, |s| {
+        if linked == Linked::Refused && !s.is_unused_saved(id) {
+            return Err(WisError::InvalidInput {
+                message: "the workspace was deleted, but its container is in use now, so it \
+                          was kept"
+                    .into(),
+            });
+        }
+
         let (next, moved) = s.with_container_removed(id)?;
         let mut pages = crate::protection::hardening::web_pages(&next, &moved);
         if cfg!(windows) {
             pages.extend(canvas_tabs(&next, &moved));
         }
+
         Ok((next, (moved, pages)))
     })
     .await?;
@@ -393,17 +430,17 @@ pub async fn delete_container(
         .collect();
     #[cfg(target_os = "macos")]
     for workspace in &moved {
-        crate::extensions::leave(&app, *workspace, id);
+        crate::extensions::leave(app, *workspace, id);
     }
 
-    crate::protection::hardening::rebuild_workspaces(&app, &state, &moved, pages);
-    forget_container(&app, &state, id).await;
+    crate::protection::hardening::rebuild_workspaces(app, state, &moved, pages);
+    forget_container(app, state, id).await;
 
     #[cfg(target_os = "macos")]
-    crate::extensions::forget_container(&app, id);
+    crate::extensions::forget_container(app, id);
 
-    crate::data::cookies::snapshots::forget_snapshot(&app, id).await;
-    crate::data::container_data::remove_soon(&app, id, held);
+    crate::data::cookies::snapshots::forget_snapshot(app, id).await;
+    crate::data::container_data::remove_soon(app, id, held);
     log::info!(
         "container {id} deleted; {} workspaces moved to Global",
         moved.len()

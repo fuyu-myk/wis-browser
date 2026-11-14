@@ -67,6 +67,16 @@ export function sharingWith(
   )
 }
 
+/** The saved container only this workspace uses, which deleting it can take along. */
+export function containerOnlyFor(
+  state: Pick<BrowserState, 'workspaces' | 'containers'> | undefined,
+  workspaceId: WorkspaceId | null | undefined,
+): Container | undefined {
+  const container = containerOf(state, workspaceId)
+  if (container?.kind !== 'regular' || sharingWith(state, workspaceId).length > 0) return undefined
+  return container
+}
+
 /** A container in Settings, with the workspaces linked to it. */
 export interface ContainerEntry {
   container: Container

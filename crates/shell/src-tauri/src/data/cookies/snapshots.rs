@@ -467,7 +467,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_deleted_workspace_s_store_drops_out() {
+    async fn a_deleted_container_s_store_drops_out() {
         let (state, work) =
             BrowserState::new_with_defaults().with_new_workspace("Work".into(), AccentColor::Mint);
         let (state, own) = state.with_new_container_for(work.id).expect("own");
@@ -476,7 +476,11 @@ mod tests {
         restore(&restored, home).await;
         restore(&restored, own.id).await;
         let state = state.with_workspace_removed(work.id).expect("removed");
+        let mut kept = restored.kept(&saved_stores(&state)).await;
+        kept.sort_by_key(|id| *id == own.id);
+        assert_eq!(kept, [home, own.id], "the container outlives its workspace");
 
+        let (state, _) = state.with_container_removed(own.id).expect("deleted");
         assert_eq!(restored.kept(&saved_stores(&state)).await, [home]);
         assert!(!restored.is_restored(own.id).await, "and stays out");
     }

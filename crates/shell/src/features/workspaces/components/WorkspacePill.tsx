@@ -18,12 +18,18 @@ import type {
   WorkspaceId,
 } from '@/bindings/types'
 import { cx } from '@/lib/cx'
+import { errorMessage } from '@/lib/errors'
+import { showToast } from '@/lib/toast'
 import { motionStill } from '@/lib/motion'
 import { PlusIcon, XIcon } from '@/lib/icons'
 import { ColorPicker } from '@/components/controls'
 import { IconPicker } from '@/features/workspaces/components/IconPicker'
 import { renderIconRef } from '@/features/workspaces/lib/iconGlyphs'
-import { isPrivate, linkableContainers } from '@/features/workspaces/lib/containers'
+import {
+  containerOnlyFor,
+  isPrivate,
+  linkableContainers,
+} from '@/features/workspaces/lib/containers'
 import { WisMark } from '@/components/WisMark'
 import { BROWSER_STATE_KEY } from '@/hooks/useBrowserState'
 import { usePendingRename } from '@/features/workspaces/hooks/usePendingRename'
@@ -270,6 +276,7 @@ function WorkspacePopover({
   const [editingId, setEditingId] = useState<WorkspaceId | null>(initialEditingId ?? null)
   const [recoloringId, setRecoloringId] = useState<WorkspaceId | null>(null)
   const [confirmingDeleteId, setConfirmingDeleteId] = useState<WorkspaceId | null>(null)
+  const [ticked, setTicked] = useState<ContainerId | null>(null)
 
   const create = useMutation({
     mutationFn: () => commands.createWorkspace('New workspace', 'primary'),
@@ -313,7 +320,9 @@ function WorkspacePopover({
   })
 
   const remove = useMutation({
-    mutationFn: (id: WorkspaceId) => commands.deleteWorkspace(id),
+    mutationFn: ({ id, container }: { id: WorkspaceId; container: ContainerId | null }) =>
+      commands.deleteWorkspace(id, container),
+    onError: (error) => showToast(errorMessage(error)),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: BROWSER_STATE_KEY })
       setConfirmingDeleteId(null)
@@ -352,6 +361,7 @@ function WorkspacePopover({
   })
 
   const confirmingWorkspace = workspaces.find((w) => w.id === confirmingDeleteId)
+  const deletable = containerOnlyFor({ workspaces, containers }, confirmingDeleteId)
 
   return (
     <div
@@ -412,7 +422,10 @@ function WorkspacePopover({
             onContainer={(container) => link.mutate({ id: w.id, container })}
             onAddCustom={(hex) => addCustom.mutate({ id: w.id, hex })}
             palette={palette}
-            onDeleteRequest={() => setConfirmingDeleteId(w.id)}
+            onDeleteRequest={() => {
+              setConfirmingDeleteId(w.id)
+              setTicked(null)
+            }}
           />
         ))}
       </ul>
@@ -422,6 +435,16 @@ function WorkspacePopover({
           <p className="kb-ws-confirm-msg">
             Delete <strong>{confirmingWorkspace.name}</strong>? Its tabs will be lost.
           </p>
+          {deletable && (
+            <label className="kb-ws-confirm-check">
+              <input
+                type="checkbox"
+                checked={ticked === deletable.id}
+                onChange={(e) => setTicked(e.target.checked ? deletable.id : null)}
+              />
+              <span>Also delete its container “{deletable.name}” and its site data</span>
+            </label>
+          )}
           <div className="kb-ws-confirm-actions">
             <button type="button" onClick={() => setConfirmingDeleteId(null)}>
               Cancel
@@ -429,7 +452,12 @@ function WorkspacePopover({
             <button
               type="button"
               className="danger"
-              onClick={() => remove.mutate(confirmingWorkspace.id)}
+              onClick={() =>
+                remove.mutate({
+                  id: confirmingWorkspace.id,
+                  container: ticked !== null && ticked === deletable?.id ? ticked : null,
+                })
+              }
               disabled={remove.isPending}
             >
               Delete

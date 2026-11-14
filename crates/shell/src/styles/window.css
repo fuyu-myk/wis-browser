@@ -6692,6 +6692,19 @@ body.motion-off .kb-wpanel-backdrop { animation-duration: 0s !important; }
   font-size: 12px;
   color: var(--text-primary);
 }
+.kb-ws-confirm-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.kb-ws-confirm-check input {
+  margin: 1px 0 0;
+  accent-color: var(--destructive);
+  flex: none;
+}
 .kb-ws-confirm-actions {
   display: flex;
   justify-content: flex-end;

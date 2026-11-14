@@ -163,15 +163,10 @@ impl BrowserState {
         settings
             .link_routes
             .retain(|route| route.workspace_id != id);
-        let unused = workspace.container_id;
         let containers = self
             .containers
             .iter()
-            .filter(|c| {
-                c.id != unused
-                    || c.id == GLOBAL_CONTAINER_ID
-                    || workspaces.iter().any(|w| w.container_id == unused)
-            })
+            .filter(|c| c.id != workspace.container_id || !c.is_private())
             .cloned()
             .collect();
 
