@@ -16,14 +16,11 @@ import {
   boxBetween,
   canGroup,
   canUngroup,
-  cardsInFrame,
   cardsTouching,
   expandToGroups,
   frameAround,
-  framesInside,
   groupCards,
   groupsIn,
-  HTML_CARD_HEIGHT,
   MAX_CARD_HEIGHT,
   MAX_CARD_WIDTH,
   MAX_FRAME_SIZE,
@@ -58,7 +55,7 @@ import {
   type CanvasDoc,
   type CanvasView,
 } from '@/features/canvas/lib/canvas'
-import { estimateHeight } from '@/features/canvas/lib/canvasAgent'
+import { frameContents } from '@/features/canvas/lib/canvasCopy'
 import { fitImages, needsFull, withRatio, type SizeLimits } from '@/features/canvas/lib/canvasImages'
 import { cx } from '@/lib/cx'
 
@@ -69,7 +66,6 @@ import { CanvasGroups, type GroupOutline } from '@/features/canvas/components/Ca
 import { canvasMenuItems, CanvasMenu, menuState, type CanvasCommands } from '@/features/canvas/components/CanvasMenu'
 import { CanvasProps } from '@/features/canvas/components/CanvasProps'
 import { follow, transformOf, typing } from '@/features/canvas/components/dom'
-import { noteMeasurer } from '@/features/canvas/components/noteMeasure'
 import { paintDrag, type Dragged } from '@/features/canvas/components/paintDrag'
 import { useAwakeCards } from '@/features/canvas/hooks/useAwakeCards'
 import { useCardHealth, type CardPulse } from '@/features/canvas/hooks/useCardHealth'
@@ -77,6 +73,9 @@ import { useLiveCard } from '@/features/canvas/hooks/useLiveCard'
 import { useCardFit } from '@/features/canvas/hooks/useCardFit'
 import { useCanvasKeys } from '@/features/canvas/hooks/useCanvasKeys'
 import { useImageInput, type OnImages } from '@/features/canvas/hooks/useImageInput'
+import { useCanvasCopy } from '@/features/canvas/hooks/useCanvasCopy'
+import { useCardHeights } from '@/features/canvas/hooks/useCardHeights'
+import { useViewportPointer } from '@/features/canvas/hooks/useViewportPointer'
 import { slantOf } from '@/features/canvas/lib/canvasShapes'
 import { useViewGestures } from '@/features/canvas/hooks/useViewGestures'
 
@@ -136,37 +135,8 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
   const groupEls = useRef(new Map<string, GroupOutline>())
   const dragged = useRef<Dragged | null>(null)
   const sizing = useRef<Sizing | null>(null)
-  const heights = useRef(new Map<string, number>())
-  /** The card each height was measured for; a changed text or width measures again. */
-  const measuredFor = useRef(new Map<string, CanvasCard>())
-  const measure = useRef<ReturnType<typeof noteMeasurer> | null>(null)
-  /** A card's height as drawn. */
-  const heightOf = useRef((card: CanvasCard): number => {
-    if (card.kind !== undefined || card.collapsed) return card.h ?? HTML_CARD_HEIGHT
-    const height = heights.current.get(card.id)
-    const shown = measuredFor.current.get(card.id)
-    const same = shown?.text === card.text && shown.w === card.w && shown.shape === card.shape && shown.h === card.h
-    if (height !== undefined && same) return height
-    if (!layerRef.current) return Math.max(card.h ?? 0, estimateHeight(card))
-    measure.current ??= noteMeasurer()
-    return measure.current(layerRef.current, card.text, card.w, card.shape, card.h)
-  }).current
+  const { heights, measuredFor, heightOf, resizes } = useCardHeights(layerRef, docRef)
   const edgeEls = useRef(new Map<string, SVGGraphicsElement[]>())
-  const [, setLayout] = useState(0)
-  const resizes = useRef<ResizeObserver | null>(null)
-  if (resizes.current === null && typeof ResizeObserver !== 'undefined') {
-    resizes.current = new ResizeObserver((entries) => {
-      const shown = new Map(docRef.current.cards.map((c) => [c.id, c]))
-      for (const entry of entries) {
-        const id = (entry.target as HTMLElement).dataset.card
-        if (!id) continue
-        heights.current.set(id, (entry.target as HTMLElement).offsetHeight)
-        const card = shown.get(id)
-        if (card) measuredFor.current.set(id, card)
-      }
-      setLayout((n) => n + 1)
-    })
-  }
   const frame = useRef(0)
   const viewTimer = useRef(0)
   const spaceHeld = useRef(false)
@@ -359,6 +329,8 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     addImage(at) {
       imageInput.pick(at)
     },
+    copy: () => copying.copy(),
+    duplicate: () => copying.duplicate(),
     newCard(at) {
       select(NONE)
       setDraft(newCard(at.x, at.y))
@@ -429,6 +401,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
       setLive(null)
     },
     ...commands,
+    canDuplicate: () => copying.canDuplicate(),
     selectAll: () => select(new Set(docRef.current.cards.map((c) => c.id))),
     undo: () => props.current.onUndo(),
     redo: () => props.current.onRedo(),
@@ -523,7 +496,25 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     setMenu({ x: e.clientX, y: e.clientY, at: canvasPoint(e.clientX, e.clientY), html })
   }
   const closeMenu = useCallback(() => setMenu(null), [])
-  const imageInput = useImageInput(viewportRef, canvasPoint, onImages)
+  const pointer = useViewportPointer(viewportRef)
+  const imageInput = useImageInput(viewportRef, pointer, canvasPoint, onImages)
+  const copying = useCanvasCopy(viewportRef, pointer, canvasPoint, {
+    doc: () => docRef.current,
+    selection: () => selectedRef.current,
+    frame: () => (pickedRef.current?.kind === 'frame' ? pickedRef.current.id : null),
+    boxOf,
+    heightOf,
+    change: (next) => props.current.onChange(next),
+    show(clip) {
+      const outer = [...clip.frames].sort((a, b) => b.w * b.h - a.w * a.h)[0]
+      if (outer) pick({ kind: 'frame', id: outer.id })
+      else select(new Set(clip.cards.map((c) => c.id)))
+    },
+    clear() {
+      select(NONE)
+      setPicked(null)
+    },
+  })
 
   const commitDraft = (text: string) => {
     const card = draft
@@ -663,9 +654,8 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
       e.stopPropagation()
       pick({ kind: 'frame', id: target.id })
       const current = docRef.current
-      const boxes = current.cards.map((c) => ({ ...boxOf(c), id: c.id }))
-      const members = expandToGroups(current, new Set(cardsInFrame(boxes, target)))
-      drag(e, members, new Set([target.id, ...framesInside(current.frames, target)]))
+      const inside = frameContents(current, target, current.cards.map((c) => ({ ...boxOf(c), id: c.id })))
+      drag(e, inside.cards, inside.frames)
     },
     resize(target, e) {
       if (e.button !== 0) return
@@ -783,7 +773,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
           y={menu.y}
           items={canvasMenuItems(
             menu.at,
-            menuState(doc, selected, picked !== null),
+            menuState(doc, selected, picked !== null, picked?.kind === 'frame'),
             commands,
             menu.html,
           )}

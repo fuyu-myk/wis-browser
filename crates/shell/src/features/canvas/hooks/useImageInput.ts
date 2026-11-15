@@ -7,6 +7,7 @@
 import { useEffect, useRef, type DragEvent, type RefObject } from 'react'
 
 import { isImageFile } from '@/features/canvas/lib/canvasImages'
+import { pasteSpot } from '@/features/canvas/hooks/useViewportPointer'
 
 import { typing } from '@/features/canvas/components/dom'
 
@@ -17,10 +18,10 @@ const carriesFiles = (e: DragEvent) => e.dataTransfer.types.includes('Files')
 
 export function useImageInput(
   viewport: RefObject<HTMLElement>,
+  pointer: RefObject<Point | null>,
   canvasPoint: (clientX: number, clientY: number) => Point,
   onImages: OnImages,
 ) {
-  const pointer = useRef<Point | null>(null)
   const picker = useRef<HTMLInputElement | null>(null)
   const latest = useRef({ canvasPoint, onImages })
   latest.current = { canvasPoint, onImages }
@@ -28,30 +29,17 @@ export function useImageInput(
   useEffect(() => {
     const el = viewport.current
     if (!el) return
-    const move = (e: PointerEvent) => {
-      pointer.current = { x: e.clientX, y: e.clientY }
-    }
-    const leave = () => {
-      pointer.current = null
-    }
     const paste = (e: ClipboardEvent) => {
       if (typing(e.target) || !e.clipboardData) return
       const files = [...e.clipboardData.files].filter(isImageFile)
       if (files.length === 0) return
       e.preventDefault()
-      const rect = el.getBoundingClientRect()
-      const at = pointer.current ?? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+      const at = pasteSpot(el, pointer.current)
       latest.current.onImages(files, latest.current.canvasPoint(at.x, at.y))
     }
-    el.addEventListener('pointermove', move, { passive: true })
-    el.addEventListener('pointerleave', leave)
     window.addEventListener('paste', paste)
-    return () => {
-      el.removeEventListener('pointermove', move)
-      el.removeEventListener('pointerleave', leave)
-      window.removeEventListener('paste', paste)
-    }
-  }, [viewport])
+    return () => window.removeEventListener('paste', paste)
+  }, [viewport, pointer])
 
   return useRef({
     onDragOver(e: DragEvent<HTMLElement>) {

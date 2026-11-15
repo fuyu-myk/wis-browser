@@ -11,6 +11,8 @@ export interface CanvasKeyActions {
   hold: (on: boolean) => void
   clear: () => void
   remove: () => void
+  canDuplicate: () => boolean
+  duplicate: () => void
   group: () => void
   ungroup: () => void
   frameSelection: () => void
@@ -47,6 +49,15 @@ export function useCanvasKeys(actions: CanvasKeyActions): void {
         if (e.altKey) act.frameSelection()
         else if (e.shiftKey) act.ungroup()
         else act.group()
+      } else if (
+        mod &&
+        e.key.toLowerCase() === 'd' &&
+        !e.shiftKey &&
+        !e.altKey &&
+        act.canDuplicate()
+      ) {
+        e.preventDefault()
+        if (!e.repeat) act.duplicate()
       } else if (mod && e.key.toLowerCase() === 'a') {
         e.preventDefault()
         act.selectAll()

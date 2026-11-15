@@ -27,6 +27,8 @@ export interface CanvasCommands {
   newCard: (at: Point) => void
   newHtmlCard: (at: Point) => void
   addImage: (at: Point) => void
+  copy: () => void
+  duplicate: () => void
   newFrame: (at: Point) => void
   editCard: (id: string) => void
   group: () => void
@@ -40,6 +42,8 @@ export interface CanvasCommands {
 
 /** What the menu can do for the canvas as it stands. */
 export interface MenuState {
+  /** Whether cards are selected or a frame is picked. */
+  copy: boolean
   group: boolean
   ungroup: boolean
   frame: boolean
@@ -50,9 +54,15 @@ export interface MenuState {
   restore: boolean
 }
 
-export function menuState(doc: CanvasDoc, selected: ReadonlySet<string>, picked: boolean): MenuState {
+export function menuState(
+  doc: CanvasDoc,
+  selected: ReadonlySet<string>,
+  picked: boolean,
+  frame = false,
+): MenuState {
   const chosen = doc.cards.filter((c) => selected.has(c.id))
   return {
+    copy: selected.size > 0 || frame,
     group: canGroup(doc, selected),
     ungroup: canUngroup(doc, selected),
     frame: selected.size > 0,
@@ -87,6 +97,8 @@ export function canvasMenuItems(
     { label: 'New HTML card', run: () => commands.newHtmlCard(at) },
     { label: 'Add image…', run: () => commands.addImage(at) },
     { label: 'New frame', run: () => commands.newFrame(at) },
+    { label: 'Copy', ...hint('Cmd+C'), disabled: !can.copy, run: commands.copy, divided: true },
+    { label: 'Duplicate', ...hint('Cmd+D'), disabled: !can.copy, run: commands.duplicate },
     { label: 'Group', ...hint('Cmd+G'), disabled: !can.group, run: commands.group, divided: true },
     { label: 'Ungroup', ...hint('Cmd+Shift+G'), disabled: !can.ungroup, run: commands.ungroup },
     { label: 'Frame selection', ...hint('Cmd+Alt+G'), disabled: !can.frame, run: commands.frameSelection },
