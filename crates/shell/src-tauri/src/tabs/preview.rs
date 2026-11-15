@@ -177,6 +177,7 @@ pub async fn stash_tab_preview(
 /// (outcome logged).
 #[tauri::command]
 pub async fn capture_tab_preview(
+    window: tauri::Window,
     app: AppHandle,
     state: State<'_, AppState>,
     id: TabId,
@@ -185,7 +186,13 @@ pub async fn capture_tab_preview(
     {
         let (is_active, persist) = {
             let browser = state.browser.lock().await;
-            let is_active = browser.active_workspace().active_tab_id == Some(id);
+            let shown = state
+                .window_workspace(window.label())
+                .filter(|ws| browser.workspace(*ws).is_ok())
+                .unwrap_or(browser.active_workspace_id);
+            let is_active = browser
+                .workspace(shown)
+                .is_ok_and(|w| w.active_tab_id == Some(id));
             let persist = browser
                 .tab(id)
                 .is_ok_and(|tab| matches!(browser.is_private(tab.workspace_id), Ok(false)));
@@ -227,7 +234,7 @@ pub async fn capture_tab_preview(
 
     #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     {
-        let _ = (app, state, id);
+        let _ = (window, app, state, id);
         Ok(None)
     }
 }

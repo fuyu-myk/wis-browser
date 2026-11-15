@@ -332,8 +332,9 @@ pub(crate) async fn note_in_page_navigation(
 /// rather than a shared mutation.
 ///
 /// Self-heals: an unbound window, or one whose workspace is gone, shows the
-/// persisted primary. `delete_workspace` makes that primary the deleted
-/// workspace's new home and then rebinds its window (`multi_window::rehome`).
+/// persisted primary. `delete_workspace` rebinds the deleted workspace's
+/// window to its new home (`multi_window::rehome`), which is also the primary
+/// when that window is main.
 #[tauri::command]
 pub async fn get_browser_state(
     window: tauri::Window,

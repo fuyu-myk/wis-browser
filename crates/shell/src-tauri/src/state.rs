@@ -193,6 +193,8 @@ pub struct AppState {
     /// Set once the main window has reopened the saved multi-window layout, so
     /// `restore_session_windows` spawns the secondary windows exactly once per run.
     pub session_restored: std::sync::atomic::AtomicBool,
+    /// Set once the main window closes; it is never rebuilt within a run.
+    pub main_closed: std::sync::atomic::AtomicBool,
     /// Current window geometry per workspace (logical px), updated on
     /// move/resize and persisted (debounced) so a (re)opened window restores its
     /// place/size. Loaded from storage at startup.
@@ -302,6 +304,7 @@ impl AppState {
             pending_app_launch: std::sync::Mutex::new(HashMap::new()),
             app_launch_seq: std::sync::atomic::AtomicU64::new(0),
             session_restored: std::sync::atomic::AtomicBool::new(false),
+            main_closed: std::sync::atomic::AtomicBool::new(false),
             window_geometry: std::sync::Mutex::new(HashMap::new()),
             geometry_gen: std::sync::atomic::AtomicU64::new(0),
             swipe_accent: std::sync::Mutex::new("#6b77f8".to_string()),
@@ -325,41 +328,62 @@ impl AppState {
 
     /// Bind the window labelled `label` to `id` (the workspace it now shows).
     pub fn set_window_workspace(&self, label: &str, id: WorkspaceId) {
-        let snapshot = {
-            let mut map = self
-                .window_workspaces
-                .lock()
-                .expect("window_workspaces poisoned");
-            let previous = map.insert(label.to_string(), id);
-            self.left_behind
-                .lock()
-                .expect("left_behind poisoned")
-                .switched(label, previous, id);
-            map.values().copied().collect::<Vec<_>>()
-        };
-        self.persist_windowed_workspaces(&snapshot);
+        let mut map = self.bindings();
+        let previous = map.insert(label.to_string(), id);
+        self.left_behind
+            .lock()
+            .expect("left_behind poisoned")
+            .switched(label, previous, id);
+        self.persist_layout(&map);
     }
 
-    /// Forget a window's workspace binding (window closed, or a failed open),
-    /// returning the workspace it showed.
+    /// Forget a window's workspace binding (a failed open, or a closed main's
+    /// binding to a workspace being deleted), returning the workspace it showed.
     pub fn clear_window_workspace(&self, label: &str) -> Option<WorkspaceId> {
-        let (shown, snapshot) = {
-            let mut map = self
-                .window_workspaces
-                .lock()
-                .expect("window_workspaces poisoned");
-            let shown = map.remove(label);
-            (shown, map.values().copied().collect::<Vec<_>>())
-        };
-        self.persist_windowed_workspaces(&snapshot);
+        let mut map = self.bindings();
+        let shown = map.remove(label);
+        self.persist_layout(&map);
         shown
     }
 
-    /// Persist the current windowed-workspace set so the multi-window layout
-    /// survives any exit. Called on every window bind/unbind, so the stored set
-    /// is always current. Best-effort; failures only log.
-    fn persist_windowed_workspaces(&self, ids: &[WorkspaceId]) {
-        if let Err(err) = self.storage.save_windowed_workspaces(ids) {
+    /// A window other than main closed: its binding goes, and where closing the
+    /// last window quits the app, a closed main takes over its workspace
+    /// ([`last_close`](crate::chrome::window_layout::last_close)).
+    pub fn window_closed(&self, label: &str) -> Option<WorkspaceId> {
+        let mut map = self.bindings();
+        let shown = map.remove(label);
+        let quits = cfg!(not(target_os = "macos"));
+        crate::chrome::window_layout::last_close(&mut map, shown, self.main_is_closed(), quits);
+        self.persist_layout(&map);
+        shown
+    }
+
+    /// The main window closed. It keeps its binding, but the saved layout
+    /// leaves it out while another window is open
+    /// ([`saved_layout`](crate::chrome::window_layout::saved_layout)).
+    pub fn main_window_closed(&self) {
+        let map = self.bindings();
+        self.main_closed
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.persist_layout(&map);
+    }
+
+    fn bindings(&self) -> std::sync::MutexGuard<'_, HashMap<String, WorkspaceId>> {
+        self.window_workspaces
+            .lock()
+            .expect("window_workspaces poisoned")
+    }
+
+    fn main_is_closed(&self) -> bool {
+        self.main_closed.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Persist the window layout so it survives any exit. Called on every
+    /// window bind/unbind with the bindings still locked, so an older layout
+    /// can never land after a newer one. Best-effort; failures only log.
+    fn persist_layout(&self, map: &HashMap<String, WorkspaceId>) {
+        let ids = crate::chrome::window_layout::saved_layout(map, self.main_is_closed());
+        if let Err(err) = self.storage.save_windowed_workspaces(&ids) {
             log::warn!("persist windowed workspaces: {err}");
         }
     }
@@ -997,6 +1021,27 @@ mod tests {
         state.set_window_workspace("win-2", primary);
         assert_eq!(state.window_workspace("win-2"), Some(primary));
         assert_eq!(state.window_workspace("main"), Some(primary));
+    }
+
+    #[tokio::test]
+    async fn closing_main_while_other_windows_stay_open_saves_only_those() {
+        let state = app_state_for_test();
+        let a = state.browser.lock().await.active_workspace_id;
+        let (b, c) = (WorkspaceId::new(), WorkspaceId::new());
+        state.set_window_workspace("win-1", b);
+        state.set_window_workspace("win-2", c);
+        let saved = || state.storage.load_windowed_workspaces().unwrap();
+        assert_eq!(saved(), vec![a, b, c]);
+
+        state.main_window_closed();
+        assert_eq!(saved(), vec![b, c]);
+        assert_eq!(state.window_workspace("main"), Some(a));
+
+        state.window_closed("win-2");
+        assert_eq!(saved(), vec![b]);
+        state.window_closed("win-1");
+        let last = if cfg!(target_os = "macos") { a } else { b };
+        assert_eq!(saved(), vec![last]);
     }
 
     #[tokio::test]

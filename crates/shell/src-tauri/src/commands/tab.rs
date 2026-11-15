@@ -331,8 +331,12 @@ const APPEND_POSITION: i64 = -1;
 /// it. No-op when nothing is left to reopen. Walks backwards past entries
 /// whose workspace has since been deleted.
 #[tauri::command]
-pub async fn restore_closed_tab(app: AppHandle, state: State<'_, AppState>) -> WisResult<()> {
-    if active_workspace_is_private(&state).await {
+pub async fn restore_closed_tab(
+    window: tauri::Window,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> WisResult<()> {
+    if active_workspace_is_private(&window, &state).await {
         return Ok(());
     }
 
@@ -353,11 +357,12 @@ pub async fn restore_closed_tab(app: AppHandle, state: State<'_, AppState>) -> W
 /// removes it, so the same row cannot be reopened twice.
 #[tauri::command]
 pub async fn reopen_closed_tab(
+    window: tauri::Window,
     app: AppHandle,
     state: State<'_, AppState>,
     id: i64,
 ) -> WisResult<()> {
-    if active_workspace_is_private(&state).await {
+    if active_workspace_is_private(&window, &state).await {
         return Ok(());
     }
 
@@ -381,12 +386,15 @@ pub async fn list_closed_tabs(
     run_storage(move || storage.list_closed_tabs(limit)).await
 }
 
-/// Private workspaces neither record closed tabs nor reopen them.
-async fn active_workspace_is_private(state: &State<'_, AppState>) -> bool {
+/// Private workspaces neither record closed tabs nor reopen them. Reads the
+/// workspace `window` shows; the persisted primary is the main window's.
+async fn active_workspace_is_private(window: &tauri::Window, state: &State<'_, AppState>) -> bool {
     let browser = state.browser.lock().await;
-    browser
-        .is_private(browser.active_workspace_id)
-        .unwrap_or(true)
+    let shown = state
+        .window_workspace(window.label())
+        .filter(|id| browser.workspace(*id).is_ok())
+        .unwrap_or(browser.active_workspace_id);
+    browser.is_private(shown).unwrap_or(true)
 }
 
 /// Run a blocking storage call off the async runtime, mapping both the join
@@ -426,7 +434,6 @@ async fn reopen_entry(
         // Loose creation bypasses the workspace's currently-selected folder.
         let (next, tab) = s.with_new_loose_tab(entry.workspace_id, &entry.url)?;
         let tab_id = tab.id;
-        let next = next.with_active_workspace(entry.workspace_id)?;
 
         // Creation appended the tab; move it back to its recorded slot.
         let order = reinsert_at(

@@ -138,7 +138,7 @@ pub async fn spawn_window(
                         prompts_closed_with(&app_for_event, &label_for_event);
                         let shown = app_for_event
                             .state::<AppState>()
-                            .clear_window_workspace(&label_for_event);
+                            .window_closed(&label_for_event);
                         if let Some(id) = shown {
                             release_shown(&app_for_event, &label_for_event, id);
                         }
@@ -496,22 +496,27 @@ pub(crate) fn rehome(
     Ok((next, workspace.id))
 }
 
-/// Deleting `id`: the state after the removal and, when a window shows it,
-/// that window's new home, made the primary so the window's fallback shows it
-/// until the window is rebound.
+/// Deleting `id`: the state after the removal and, when `window` shows it,
+/// that window's new home. The home becomes the primary only for the main
+/// window ([`moves_primary`]).
 pub(crate) fn removal(
     s: &wis_core::BrowserState,
     id: WorkspaceId,
-    has_window: bool,
+    window: Option<&str>,
     occupied: &HashSet<WorkspaceId>,
 ) -> WisResult<(wis_core::BrowserState, Option<WorkspaceId>)> {
     let private = matches!(s.is_private(id), Ok(true));
     let next = s.with_workspace_removed(id)?;
-    if !has_window {
+    let Some(label) = window else {
         return Ok((next, None));
-    }
+    };
     let (next, home) = rehome(next, private, occupied)?;
-    Ok((next.with_active_workspace(home)?, Some(home)))
+    let next = if moves_primary(label) {
+        next.with_active_workspace(home)?
+    } else {
+        next
+    };
+    Ok((next, Some(home)))
 }
 
 /// Ends the page prompts a closed window was showing.
@@ -520,13 +525,20 @@ pub(crate) fn prompts_closed_with(app: &AppHandle, window: &str) {
     crate::system::app_launch::drop_pending_in(app, window);
 }
 
-/// The window that keeps its binding once closed, for the next launch.
-const MAIN_WINDOW: &str = "main";
+/// The window that keeps its binding once closed. It reopens on that
+/// workspace only when no other window was open at quit (`window_layout`).
+pub(crate) const MAIN_WINDOW: &str = "main";
 
 /// Whether a binding still counts. Every other window drops its binding when
 /// it closes, and binds before it is built.
 fn binding_counts(label: &str, main_open: bool) -> bool {
     label != MAIN_WINDOW || main_open
+}
+
+/// Whether a workspace switch in window `label` moves the persisted primary,
+/// the workspace the main window relaunches on.
+pub(crate) fn moves_primary(label: &str) -> bool {
+    label == MAIN_WINDOW
 }
 
 /// [`binding_counts`] for the running app.
@@ -550,7 +562,13 @@ mod tests {
 
     use wis_core::{AccentColor, BrowserState};
 
-    use super::{binding_counts, rehome, rehome_target, removal, unshown_container};
+    use super::{binding_counts, moves_primary, rehome, rehome_target, removal, unshown_container};
+
+    #[test]
+    fn only_the_main_window_s_switches_move_the_workspace_it_relaunches_on() {
+        assert!(moves_primary("main"));
+        assert!(!moves_primary("win-2"));
+    }
 
     #[test]
     fn only_the_closed_main_window_s_binding_stops_counting() {
@@ -673,20 +691,30 @@ mod tests {
     }
 
     #[test]
-    fn deleting_a_shown_workspace_makes_its_window_s_new_home_the_primary() {
+    fn deleting_main_s_workspace_makes_main_s_new_home_the_primary() {
         let (state, [first, second, third]) = three_workspaces();
         let state = state.with_active_workspace(second).unwrap();
         let occupied = HashSet::from([first, second]);
-        let (next, home) = removal(&state, second, true, &occupied).unwrap();
+        let (next, home) = removal(&state, second, Some("main"), &occupied).unwrap();
         assert_eq!(home, Some(third));
         assert_eq!(next.active_workspace_id, third);
         assert!(next.workspace(second).is_err());
     }
 
     #[test]
+    fn deleting_another_window_s_workspace_rehomes_it_and_keeps_main_s_primary() {
+        let (state, [first, second, third]) = three_workspaces();
+        let occupied = HashSet::from([first, second]);
+        let (next, home) = removal(&state, second, Some("win-2"), &occupied).unwrap();
+        assert_eq!(home, Some(third));
+        assert_eq!(next.active_workspace_id, first);
+        assert!(next.workspace(second).is_err());
+    }
+
+    #[test]
     fn deleting_a_workspace_no_window_shows_moves_nothing() {
         let (state, [first, second, _]) = three_workspaces();
-        let (next, home) = removal(&state, second, false, &HashSet::from([first])).unwrap();
+        let (next, home) = removal(&state, second, None, &HashSet::from([first])).unwrap();
         assert_eq!(home, None);
         assert_eq!(next.active_workspace_id, first);
         assert!(next.workspace(second).is_err());

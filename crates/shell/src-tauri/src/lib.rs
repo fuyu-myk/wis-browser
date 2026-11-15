@@ -795,6 +795,7 @@ pub fn run() {
                     if let Some(id) = app_handle.state::<AppState>().window_workspace("main") {
                         chrome::multi_window::release_shown(app_handle, "main", id);
                     }
+                    app_handle.state::<AppState>().main_window_closed();
                 }
             }
 
@@ -985,6 +986,16 @@ fn hydrate_state(storage: &SqliteStorage) -> (BrowserState, StateOrigin) {
         }
     }
 
+    let saved = storage.load_windowed_workspaces().unwrap_or_else(|err| {
+        log::warn!("load windowed workspaces: {err}");
+        Vec::new()
+    });
+    if let Some(id) = chrome::window_layout::relaunch_workspace(&healed, &saved) {
+        if let Ok(next) = healed.with_active_workspace(id) {
+            healed = next;
+        }
+    }
+
     if healed.settings.always_private {
         let (next, private_ws) =
             healed.with_new_private_workspace("Private".to_string(), wis_core::AccentColor::Ink);
@@ -1170,5 +1181,41 @@ mod profile_open_tests {
             matches!(marked, Ok(None)),
             "a healthy profile is still swept"
         );
+    }
+}
+
+#[cfg(test)]
+mod hydrate_tests {
+    use super::hydrate_state;
+    use wis_core::{AccentColor, BrowserState};
+    use wis_storage::{SqliteStorage, Storage};
+
+    fn saved(state: &BrowserState, layout: &[wis_core::WorkspaceId]) -> SqliteStorage {
+        let storage = SqliteStorage::open_in_memory().expect("in-memory DB");
+        storage.save_state(state).expect("save state");
+        storage
+            .save_windowed_workspaces(layout)
+            .expect("save layout");
+        storage
+    }
+
+    #[test]
+    fn main_reopens_on_the_first_window_saved_at_quit() {
+        let state = BrowserState::new_with_defaults();
+        let (state, second) = state.with_new_workspace("Second".into(), AccentColor::Mint);
+        let (hydrated, _) = hydrate_state(&saved(&state, &[second.id]));
+        assert_eq!(hydrated.active_workspace_id, second.id);
+    }
+
+    #[test]
+    fn always_private_still_opens_a_fresh_private_workspace() {
+        let mut state = BrowserState::new_with_defaults();
+        state.settings.always_private = true;
+        let (state, second) = state.with_new_workspace("Second".into(), AccentColor::Mint);
+        let (hydrated, _) = hydrate_state(&saved(&state, &[second.id]));
+        assert!(matches!(
+            hydrated.is_private(hydrated.active_workspace_id),
+            Ok(true)
+        ));
     }
 }

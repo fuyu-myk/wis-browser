@@ -14,3 +14,4 @@ pub(crate) mod popup;
 pub(crate) mod private_sessions;
 pub(crate) mod remote_toast;
 pub(crate) mod widget_panel;
+pub(crate) mod window_layout;

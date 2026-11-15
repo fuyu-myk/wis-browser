@@ -84,12 +84,13 @@ pub(crate) async fn remove_workspace(
     let window = crate::chrome::multi_window::window_showing(app, state, id);
     let home = mutate_with(app, state, Persist::Immediate, |s| {
         let occupied = state.occupied_workspaces(crate::chrome::multi_window::is_live(app));
-        crate::chrome::multi_window::removal(s, id, window.is_some(), &occupied)
+        crate::chrome::multi_window::removal(s, id, window.as_deref(), &occupied)
     })
     .await?;
     if let (Some(label), Some(home)) = (window, home) {
         if state.window_workspace(&label) == Some(id) {
             state.set_window_workspace(&label, home);
+            emit_state_changed(app);
         }
     }
     state
@@ -186,11 +187,10 @@ pub async fn recolor_workspace(
     .await
 }
 
-/// Persist the primary (and validate `id`, erroring before the map is
-/// touched). With one window this is the main window; with secondary windows
-/// they will update the per-window map only and leave the persisted
-/// primary alone. The emit from `mutate_unit` makes every window refetch its
-/// own active workspace.
+/// Show workspace `id` in the calling window, validating it before the map is
+/// touched. Only the main window's switch also persists the primary
+/// ([`moves_primary`](crate::chrome::multi_window::moves_primary)); every
+/// window then refetches its own active workspace.
 #[tauri::command]
 pub async fn set_active_workspace(
     window: tauri::Window,
@@ -208,8 +208,13 @@ pub async fn set_active_workspace(
         }
     }
 
-    mutate_unit(&app, &state, |s| s.with_active_workspace(id)).await?;
+    if crate::chrome::multi_window::moves_primary(window.label()) {
+        mutate_unit(&app, &state, |s| s.with_active_workspace(id)).await?;
+    } else {
+        state.browser.lock().await.workspace(id)?;
+    }
     state.set_window_workspace(window.label(), id);
+    emit_state_changed(&app);
 
     #[cfg(target_os = "macos")]
     crate::extensions::focus(&app, id);
