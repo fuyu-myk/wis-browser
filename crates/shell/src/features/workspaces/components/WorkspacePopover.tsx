@@ -1,17 +1,9 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-} from 'react'
-import { createPortal } from 'react-dom'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { commands } from '@/bindings/commands'
 import type {
   AccentColor,
-  BrowserState,
   Container,
   ContainerId,
   Workspace,
@@ -20,26 +12,14 @@ import type {
 import { cx } from '@/lib/cx'
 import { errorMessage } from '@/lib/errors'
 import { showToast } from '@/lib/toast'
-import { motionStill } from '@/lib/motion'
 import { PlusIcon, XIcon } from '@/lib/icons'
 import { ColorPicker } from '@/components/controls'
 import { IconPicker } from '@/features/workspaces/components/IconPicker'
 import { renderIconRef } from '@/features/workspaces/lib/iconGlyphs'
-import {
-  containerOnlyFor,
-  isPrivate,
-  linkableContainers,
-} from '@/features/workspaces/lib/containers'
+import { containerOnlyFor } from '@/features/workspaces/lib/containers'
 import { WisMark } from '@/components/WisMark'
 import { BROWSER_STATE_KEY } from '@/hooks/useBrowserState'
-import { usePendingRename } from '@/features/workspaces/hooks/usePendingRename'
 import { accentName } from '@/lib/accents'
-
-interface WorkspacePillProps {
-  state: BrowserState
-  /** Notified whenever the popover open state flips. */
-  onOpenChange?: (open: boolean) => void
-}
 
 const ACCENTS: AccentColor[] = [
   'primary',
@@ -52,211 +32,23 @@ const ACCENTS: AccentColor[] = [
   'azur',
 ]
 
-const POP_MIN_WIDTH = 210
-/** Past the sidebar's expand transition (`--dur-slow`), plus a frame. */
-const PLACE_FALLBACK_MS = 320
-/** Long enough for an instant expand to lay out. */
-const STILL_PLACE_MS = 32
-
-export function WorkspacePill({ state, onOpenChange }: WorkspacePillProps) {
-  const [open, setOpen] = useState(false)
-  const [popEl, setPopEl] = useState<HTMLDivElement | null>(null)
-  const anchorRef = useRef<HTMLButtonElement | null>(null)
-  const [style, setStyle] = useState<CSSProperties>({})
-  const [placed, setPlaced] = useState(false)
-  const { pendingRenameWorkspaceId, clearRename } = usePendingRename()
-
-  const active = state.workspaces.find((w) => w.id === state.active_workspace_id)
-  const activePrivate = isPrivate(state, state.active_workspace_id)
-
-  useEffect(() => {
-    onOpenChange?.(open)
-  }, [open, onOpenChange])
-
-  // Cmd+N (and any other "rename this workspace" trigger) sets a pending
-  // rename in context. Open the popover so the rename input is visible.
-  useEffect(() => {
-    if (pendingRenameWorkspaceId && !open) setOpen(true)
-  }, [pendingRenameWorkspaceId, open])
-
-  // Drop the pending rename when the popover closes by any path.
-  useEffect(() => {
-    if (!open && pendingRenameWorkspaceId) clearRename()
-  }, [open, pendingRenameWorkspaceId, clearRename])
-
-  useLayoutEffect(() => {
-    if (!open) {
-      setPlaced(false)
-      return
-    }
-
-    const initialSidebar = anchorRef.current?.closest('.kb-side') as HTMLElement | null
-    const startsCollapsed = !!initialSidebar && !initialSidebar.classList.contains('is-expanded')
-    const place = () => {
-      const anchor = anchorRef.current
-      if (!anchor) return
-
-      const rect = anchor.getBoundingClientRect()
-      const sidebar = anchor.closest('.kb-side') as HTMLElement | null
-      const bounds = sidebar?.getBoundingClientRect()
-      const margin = 8
-      const innerLeft = (bounds?.left ?? 0) + margin
-      const innerRight = (bounds?.right ?? window.innerWidth) - margin
-      const maxWidth = Math.max(POP_MIN_WIDTH, innerRight - innerLeft)
-      const width = Math.min(POP_MIN_WIDTH, maxWidth)
-      const left = Math.max(innerLeft, Math.min(rect.left, innerRight - width))
-
-      setStyle({
-        top: rect.bottom + 6,
-        left,
-        width,
-      })
-    }
-    place()
-
-    if (!startsCollapsed) setPlaced(true)
-    const settle = () => {
-      place()
-      setPlaced(true)
-    }
-    const fallback = startsCollapsed
-      ? window.setTimeout(settle, motionStill() ? STILL_PLACE_MS : PLACE_FALLBACK_MS)
-      : 0
-    window.addEventListener('resize', place)
-    window.addEventListener('scroll', place, true)
-
-    const anchor = anchorRef.current
-    const sidebar = anchor?.closest('.kb-side') as HTMLElement | null
-    const observer = anchor ? new ResizeObserver(place) : null
-    if (anchor && observer) observer.observe(anchor)
-    const onTransitionEnd = (e: TransitionEvent) => {
-      place()
-      if (e.propertyName === 'width') setPlaced(true)
-    }
-    if (sidebar) {
-      sidebar.addEventListener('transitionrun', place)
-      sidebar.addEventListener('transitionend', onTransitionEnd)
-    }
-    return () => {
-      window.clearTimeout(fallback)
-      window.removeEventListener('resize', place)
-      window.removeEventListener('scroll', place, true)
-      observer?.disconnect()
-      if (sidebar) {
-        sidebar.removeEventListener('transitionrun', place)
-        sidebar.removeEventListener('transitionend', onTransitionEnd)
-      }
-    }
-  }, [open])
-
-  useEffect(() => {
-    if (!open) return
-    const onDown = (e: MouseEvent) => {
-      const t = e.target as Node | null
-      if (!t) return
-      if (popEl?.contains(t)) return
-      if (anchorRef.current?.contains(t)) return
-      setOpen(false)
-    }
-    document.addEventListener('mousedown', onDown)
-    return () => document.removeEventListener('mousedown', onDown)
-  }, [open, popEl])
-
-  // Always-active dismiss listeners.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
-    }
-    const onCloseRequest = () => setOpen(false)
-    document.addEventListener('keydown', onKey)
-    window.addEventListener('wis-close-workspace-popover', onCloseRequest)
-    return () => {
-      document.removeEventListener('keydown', onKey)
-      window.removeEventListener('wis-close-workspace-popover', onCloseRequest)
-    }
-  }, [])
-
-  useEffect(() => {
-    if (!open) return
-    void commands.focusSelf().catch(() => undefined)
-  }, [open])
-
-  return (
-    <div className="kb-ws-pill-wrap">
-      <button
-        ref={anchorRef}
-        type="button"
-        className={cx('kb-ws-pill', { 'is-private': activePrivate })}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-      >
-        {activePrivate ? (
-          <span className="kb-ws-private-badge" aria-hidden="true">
-            <WisMark variant="solid-closed" size={16} />
-          </span>
-        ) : (
-          <span
-            className={cx('kb-ws-dot', `accent-${active?.accent ?? 'primary'}`, {
-              'has-icon': !!active?.icon,
-            })}
-            style={
-              active?.custom_accent
-                ? active.icon
-                  ? { color: active.custom_accent }
-                  : { background: active.custom_accent }
-                : undefined
-            }
-          >
-            {renderIconRef(active?.icon, 13)}
-          </span>
-        )}
-        <span className="kb-ws-name">{active?.name ?? 'Workspace'}</span>
-      </button>
-      {open &&
-        createPortal(
-          <WorkspacePopover
-            popRef={setPopEl}
-            style={{ ...style, visibility: placed ? 'visible' : 'hidden' }}
-            placed={placed}
-            workspaces={state.workspaces}
-            privateIds={
-              new Set(state.workspaces.filter((w) => isPrivate(state, w.id)).map((w) => w.id))
-            }
-            containers={linkableContainers(state)}
-            palette={state.settings.custom_accent_palette}
-            activeId={state.active_workspace_id}
-            onPick={() => setOpen(false)}
-            initialEditingId={pendingRenameWorkspaceId}
-            onEditingFinished={clearRename}
-          />,
-          document.body,
-        )}
-    </div>
-  )
-}
-
 const NEW_CONTAINER = 'new'
 
 interface WorkspacePopoverProps {
   workspaces: Workspace[]
   privateIds: ReadonlySet<WorkspaceId>
   containers: Container[]
-  /** Position resolved; the enter animation waits for this. */
   placed: boolean
-  /** Saved custom colours shared across workspaces. */
   palette: string[]
   activeId: WorkspaceId
   onPick: () => void
   popRef: (el: HTMLDivElement | null) => void
   style: CSSProperties
-  /** Workspace id to mount in rename mode, e.g. just-created via Cmd+N. */
   initialEditingId?: WorkspaceId | null
-  /** Called when rename mode exits (commit, cancel, or row change). */
   onEditingFinished?: () => void
 }
 
-function WorkspacePopover({
+export function WorkspacePopover({
   workspaces,
   privateIds,
   containers,
@@ -349,7 +141,6 @@ function WorkspacePopover({
     onSuccess: () => qc.invalidateQueries({ queryKey: BROWSER_STATE_KEY }),
   })
 
-  // Saving a new colour appends it to the shared palette and applies it.
   const addCustom = useMutation({
     mutationFn: async ({ id, hex }: { id: WorkspaceId; hex: string }) => {
       if (!palette.includes(hex)) {

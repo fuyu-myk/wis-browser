@@ -11,7 +11,7 @@ import { PinnedTabs } from '@/features/tabs/components/PinnedTabs'
 import { TabList } from '@/features/tabs/components/TabList'
 import { VpnToggle } from '@/features/network/VpnToggle'
 import { WidgetDock } from '@/features/widgets/WidgetDock'
-import { WorkspacePill } from '@/features/workspaces/components/WorkspacePill'
+import { WorkspacePicker } from '@/features/workspaces/components/WorkspacePicker'
 import { containerOf, isPrivate, sharingWith } from '@/features/workspaces/lib/containers'
 
 interface SidebarProps {
@@ -153,7 +153,7 @@ export function Sidebar({
         />
       )}
       <Brand />
-      <WorkspacePill state={state} onOpenChange={setWorkspacePopoverOpen} />
+      <WorkspacePicker state={state} onOpenChange={setWorkspacePopoverOpen} />
       {activeWorkspace && (
         <PinnedTabs
           variant="sidebar"

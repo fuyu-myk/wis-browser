@@ -9,7 +9,7 @@ import { Brand } from '@/components/Brand'
 import { DownloadsButton } from '@/features/downloads/DownloadsButton'
 import { VpnToggle } from '@/features/network/VpnToggle'
 import { WidgetDock } from '@/features/widgets/WidgetDock'
-import { WorkspacePill } from '@/features/workspaces/components/WorkspacePill'
+import { WorkspacePicker } from '@/features/workspaces/components/WorkspacePicker'
 import { containerOf, isPrivate, sharingWith } from '@/features/workspaces/lib/containers'
 
 interface TopTabsRailProps {
@@ -68,7 +68,7 @@ export function TopTabsRail({
       })}
     >
       <Brand />
-      <WorkspacePill state={state} onOpenChange={setWorkspacePopoverOpen} />
+      <WorkspacePicker state={state} onOpenChange={setWorkspacePopoverOpen} />
       <div className="kb-rail-spacer" />
       <WidgetDock widgets={state.settings.sidebar_widgets} variant="rail" />
       <div className="kb-rail-controls">
