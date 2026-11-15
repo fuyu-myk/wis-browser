@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 
 import type { Widget, WidgetId } from '@/bindings/types'
 import { cx } from '@/lib/cx'
+import { SlidingMark } from '@/components/SlidingMark'
 import { WidgetFavicon } from '@/features/widgets/WidgetFavicon'
 import { useUpdateSettings } from '@/hooks/useBrowserState'
 import { useWidgetPanel } from '@/features/widgets/useWidgetPanel'
@@ -430,7 +431,6 @@ export function WidgetDock({ widgets, variant = 'sidebar' }: WidgetDockProps) {
       type="button"
       data-wid={w.id}
       className={cx('kb-widget-btn', {
-        'is-active': w.id === activeWidgetId,
         'is-dragging': w.id === dragged?.id,
         'is-drop-before': caret === 'before',
         'is-drop-after': caret === 'after',
@@ -489,6 +489,11 @@ export function WidgetDock({ widgets, variant = 'sidebar' }: WidgetDockProps) {
         aria-label="Quick launch widgets"
         onKeyDown={(e) => moveFocusByArrow(e, e.currentTarget, 'button', 'both')}
       >
+        <SlidingMark
+          strip={dockRef}
+          selector={activeWidgetId ? `[data-wid="${CSS.escape(activeWidgetId)}"]` : null}
+          layoutKey={`${dockSignature(widgets)}|${dragActive}`}
+        />
         {visibleGroups.map((category, i) => (
           <Fragment key={category}>
             <span className={cx('kb-widget-divider', { 'is-hidden': i === 0 })} aria-hidden />

@@ -4406,6 +4406,7 @@ body.has-custom-img .kb-launch-mark {
 
 /* -- Sidebar quick-launch widgets --------------------------------------- */
 .kb-widget-dock {
+  position: relative;
   display: flex;
   flex: 0 1 auto;
   flex-direction: column;
@@ -4567,10 +4568,6 @@ body.has-custom-img .kb-launch-mark {
 }
 .kb-widget-btn:hover { background: var(--overlay); }
 .kb-widget-btn:active { transform: translateY(1px); }
-.kb-widget-btn.is-active {
-  background: var(--overlay);
-  border-color: var(--primary-500);
-}
 .kb-widget-btn.is-dragging > * { opacity: 0.45; }
 
 /* Resize strip surface (overlay-widgetresize): a thin invisible overlay
@@ -7981,6 +7978,24 @@ body.motion-off *::after {
 [data-mode="dark"].glass-on .kb-segmented-thumb {
   background: rgba(255, 255, 255, 0.18);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.30);
+}
+
+.kb-slide-mark {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: calc(9px * var(--radius-scale));
+  background: color-mix(in oklab, var(--text-primary) 9%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-standard);
+}
+.kb-slide-mark.is-shown { opacity: 1; }
+.kb-slide-mark.is-gliding {
+  transition: opacity var(--dur-fast) var(--ease-standard),
+    transform var(--dur-med) var(--ease-emphasized),
+    width var(--dur-med) var(--ease-emphasized),
+    height var(--dur-med) var(--ease-emphasized);
 }
 
 /* Switch knob picks up the springy ease. */
