@@ -21,6 +21,7 @@ import { commands } from '@/bindings/commands'
 import type { TabId, WorkspaceId } from '@/bindings/types'
 import { clearAfterClick } from '@/features/tabs/lib/dragFlag'
 import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
+import { claimMenu } from '@/lib/menuGate'
 import type { MenuPoint } from '@/features/tabs/lib/tabKeys'
 
 const DRAG_THRESHOLD_PX = 6
@@ -292,6 +293,7 @@ export function useTabSplit({
     }
     window.addEventListener('pointerdown', onPointerDown)
     document.addEventListener('keydown', onKey)
+    const release = claimMenu(dismiss)
     let unlisten: UnlistenFn | null = null
     let cancelled = false
     void listen(PANE_FOCUS_EVENT, () => dismiss()).then((fn) => {
@@ -301,6 +303,7 @@ export function useTabSplit({
     return () => {
       cancelled = true
       unlisten?.()
+      release()
       window.removeEventListener('pointerdown', onPointerDown)
       document.removeEventListener('keydown', onKey)
     }

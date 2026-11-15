@@ -11,6 +11,7 @@ import { useCallback, useEffect, useRef } from 'react'
 import { emit, type UnlistenFn } from '@tauri-apps/api/event'
 
 import { useOverlay } from '@/hooks/useOverlay'
+import { useMenuClaim } from '@/hooks/useMenuGate'
 import { BOOKMARKS_CLOSED_EVENT, BOOKMARKS_OPEN_EVENT } from '@/features/bookmarks/lib/bookmarkMenu'
 import { listenInWindow } from '@/lib/windowEvents'
 
@@ -38,14 +39,22 @@ export function useBookmarksOverlay(): void {
     openRef.current = false
   }, [overlay])
 
+  const claim = useMenuClaim(() => {
+    if (openRef.current) void close()
+  })
+
   useEffect(() => {
     const handler = () => {
-      if (openRef.current) void close()
-      else void open()
+      if (openRef.current) {
+        void close()
+        return
+      }
+      claim.hold()
+      void open()
     }
     window.addEventListener(BOOKMARKS_OPEN_EVENT, handler)
     return () => window.removeEventListener(BOOKMARKS_OPEN_EVENT, handler)
-  }, [open, close])
+  }, [open, close, claim])
 
   useEffect(() => {
     const onResize = () => {
@@ -60,6 +69,7 @@ export function useBookmarksOverlay(): void {
     let cancelled = false
     void listenInWindow(BOOKMARKS_CLOSED_EVENT, () => {
       openRef.current = false
+      claim.drop()
     }).then((fn) => {
       if (cancelled) fn()
       else unlisten = fn
@@ -68,5 +78,5 @@ export function useBookmarksOverlay(): void {
       cancelled = true
       unlisten?.()
     }
-  }, [])
+  }, [claim])
 }

@@ -5,6 +5,7 @@ import { commands } from '@/bindings/commands'
 import type { AiModel, WorkspaceId } from '@/bindings/types'
 import { cx } from '@/lib/cx'
 import { errorMessage } from '@/lib/errors'
+import { claimMenu } from '@/lib/menuGate'
 import { ChevronDownIcon } from '@/lib/icons'
 import { modelChoices } from '@/features/ai/lib/modelChoices'
 
@@ -33,9 +34,11 @@ export function AiModelPicker({ model, workspaceId, onChoose, onError }: AiModel
       else fn()
     })
     window.addEventListener('pointerdown', onDown, true)
+    const release = claimMenu(() => setOpen(false))
     return () => {
       alive = false
       unlisten?.()
+      release()
       window.removeEventListener('pointerdown', onDown, true)
     }
   }, [open])

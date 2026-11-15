@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -6,12 +7,14 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 
 import { commands } from '@/bindings/commands'
 import type { AccentColor, TabFolder, WorkspaceId } from '@/bindings/types'
 import { cx } from '@/lib/cx'
 import { MoreIcon } from '@/lib/icons'
 import { BROWSER_STATE_KEY } from '@/hooks/useBrowserState'
+import { useExclusiveMenu } from '@/hooks/useMenuGate'
 import { renderIconRef } from '@/features/workspaces/lib/iconGlyphs'
 import { IconPicker } from '@/features/workspaces/components/IconPicker'
 import { moveFocusByArrow } from '@/lib/arrowNav'
@@ -30,6 +33,7 @@ const ACCENTS: AccentColor[] = [
 ]
 
 const SIDEBAR_COLLAPSED_EVENT = 'wis-sidebar-collapsed'
+const PANE_FOCUS_EVENT = 'wis-pane-focus'
 
 interface TabFolderHeaderProps {
   workspaceId: WorkspaceId
@@ -107,6 +111,7 @@ export function TabFolderHeader({
   const [draft, setDraft] = useState(folder.name)
   const [confirming, setConfirming] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
+  const wrapRef = useRef<HTMLDivElement>(null)
   // Set true right before a discarding unmount so the input's blur skips saving.
   const cancelRenameRef = useRef(false)
 
@@ -129,6 +134,31 @@ export function TabFolderHeader({
     window.addEventListener(SIDEBAR_COLLAPSED_EVENT, onCollapsed)
     return () => window.removeEventListener(SIDEBAR_COLLAPSED_EVENT, onCollapsed)
   }, [])
+
+  const closeMenu = useCallback(() => {
+    setMenuOpen(false)
+    setConfirming(false)
+  }, [])
+  useExclusiveMenu(menuOpen, closeMenu)
+
+  useEffect(() => {
+    if (!menuOpen) return
+    const onDown = (e: PointerEvent) => {
+      if (!wrapRef.current?.contains(e.target as Node)) closeMenu()
+    }
+    document.addEventListener('pointerdown', onDown)
+    let unlisten: UnlistenFn | null = null
+    let cancelled = false
+    void listen(PANE_FOCUS_EVENT, closeMenu).then((fn) => {
+      if (cancelled) fn()
+      else unlisten = fn
+    })
+    return () => {
+      cancelled = true
+      unlisten?.()
+      document.removeEventListener('pointerdown', onDown)
+    }
+  }, [menuOpen, closeMenu])
 
   useEffect(() => {
     if (renaming) {
@@ -156,6 +186,7 @@ export function TabFolderHeader({
 
   return (
     <div
+      ref={wrapRef}
       className={cx('kb-tabfolder-head-wrap', {
         'has-active': containsActive,
         'folder-collapsed': folder.collapsed,

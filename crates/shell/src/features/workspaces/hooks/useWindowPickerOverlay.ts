@@ -14,6 +14,7 @@ import type { UnlistenFn } from '@tauri-apps/api/event'
 
 import { commands } from '@/bindings/commands'
 import { useOverlay } from '@/hooks/useOverlay'
+import { useMenuClaim } from '@/hooks/useMenuGate'
 import { watchLayout } from '@/lib/layoutWatch'
 import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
@@ -50,11 +51,7 @@ export function useWindowPickerOverlay(): void {
     await emitInWindow(PICKER_FOCUS_EVENT).catch(() => undefined)
   }, [overlay])
 
-  const toggle = useCallback(() => {
-    if (!openRef.current) {
-      void open()
-      return
-    }
+  const close = useCallback(() => {
     void emitInWindow(PICKER_CLOSE_EVENT).catch(() => undefined)
     window.clearTimeout(fallbackRef.current)
     fallbackRef.current = window.setTimeout(() => {
@@ -62,7 +59,23 @@ export function useWindowPickerOverlay(): void {
       openRef.current = false
       void overlay.hide().catch(() => undefined)
     }, CLOSE_FALLBACK_MS)
-  }, [open, overlay])
+  }, [overlay])
+
+  const opening = useRef<Promise<void>>(Promise.resolve())
+  const claim = useMenuClaim(() => {
+    void opening.current.then(() => {
+      if (openRef.current) close()
+    })
+  })
+
+  const toggle = useCallback(() => {
+    if (!openRef.current) {
+      claim.hold()
+      opening.current = open().catch(() => undefined)
+      return
+    }
+    close()
+  }, [open, close, claim])
 
   useEffect(() => {
     void commands.ensureOverlay('windowpicker').catch(() => undefined)
@@ -88,6 +101,7 @@ export function useWindowPickerOverlay(): void {
     void listenInWindow(PICKER_CLOSED_EVENT, () => {
       openRef.current = false
       window.clearTimeout(fallbackRef.current)
+      claim.drop()
     }).then((fn) => {
       if (cancelled) fn()
       else unlisten = fn
@@ -97,5 +111,5 @@ export function useWindowPickerOverlay(): void {
       unlisten?.()
       window.clearTimeout(fallbackRef.current)
     }
-  }, [])
+  }, [claim])
 }

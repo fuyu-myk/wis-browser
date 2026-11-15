@@ -21,6 +21,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { commands } from '@/bindings/commands'
 import type { BrowserState, CanvasTarget, TabId, WorkspaceId } from '@/bindings/types'
 import { useBrowserState } from '@/hooks/useBrowserState'
+import { useMenuClaim } from '@/hooks/useMenuGate'
 import {
   MENU_LABEL_ATTR,
   MENU_URL_ATTR,
@@ -115,6 +116,8 @@ export function usePageMenu(): void {
     await commands.hideOverlay('pagemenu').catch(() => undefined)
   }, [releaseAll])
 
+  const claim = useMenuClaim(() => void dismiss())
+
   const openTarget = useCallback(
     async (target: PageMenuTarget) => {
       if (dismissTimerRef.current !== null) {
@@ -123,6 +126,7 @@ export function usePageMenu(): void {
       }
       pendingRef.current = target
       openRef.current = true
+      claim.hold()
       await emit(PAGE_MENU_OPEN_EVENT, target).catch(() => undefined)
 
       // Safety net for a surface that fails to draw.
@@ -131,7 +135,7 @@ export function usePageMenu(): void {
         if (openRef.current && ackRef.current < seq) void dismiss()
       }, ACK_GRACE_MS)
     },
-    [dismiss],
+    [dismiss, claim],
   )
 
   const open = useCallback(

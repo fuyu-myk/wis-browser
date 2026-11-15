@@ -10,6 +10,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { commands } from '@/bindings/commands'
 import type { AccentColor, TabFolderId, WorkspaceId } from '@/bindings/types'
 import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
+import { claimMenu } from '@/lib/menuGate'
 
 export interface IslandMenuTarget {
   workspaceId: WorkspaceId
@@ -85,6 +86,7 @@ export function useIslandMenu(): {
     }
     window.addEventListener('pointerdown', onPointerDown)
     document.addEventListener('keydown', onKey)
+    const release = claimMenu(dismiss)
     let unlisten: UnlistenFn | null = null
     let cancelled = false
     void listen(PANE_FOCUS_EVENT, () => dismiss()).then((fn) => {
@@ -94,6 +96,7 @@ export function useIslandMenu(): {
     return () => {
       cancelled = true
       unlisten?.()
+      release()
       window.removeEventListener('pointerdown', onPointerDown)
       document.removeEventListener('keydown', onKey)
     }

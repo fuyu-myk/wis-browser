@@ -5,6 +5,7 @@ import { commands } from '@/bindings/commands'
 import type { Widget, WidgetId } from '@/bindings/types'
 import { useBrowserState } from '@/hooks/useBrowserState'
 import { useOverlay } from '@/hooks/useOverlay'
+import { useExclusiveMenu } from '@/hooks/useMenuGate'
 import {
   DEFAULT_PANEL_LIMIT,
   countOpening,
@@ -321,6 +322,7 @@ export function useWidgetPanel(): {
     hideGrip()
     hideOne(visible)
   }, [cancelPanelAnim, privateWorkspace, destroyOne, hideGrip, hideOne])
+  useExclusiveMenu(activeWidgetId !== null, dismiss)
 
   /**
    * Evict least-recently-used hidden panels until at most `target` remain.

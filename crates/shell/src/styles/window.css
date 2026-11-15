@@ -6549,6 +6549,8 @@ body.motion-off .kb-wpanel-backdrop { animation-duration: 0s !important; }
 }
 .kb-ws-item:hover,
 .kb-ws-picker-edit:hover { background: var(--overlay); }
+.kb-ws-strip > .kb-ws-item:first-of-type { margin-left: auto; }
+.kb-ws-strip > .kb-ws-item:last-of-type { margin-right: auto; }
 .kb-ws-picker-edit svg { width: 14px; height: 14px; }
 .kb-ws-picker-arrow {
   flex: none;
@@ -6623,13 +6625,13 @@ body.motion-off .kb-wpanel-backdrop { animation-duration: 0s !important; }
 }
 .kb-ws-pop.is-in { animation: kb-drop-in var(--dur-med) var(--ease-standard); }
 .glass-menus .kb-ws-pop {
-  background: rgba(255,255,255,0.72);
+  background: rgba(255,255,255,0.85);
   border-color: rgba(255,255,255,0.30);
   -webkit-backdrop-filter: blur(calc(28px * var(--glass-scale))) saturate(180%);
   backdrop-filter: blur(calc(28px * var(--glass-scale))) saturate(180%);
 }
 [data-mode="dark"].glass-menus .kb-ws-pop {
-  background: rgba(28,28,34,0.72);
+  background: rgba(28,28,34,0.85);
   border-color: rgba(255,255,255,0.08);
 }
 .kb-ws-pop-head {
@@ -6894,13 +6896,13 @@ body.motion-off .kb-wpanel-backdrop { animation-duration: 0s !important; }
   max-width: 232px;
 }
 .glass-menus .kb-ws-editpop {
-  background: rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.85);
   border-color: rgba(255, 255, 255, 0.30);
   -webkit-backdrop-filter: blur(calc(28px * var(--glass-scale))) saturate(180%);
   backdrop-filter: blur(calc(28px * var(--glass-scale))) saturate(180%);
 }
 [data-mode="dark"].glass-menus .kb-ws-editpop {
-  background: rgba(38, 38, 46, 0.72);
+  background: rgba(38, 38, 46, 0.85);
   border-color: rgba(255, 255, 255, 0.10);
 }
 .kb-ws-swatches {
@@ -7842,6 +7844,9 @@ body.motion-off .kb-wpanel-backdrop { animation-duration: 0s !important; }
    color). Emoji render at natural colours with no circle behind. */
 .kb-ws-dot.has-icon,
 .kb-ws-dot-btn.has-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   background: transparent !important;
   border-radius: 0;
   color: var(--accent, var(--primary-500));

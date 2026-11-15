@@ -8,6 +8,7 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { useQueryClient } from '@tanstack/react-query'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 
 import { commands } from '@/bindings/commands'
 import type { BrowserState, Workspace } from '@/bindings/types'
@@ -21,6 +22,7 @@ import { ChevronLeftIcon, ChevronRightIcon, PencilIcon, PlusIcon } from '@/lib/i
 import { SlidingMark } from '@/components/SlidingMark'
 import { WisMark } from '@/components/WisMark'
 import { BROWSER_STATE_KEY } from '@/hooks/useBrowserState'
+import { useExclusiveMenu } from '@/hooks/useMenuGate'
 import { renderIconRef } from '@/features/workspaces/lib/iconGlyphs'
 import { isPrivate, linkableContainers } from '@/features/workspaces/lib/containers'
 import { pageStep, revealDelta, stripEdges } from '@/features/workspaces/lib/strip'
@@ -42,6 +44,7 @@ const ADD_WIDTH = 190
 const FALLBACK_STEP = 30
 /** The strip's edge fade (`--strip-fade`); an icon under it counts as hidden. */
 const STRIP_FADE = 12
+const PANE_FOCUS_EVENT = 'wis-pane-focus'
 
 /**
  * The workspace picker: an edit button, then every workspace's icon on a
@@ -73,6 +76,8 @@ export function WorkspacePicker({ state, onOpenChange }: WorkspacePickerProps) {
     onOpenChange?.(menu !== null)
   }, [menu, onOpenChange])
 
+  useExclusiveMenu(menu !== null, () => setMenu(null))
+
   useEffect(() => {
     if (pendingRenameWorkspaceId) setMenu('edit')
   }, [pendingRenameWorkspaceId])
@@ -93,7 +98,17 @@ export function WorkspacePicker({ state, onOpenChange }: WorkspacePickerProps) {
       setMenu(null)
     }
     document.addEventListener('mousedown', onDown)
-    return () => document.removeEventListener('mousedown', onDown)
+    let unlisten: UnlistenFn | null = null
+    let cancelled = false
+    void listen(PANE_FOCUS_EVENT, () => setMenu(null)).then((fn) => {
+      if (cancelled) fn()
+      else unlisten = fn
+    })
+    return () => {
+      cancelled = true
+      unlisten?.()
+      document.removeEventListener('mousedown', onDown)
+    }
   }, [menu, popEl])
 
   useEffect(() => {

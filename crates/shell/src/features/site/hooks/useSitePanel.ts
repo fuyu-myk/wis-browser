@@ -22,6 +22,7 @@ import {
   type SitePanelPayload,
 } from '@/features/site/lib/sitePanel'
 import { listenInWindow } from '@/lib/windowEvents'
+import { claimMenu } from '@/lib/menuGate'
 
 const OVERLAY = 'site'
 const PANE_FOCUS_EVENT = 'wis-pane-focus'
@@ -103,6 +104,7 @@ export function useSitePanel(buttonRef: RefObject<HTMLElement>, shown: Tab | nul
     }
     window.addEventListener('pointerdown', onPointerDown)
     document.addEventListener('keydown', onKey)
+    const release = claimMenu(dismiss)
     let unlisten: UnlistenFn | null = null
     let cancelled = false
     void listen(PANE_FOCUS_EVENT, () => dismiss()).then((fn) => {
@@ -112,6 +114,7 @@ export function useSitePanel(buttonRef: RefObject<HTMLElement>, shown: Tab | nul
     return () => {
       cancelled = true
       unlisten?.()
+      release()
       window.removeEventListener('pointerdown', onPointerDown)
       document.removeEventListener('keydown', onKey)
     }

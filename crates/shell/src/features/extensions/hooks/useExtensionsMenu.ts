@@ -23,6 +23,7 @@ import {
   type Box,
 } from '@/features/extensions/lib/extensionsMenu'
 import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
+import { claimMenu } from '@/lib/menuGate'
 
 export type ExtensionsMenuPayload =
   | {
@@ -166,6 +167,7 @@ export function useExtensionsMenu(
     }
     window.addEventListener('pointerdown', onPointerDown)
     document.addEventListener('keydown', onKey)
+    const release = claimMenu(dismiss)
     let unlisten: UnlistenFn | null = null
     let cancelled = false
     void listen(PANE_FOCUS_EVENT, () => dismiss()).then((fn) => {
@@ -175,6 +177,7 @@ export function useExtensionsMenu(
     return () => {
       cancelled = true
       unlisten?.()
+      release()
       window.removeEventListener('pointerdown', onPointerDown)
       document.removeEventListener('keydown', onKey)
     }

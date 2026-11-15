@@ -13,6 +13,7 @@ import type { UnlistenFn } from '@tauri-apps/api/event'
 
 import { commands } from '@/bindings/commands'
 import { useOverlay } from '@/hooks/useOverlay'
+import { useMenuClaim } from '@/hooks/useMenuGate'
 import { COMMAND_PALETTE_OPEN_EVENT } from '@/features/keyboard/useKeyActions'
 import { watchLayout } from '@/lib/layoutWatch'
 import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
@@ -48,11 +49,7 @@ export function useCommandPaletteOverlay(): void {
     await emitInWindow(PALETTE_FOCUS_EVENT).catch(() => undefined)
   }, [overlay])
 
-  const toggle = useCallback(() => {
-    if (!openRef.current) {
-      void open()
-      return
-    }
+  const close = useCallback(() => {
     void emitInWindow(PALETTE_CLOSE_EVENT).catch(() => undefined)
     window.clearTimeout(fallbackRef.current)
     fallbackRef.current = window.setTimeout(() => {
@@ -60,7 +57,23 @@ export function useCommandPaletteOverlay(): void {
       openRef.current = false
       void overlay.hide().catch(() => undefined)
     }, CLOSE_FALLBACK_MS)
-  }, [open, overlay])
+  }, [overlay])
+
+  const opening = useRef<Promise<void>>(Promise.resolve())
+  const claim = useMenuClaim(() => {
+    void opening.current.then(() => {
+      if (openRef.current) close()
+    })
+  })
+
+  const toggle = useCallback(() => {
+    if (!openRef.current) {
+      claim.hold()
+      opening.current = open().catch(() => undefined)
+      return
+    }
+    close()
+  }, [open, close, claim])
 
   useEffect(() => {
     void commands.ensureOverlay('palette').catch(() => undefined)
@@ -86,6 +99,7 @@ export function useCommandPaletteOverlay(): void {
     void listenInWindow(PALETTE_CLOSED_EVENT, () => {
       openRef.current = false
       window.clearTimeout(fallbackRef.current)
+      claim.drop()
     }).then((fn) => {
       if (cancelled) fn()
       else unlisten = fn
@@ -95,5 +109,5 @@ export function useCommandPaletteOverlay(): void {
       unlisten?.()
       window.clearTimeout(fallbackRef.current)
     }
-  }, [])
+  }, [claim])
 }

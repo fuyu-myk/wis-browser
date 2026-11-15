@@ -11,6 +11,7 @@ import { useCallback, useEffect, useRef } from 'react'
 import { emit, type UnlistenFn } from '@tauri-apps/api/event'
 
 import { useOverlay } from '@/hooks/useOverlay'
+import { useMenuClaim } from '@/hooks/useMenuGate'
 import { DOWNLOADS_CLOSED_EVENT, DOWNLOADS_OPEN_EVENT, DOWNLOADS_SHOWN_EVENT } from '@/features/downloads/downloads'
 import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
@@ -39,14 +40,22 @@ export function useDownloadsOverlay(): void {
     await overlay.hide()
   }, [overlay])
 
+  const claim = useMenuClaim(() => {
+    if (openRef.current) void close()
+  })
+
   useEffect(() => {
     const handler = () => {
-      if (openRef.current) void close()
-      else void open()
+      if (openRef.current) {
+        void close()
+        return
+      }
+      claim.hold()
+      void open()
     }
     window.addEventListener(DOWNLOADS_OPEN_EVENT, handler)
     return () => window.removeEventListener(DOWNLOADS_OPEN_EVENT, handler)
-  }, [open, close])
+  }, [open, close, claim])
 
   useEffect(() => {
     const onResize = () => {
@@ -61,6 +70,7 @@ export function useDownloadsOverlay(): void {
     let cancelled = false
     void listenInWindow(DOWNLOADS_CLOSED_EVENT, () => {
       openRef.current = false
+      claim.drop()
     }).then((fn) => {
       if (cancelled) fn()
       else unlisten = fn
@@ -69,5 +79,5 @@ export function useDownloadsOverlay(): void {
       cancelled = true
       unlisten?.()
     }
-  }, [])
+  }, [claim])
 }
