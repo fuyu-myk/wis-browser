@@ -1524,10 +1524,6 @@ body:not(.glass-chrome) .kb-content { box-shadow: var(--shadow-soft), 0 0 0 100v
 .kb-window.collapsible .kb-side:not(.is-expanded) .kb-traffic { display: none; }
 .kb-window.collapsible .kb-side.is-expanded .kb-traffic { display: none; }
 
-.kb-window.collapsible .kb-side:not(.is-expanded) .group-label {
-  visibility: hidden;
-}
-
 /* Collapsed sidebar / slim rail: swap the favicon grid for a single glyph. */
 .kb-window.collapsible .kb-side:not(.is-expanded) .kb-pinned-grid { display: none; }
 .kb-window.collapsible .kb-side:not(.is-expanded) .kb-pinned-glyph { display: inline-flex; }
@@ -1674,16 +1670,106 @@ body:not(.glass-chrome) .kb-content { box-shadow: var(--shadow-soft), 0 0 0 100v
 .kb-tabs::-webkit-scrollbar {
   display: none;
 }
-.kb-tabs .group-label {
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--text-secondary);
-  padding: 10px 10px 4px;
+.kb-tabs-head {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-bottom: -6px;
 }
-
-[data-mode="dark"].glass-tabs .kb-tabs .group-label { color: rgba(255,255,255,0.78); }
+/* Edge blur. */
+.kb-edge-blur {
+  --edge-blur: 24px;
+  position: sticky;
+  z-index: 3;
+  flex: none;
+  pointer-events: none;
+  visibility: hidden;
+  transition: visibility var(--dur-fast);
+}
+.kb-edge-blur > i {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity var(--dur-fast);
+  -webkit-backdrop-filter: blur(var(--blur));
+  backdrop-filter: blur(var(--blur));
+  -webkit-mask-image: linear-gradient(var(--toward-edge), var(--slice));
+  mask-image: linear-gradient(var(--toward-edge), var(--slice));
+}
+.kb-edge-blur > i:nth-child(1) {
+  --blur: 0.5px;
+  --slice: transparent 0%, #000 20%, #000 40%, transparent 60%;
+}
+.kb-edge-blur > i:nth-child(2) {
+  --blur: 1px;
+  --slice: transparent 20%, #000 40%, #000 60%, transparent 80%;
+}
+.kb-edge-blur > i:nth-child(3) {
+  --blur: 2px;
+  --slice: transparent 40%, #000 60%, #000 80%, transparent 100%;
+}
+.kb-edge-blur > i:nth-child(4) {
+  --blur: 4px;
+  --slice: transparent 60%, #000 80%;
+}
+[data-cut-start] > .kb-edge-blur.is-start,
+[data-cut-end] > .kb-edge-blur.is-end {
+  visibility: visible;
+}
+[data-cut-start] > .kb-edge-blur.is-start > i,
+[data-cut-end] > .kb-edge-blur.is-end > i {
+  opacity: 1;
+}
+.kb-tabs:is([data-cut-start], [data-cut-end]) {
+  --edge-fade: linear-gradient(
+    to bottom,
+    transparent,
+    #000 var(--cut-start),
+    #000 calc(100% - var(--cut-end)),
+    transparent
+  );
+}
+.h-strip-run:is([data-cut-start], [data-cut-end]) {
+  --edge-fade: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--cut-start),
+    #000 calc(100% - var(--cut-end)),
+    transparent
+  );
+}
+:is(.kb-tabs, .h-strip-run):is([data-cut-start], [data-cut-end]) {
+  -webkit-mask-image: var(--edge-fade);
+  mask-image: var(--edge-fade);
+}
+.kb-tabs > .kb-edge-blur {
+  height: var(--edge-blur);
+}
+.kb-tabs > .kb-edge-blur.is-start {
+  --toward-edge: to top;
+  top: -4px;
+  margin-bottom: calc(-1px - var(--edge-blur));
+}
+.kb-tabs > .kb-edge-blur.is-end {
+  --toward-edge: to bottom;
+  bottom: -4px;
+  margin-top: calc(-1px - var(--edge-blur));
+}
+.h-strip-run > .kb-edge-blur {
+  align-self: stretch;
+  width: var(--edge-blur);
+}
+.h-strip-run > .kb-edge-blur.is-start {
+  --toward-edge: to left;
+  left: -2px;
+  margin-right: calc(-1 * (var(--edge-blur) + var(--strip-gap)));
+}
+.h-strip-run > .kb-edge-blur.is-end {
+  --toward-edge: to right;
+  right: -2px;
+  margin-left: calc(-1 * (var(--edge-blur) + var(--strip-gap)));
+}
 
 /* ─── pinned-tab quick-access strip (docked under the workspace pill) ── */
 .kb-pinned { padding: 0 4px; }
@@ -1876,7 +1962,7 @@ body:not(.glass-chrome) .kb-content { box-shadow: var(--shadow-soft), 0 0 0 100v
 .kb-tab .close:hover { background: var(--overlay); color: var(--text-primary); }
 .kb-tab .close svg { width: 12px; height: 12px; }
 
-/* ─── + New tab row (inside the sidebar TabList, below the heading) ─ */
+/* ─── + New tab row (above the sidebar TabList) ─ */
 .kb-newtab-row {
   display: flex;
   align-items: center;
@@ -8135,8 +8221,7 @@ body.motion-off *::after {
   to { transform: scale(1); opacity: 1; }
 }
 
-/* Tab spawn/close: new rows grow in with elasticity, closing rows collapse
-   with the exit curve while siblings take the space. */
+/* Tab spawn: new rows grow in with elasticity. */
 @keyframes kb-tab-in {
   from { max-height: calc(40px * (1 - var(--motion-move))); opacity: 0; transform: scaleY(calc(1 - 0.3 * var(--motion-move))); }
   to { max-height: 40px; opacity: 1; transform: scaleY(1); }
@@ -8146,12 +8231,8 @@ body.motion-off *::after {
   transform-origin: top;
   overflow: hidden;
 }
-@keyframes kb-tab-out {
-  from { max-height: 40px; opacity: 1; }
-  to { max-height: calc(40px * (1 - var(--motion-move))); opacity: 0; }
-}
 .kb-tab.is-closing {
-  animation: kb-tab-out 180ms var(--ease-exit) forwards;
+  animation: none;
   overflow: hidden;
   pointer-events: none;
 }

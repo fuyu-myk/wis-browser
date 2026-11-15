@@ -41,6 +41,36 @@ export interface FolderGroup {
   members: Tab[]
 }
 
+/**
+ * The expanded islands to collapse so `folderId` can open within `max` (0 is
+ * no limit), least recently expanded first. Empty islands take no slot.
+ */
+export function islandsToCollapse(
+  groups: readonly FolderGroup[],
+  folderId: TabFolderId,
+  recency: readonly TabFolderId[],
+  max: number,
+): TabFolderId[] {
+  const holdsTabs = (g: FolderGroup) => g.members.length > 0
+  const opening = groups.find((g) => g.folder.id === folderId)
+  if (max <= 0 || (opening !== undefined && !holdsTabs(opening))) return []
+  const expanded = groups
+    .filter((g) => !g.folder.collapsed && g.folder.id !== folderId && holdsTabs(g))
+    .map((g) => g.folder.id)
+  const byAge = [
+    ...expanded.filter((id) => !recency.includes(id)),
+    ...recency.filter((id) => expanded.includes(id)),
+  ]
+  return byAge.slice(0, Math.max(0, expanded.length + 1 - max))
+}
+
+/** One island per folder in position order, empty ones included. */
+export function folderGroupsOf(folders: readonly TabFolder[], tabs: readonly Tab[]): FolderGroup[] {
+  return [...folders]
+    .sort((a, b) => a.position - b.position)
+    .map((folder) => ({ folder, members: tabs.filter((t) => t.folder_id === folder.id) }))
+}
+
 /* Chip label measurement (cached): the name chip fits its text up to a cap
    instead of truncating at the fixed minimum while the strip sits empty. */
 let chipMeasureCtx: CanvasRenderingContext2D | null = null

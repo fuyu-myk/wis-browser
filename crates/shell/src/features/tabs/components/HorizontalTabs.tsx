@@ -22,6 +22,7 @@ import {
   PIN_CIRCLE_W,
   chipWidthFor,
   computeStripSizing,
+  folderGroupsOf,
   type FolderGroup,
 } from '@/features/tabs/lib/tabStripLayout'
 import type {
@@ -40,6 +41,8 @@ import { renderIconRef } from '@/features/workspaces/lib/iconGlyphs'
 import { XIcon } from '@/lib/icons'
 import { tabDisplayName } from '@/lib/url'
 import { BROWSER_STATE_KEY } from '@/hooks/useBrowserState'
+import { useScrollEdges } from '@/hooks/useScrollEdges'
+import { EdgeBlur } from '@/components/EdgeBlur'
 import { partOffset, runPendingGlide } from '@/features/tabs/lib/tabMotion'
 import { useWorkspaceSlide } from '@/features/tabs/hooks/useWorkspaceSlide'
 import { useTabStripDrag } from '@/features/tabs/hooks/useTabStripDrag'
@@ -186,10 +189,9 @@ export function HorizontalTabs({
   const stripTabs = displayTabs.filter((t) => !pinnedSet.has(t.id))
 
   // Sections: folders (islands) grouped together, then loose tabs.
-  const folderGroups: FolderGroup[] = [...folders]
-    .sort((a, b) => a.position - b.position)
-    .map((folder) => ({ folder, members: stripTabs.filter((t) => t.folder_id === folder.id) }))
-    .filter((g) => g.members.length > 0)
+  const folderGroups = folderGroupsOf(folders, stripTabs)
+  const [runEl, setRunEl] = useState<HTMLDivElement | null>(null)
+  useScrollEdges(runEl, 'x')
   const looseTabs = stripTabs.filter((t) => t.folder_id == null)
   const looseIds = new Set(looseTabs.map((t) => t.id))
   const moveTab = (tab: Tab, delta: -1 | 1) => {
@@ -665,8 +667,10 @@ export function HorizontalTabs({
     railSide === 'right' ? [...looseEls, ...folderEls] : [...folderEls, ...looseEls]
   const stripRun =
     runEls.length > 0 ? (
-      <div className="h-strip-run" key="strip-run">
+      <div className="h-strip-run" key="strip-run" ref={setRunEl}>
+        <EdgeBlur edge="start" />
         {runEls}
+        <EdgeBlur edge="end" />
       </div>
     ) : null
   // Rail-side ordering: pinned sits nearest the rail.

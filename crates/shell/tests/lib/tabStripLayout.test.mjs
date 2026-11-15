@@ -24,6 +24,8 @@ import {
   chipWidthFor,
   computeSizing,
   computeStripSizing,
+  folderGroupsOf,
+  islandsToCollapse,
   moveInList,
 } from '../../src/features/tabs/lib/tabStripLayout.ts'
 
@@ -287,5 +289,77 @@ describe('moving within a list', () => {
     const order = ['a', 'b', 'c']
     moveInList(order, 'a', 3)
     assert.deepEqual(order, ['a', 'b', 'c'])
+  })
+})
+
+describe('folder islands', () => {
+  const folder = (id, position) => ({ id, position })
+  const tab = (id, folder_id) => ({ id, folder_id })
+
+  test('islands follow folder position, each with its own tabs in strip order', () => {
+    const groups = folderGroupsOf(
+      [folder('f2', 1), folder('f1', 0)],
+      [tab('a', 'f2'), tab('b', null), tab('c', 'f1'), tab('d', 'f2')],
+    )
+    assert.deepEqual(
+      groups.map((g) => [g.folder.id, g.members.map((t) => t.id)]),
+      [
+        ['f1', ['c']],
+        ['f2', ['a', 'd']],
+      ],
+    )
+  })
+
+  test('an empty folder still has its island, as it has its row in the sidebar', () => {
+    const groups = folderGroupsOf([folder('f1', 0), folder('f2', 1)], [tab('a', 'f2')])
+    assert.deepEqual(
+      groups.map((g) => [g.folder.id, g.members.length]),
+      [
+        ['f1', 0],
+        ['f2', 1],
+      ],
+    )
+  })
+
+  test('the folder list is left untouched', () => {
+    const folders = [folder('f2', 1), folder('f1', 0)]
+    folderGroupsOf(folders, [])
+    assert.deepEqual(
+      folders.map((f) => f.id),
+      ['f2', 'f1'],
+    )
+  })
+})
+
+describe('the island accordion', () => {
+  const group = (id, collapsed, members = 1) => ({
+    folder: { id, collapsed },
+    members: Array.from({ length: members }, (_, i) => ({ id: `${id}-${i}` })),
+  })
+
+  test('opening past the limit collapses the least recently expanded island', () => {
+    const groups = [group('a', false), group('b', false), group('c', true)]
+    assert.deepEqual(islandsToCollapse(groups, 'c', ['b', 'a'], 2), ['b'])
+  })
+
+  test('islands missing from the recency list count as oldest', () => {
+    const groups = [group('a', false), group('b', false), group('c', true)]
+    assert.deepEqual(islandsToCollapse(groups, 'c', ['a'], 2), ['b'])
+  })
+
+  test('no limit collapses nothing', () => {
+    const groups = [group('a', false), group('b', false), group('c', true)]
+    assert.deepEqual(islandsToCollapse(groups, 'c', [], 0), [])
+  })
+
+  test('an empty expanded island takes no slot, so it never pushes out one with tabs', () => {
+    const groups = [group('a', false, 0), group('b', false), group('c', true)]
+    assert.deepEqual(islandsToCollapse(groups, 'c', ['a', 'b'], 2), [])
+    assert.deepEqual(islandsToCollapse(groups, 'c', ['a', 'b'], 1), ['b'])
+  })
+
+  test('opening an empty island collapses nothing', () => {
+    const groups = [group('a', false), group('b', true, 0)]
+    assert.deepEqual(islandsToCollapse(groups, 'b', ['a'], 1), [])
   })
 })

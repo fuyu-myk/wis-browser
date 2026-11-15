@@ -3,7 +3,11 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { commands } from '@/bindings/commands'
 import type { BrowserState, TabFolderId, WorkspaceId } from '@/bindings/types'
-import { ISLAND_EXIT_MS, type FolderGroup } from '@/features/tabs/lib/tabStripLayout'
+import {
+  ISLAND_EXIT_MS,
+  islandsToCollapse,
+  type FolderGroup,
+} from '@/features/tabs/lib/tabStripLayout'
 import { BROWSER_STATE_KEY } from '@/hooks/useBrowserState'
 
 interface IslandAccordionArgs {
@@ -98,16 +102,7 @@ export function useIslandAccordion({
       return
     }
     const recOrder = expandRecencyRef.current?.order ?? []
-    const expandedIds = folderGroups
-      .filter((g) => !g.folder.collapsed && g.folder.id !== folderId)
-      .map((g) => g.folder.id)
-    // Oldest first; islands missing from the recency list count as oldest.
-    const byAge = [
-      ...expandedIds.filter((id) => !recOrder.includes(id)),
-      ...recOrder.filter((id) => expandedIds.includes(id)),
-    ]
-    const over = maxExpandedFolders > 0 ? expandedIds.length + 1 - maxExpandedFolders : 0
-    const victims = byAge.slice(0, Math.max(0, over))
+    const victims = islandsToCollapse(folderGroups, folderId, recOrder, maxExpandedFolders)
     for (const extra of victims.slice(1)) collapse(extra, true)
     if (victims.length > 0) {
       const victim = victims[0]

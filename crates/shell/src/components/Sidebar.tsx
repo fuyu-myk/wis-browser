@@ -9,6 +9,7 @@ import { Brand } from '@/components/Brand'
 import { DownloadsButton } from '@/features/downloads/DownloadsButton'
 import { PinnedTabs } from '@/features/tabs/components/PinnedTabs'
 import { TabList } from '@/features/tabs/components/TabList'
+import { TabListHead } from '@/features/tabs/components/TabListHead'
 import { VpnToggle } from '@/features/network/VpnToggle'
 import { WidgetDock } from '@/features/widgets/WidgetDock'
 import { WorkspacePicker } from '@/features/workspaces/components/WorkspacePicker'
@@ -165,6 +166,10 @@ export function Sidebar({
           onMenuOpenChange={setTabMenuOpen}
         />
       )}
+      <TabListHead
+        workspaceId={activeWorkspace?.id ?? null}
+        folderCount={activeWorkspace?.tab_folders.length ?? 0}
+      />
       <TabList
         workspaceId={activeWorkspace?.id ?? ('' as never)}
         tabs={tabs}

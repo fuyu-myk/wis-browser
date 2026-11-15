@@ -14,17 +14,15 @@ import { clearAfterClick } from '@/features/tabs/lib/dragFlag'
 import { closeTabAnimated, onTabClosing, TAB_EXIT_MS } from '@/features/tabs/lib/tabClose'
 import { closeReturnTarget, noteTabClosed, recentTabs } from '@/features/tabs/lib/tabMru'
 import type {
-  BrowserState,
   TabFolder,
   TabFolderId,
   TabId,
   WorkspaceId,
   Tab,
 } from '@/bindings/types'
-import { FOLDER_ACCENTS } from '@/lib/accents'
 import { cx } from '@/lib/cx'
-import { FolderPlusIcon, PlusIcon, XIcon } from '@/lib/icons'
-import { resolveNewTabUrl, tabDisplayName } from '@/lib/url'
+import { XIcon } from '@/lib/icons'
+import { tabDisplayName } from '@/lib/url'
 import {
   partOffset,
   patchFolderOrder,
@@ -34,7 +32,10 @@ import {
   type PendingGlide,
 } from '@/features/tabs/lib/tabMotion'
 import { useWorkspaceSlide } from '@/features/tabs/hooks/useWorkspaceSlide'
+import { useRowFold } from '@/features/tabs/hooks/useRowFold'
 import { BROWSER_STATE_KEY } from '@/hooks/useBrowserState'
+import { useScrollEdges } from '@/hooks/useScrollEdges'
+import { EdgeBlur } from '@/components/EdgeBlur'
 import {
   useTabSplit,
   tabDropTarget,
@@ -130,9 +131,18 @@ export function TabList({
     knownIdsRef.current = currentIds
   })
   const [closingIds, setClosingIds] = useState<ReadonlySet<TabId>>(new Set())
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  const [listEl, setListEl] = useState<HTMLDivElement | null>(null)
+  const setRoot = useCallback((el: HTMLDivElement | null) => {
+    rootRef.current = el
+    setListEl(el)
+  }, [])
+  useScrollEdges(listEl, 'y')
+  const { fold, riseAbove } = useRowFold(rootRef, closingIds)
   useEffect(
     () =>
       onTabClosing((id) => {
+        fold(id)
         setClosingIds((prev) => new Set(prev).add(id))
         window.setTimeout(() => {
           setClosingIds((prev) => {
@@ -142,7 +152,7 @@ export function TabList({
           })
         }, TAB_EXIT_MS + 400)
       }),
-    [],
+    [fold],
   )
   const tabAudio = useTabAudio()
   const setActive = useMutation({
@@ -154,17 +164,6 @@ export function TabList({
       const returnTo = closeReturnTarget(id)
       noteTabClosed(id)
       return commands.closeTab(id, returnTo, recentTabs())
-    },
-    onSuccess: invalidate,
-  })
-  const createTab = useMutation({
-    // The explicit "+ New tab" button always makes a loose, top-level tab; only
-    // Cmd+T and link/bookmark opens honour the selected folder. Read settings
-    // from the cache at click time so the button honours the new-tab target
-    // (homepage vs launchpad) without subscribing the strip to re-renders.
-    mutationFn: () => {
-      const settings = qc.getQueryData<BrowserState>([...BROWSER_STATE_KEY])?.settings
-      return commands.createLooseTab(workspaceId, resolveNewTabUrl(settings))
     },
     onSuccess: invalidate,
   })
@@ -181,15 +180,6 @@ export function TabList({
     onMutate: (args) => patchTabFolder(qc, args.tabId, args.folderId),
     onSuccess: invalidate,
   })
-  const createFolder = useMutation({
-    mutationFn: () =>
-      commands.createTabFolder(
-        workspaceId,
-        'New folder',
-        FOLDER_ACCENTS[folders.length % FOLDER_ACCENTS.length],
-      ),
-    onSuccess: invalidate,
-  })
   const reorderFolders = useMutation({
     mutationFn: (order: TabFolderId[]) => commands.reorderTabFolders(workspaceId, order),
     onMutate: (order) => patchFolderOrder(qc, workspaceId, order),
@@ -203,7 +193,6 @@ export function TabList({
 
   const discardedTabs = useDiscardedTabs()
   const looseRef = useRef<HTMLDivElement>(null)
-  const rootRef = useRef<HTMLDivElement>(null)
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null)
   // `undefined` while not over a folder zone; a folder id, or `null` for the
   // "loose" zone. Read at drop time (refs don't go stale like state can).
@@ -292,10 +281,11 @@ export function TabList({
     const rootRect = root.getBoundingClientRect()
     const r = el.getBoundingClientRect()
     // The bar is absolutely positioned inside the scrolling list, so its
-    // `top` is in content coordinates: add the scroll offset.
-    const next = r.top - rootRect.top + root.scrollTop + r.height / 2 - 9
+    // `top` is in content coordinates: add the scroll offset. It aims where
+    // the row settles once closing rows above it have folded.
+    const next = r.top - rootRect.top + root.scrollTop + r.height / 2 - 9 - riseAbove(el)
     setBarTop((prev) => (prev !== null && Math.abs(prev - next) < 0.5 ? prev : next))
-  }, [activeTabId])
+  }, [activeTabId, riseAbove])
   useLayoutEffect(() => {
     measureBar()
   })
@@ -658,32 +648,11 @@ export function TabList({
   return (
     <div
       className="kb-tabs"
-      ref={rootRef}
+      ref={setRoot}
       data-tab-strip
       onKeyDown={(e) => moveFocusByArrow(e, e.currentTarget, TAB_STRIP_ITEMS, 'vertical')}
     >
-      <div className="group-label" aria-hidden>
-        tabs
-      </div>
-      <button
-        type="button"
-        className="kb-newtab-row"
-        onClick={() => createTab.mutate()}
-        disabled={!workspaceId || createTab.isPending}
-      >
-        <PlusIcon />
-        <span>New tab</span>
-      </button>
-      <button
-        type="button"
-        className="kb-newfolder-row"
-        onClick={() => createFolder.mutate()}
-        disabled={!workspaceId || createFolder.isPending}
-      >
-        <FolderPlusIcon />
-        <span>New folder</span>
-      </button>
-
+      <EdgeBlur edge="start" />
       <div className="kb-tabtree" role="tree" aria-label="Tabs">
         {sortedFolders.map((folder, idx) => {
           const members = membersOf(folder.id)
@@ -759,6 +728,7 @@ export function TabList({
           )}
         </div>
       </div>
+      <EdgeBlur edge="end" />
       {barTop !== null && (
         <span
           key={workspaceId}
