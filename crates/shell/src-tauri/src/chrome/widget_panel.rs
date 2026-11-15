@@ -39,7 +39,7 @@ const WPANEL_NAV_EVENT: &str = "wis-wpanel-nav";
 
 /// Delay before a freshly-created (about:blank) panel loads its real page, so
 /// the heavy first paint lands after the entrance slide. Matches the chrome's
-/// `PANEL_ANIM_MS` (useWidgetPanel.ts).
+/// `PANEL_ANIM_MS` (features/widgets/panelGeometry.ts).
 const WIDGET_ENTRANCE_MS: u64 = 220;
 
 #[derive(Clone, Serialize)]

@@ -11,12 +11,14 @@ import {
   WIDGET_CATALOG,
   WIDGET_GROUPS,
   catalogEntry,
+  countOpening,
   customWidgetUrlProblem,
   dockSignature,
   effectiveWidgetUrl,
   makeCustomWidget,
   makeWidget,
   normalizeCustomWidgetUrl,
+  panelsGone,
   placeWidget,
   widgetCategory,
 } from '../../src/features/widgets/widgets.ts'
@@ -240,5 +242,37 @@ describe('placing a dragged widget', () => {
     const inCustom = dockSignature([widget('c', 'custom')])
     const inAi = dockSignature([widget('c', 'custom', { group: 'ai' })])
     assert.notEqual(inCustom, inAi)
+  })
+})
+
+describe('panelsGone', () => {
+  test('a panel the engine no longer lists is gone', () => {
+    assert.deepEqual(panelsGone(['a', 'b'], new Set(['a']), new Set()), ['b'])
+  })
+
+  test('a panel still opening is never gone, even when the list misses it', () => {
+    assert.deepEqual(panelsGone(['a', 'b', 'c'], new Set(['a']), new Set(['b', 'c'])), [])
+  })
+
+  test('every listed panel stays', () => {
+    assert.deepEqual(panelsGone(['a', 'b'], new Set(['a', 'b', 'x']), new Set()), [])
+  })
+})
+
+describe('countOpening', () => {
+  test('a widget stays opening until its last queued sequence settles', () => {
+    const opening = new Map()
+    countOpening(opening, 'a', 1)
+    countOpening(opening, 'a', 1)
+    countOpening(opening, 'a', -1)
+    assert.deepEqual([...opening.keys()], ['a'])
+    countOpening(opening, 'a', -1)
+    assert.deepEqual([...opening.keys()], [])
+  })
+
+  test('settling a widget that was never counted leaves nothing behind', () => {
+    const opening = new Map()
+    countOpening(opening, 'a', -1)
+    assert.equal(opening.size, 0)
   })
 })

@@ -5,7 +5,22 @@ import { commands } from '@/bindings/commands'
 import type { Widget, WidgetId } from '@/bindings/types'
 import { useBrowserState } from '@/hooks/useBrowserState'
 import { useOverlay } from '@/hooks/useOverlay'
-import { DEFAULT_PANEL_LIMIT, effectiveWidgetUrl } from '@/features/widgets/widgets'
+import {
+  DEFAULT_PANEL_LIMIT,
+  countOpening,
+  effectiveWidgetUrl,
+  panelsGone,
+} from '@/features/widgets/widgets'
+import {
+  HEADER_HEIGHT,
+  PANEL_ANIM_MS,
+  WIDTH_STORAGE_KEY,
+  clampWidth,
+  computeGeometry,
+  panelSlideDistance,
+  storedWidth,
+  type Rect,
+} from '@/features/widgets/panelGeometry'
 import {
   WPANEL_MUTE_EVENT,
   WPANEL_NAV_EVENT,
@@ -25,72 +40,6 @@ const PANE_FOCUS_EVENT = 'wis-pane-focus'
 /** Native event fired when a widget panel webview is created or destroyed
  *  (including external closes like Settings "Close all"). */
 const WIDGET_PANELS_CHANGED_EVENT = 'widget-panels-changed'
-
-const MIN_PANEL_WIDTH = 300
-const MAX_PANEL_WIDTH = 680
-const WIDTH_STORAGE_KEY = 'wis-widget-panel-width'
-/**
- * Width of the invisible resize strip straddling the panel's inner edge. It
- * spans the panel's full height: like the window's own resize edges, the
- * affordance is the cursor change, not a visible handle.
- */
-const GRIP_WIDTH = 14
-/** Height of the accent header bar docked above the panel (reload button). */
-const HEADER_HEIGHT = 30
-/** Duration of the panel's slide-in entrance. */
-const PANEL_ANIM_MS = 220
-
-/** Slide distance from the dock edge. Capped at 48px to exactly match the
- * backdrop's CSS slide (--wpanel-slide), so the panel keeps covering it. */
-function panelSlideDistance(panelWidth: number): number {
-  return Math.min(48, Math.round(panelWidth * 0.15))
-}
-
-interface Rect {
-  x: number
-  y: number
-  width: number
-  height: number
-}
-
-function clampWidth(w: number): number {
-  const dynamicMax = Math.min(MAX_PANEL_WIDTH, Math.round(window.innerWidth * 0.55))
-  return Math.min(dynamicMax, Math.max(MIN_PANEL_WIDTH, Math.round(w)))
-}
-
-function storedWidth(): number {
-  try {
-    const raw = Number(localStorage.getItem(WIDTH_STORAGE_KEY))
-    if (Number.isFinite(raw) && raw > 0) return clampWidth(raw)
-  } catch {
-    /* ignore */
-  }
-  return 400
-}
-
-/**
- * Floating panel geometry on the rail-nearest side of the content area: the
- * header bar on top, the panel webview below it, and the resize grip strip
- * spanning the panel's inner edge. Null when the content host isn't mounted.
- */
-function computeGeometry(
-  side: 'left' | 'right',
-  width: number,
-): { panel: Rect; grip: Rect; header: Rect } | null {
-  const host = document.querySelector('.kb-content-host')
-  if (!host) return null
-  const r = host.getBoundingClientRect()
-  const top = Math.round(r.top + 8)
-  const x = side === 'left' ? Math.round(r.left + 8) : Math.round(r.right - width - 8)
-  const y = top + HEADER_HEIGHT
-  const height = Math.round(r.height - 16) - HEADER_HEIGHT
-  const innerEdge = side === 'left' ? x + width : x
-  return {
-    header: { x, y: top, width, height: HEADER_HEIGHT },
-    panel: { x, y, width, height },
-    grip: { x: Math.round(innerEdge - GRIP_WIDTH / 2), y, width: GRIP_WIDTH, height },
-  }
-}
 
 /**
  * Owns the quick-launch widget panels: per-widget webviews floated above the
@@ -152,6 +101,8 @@ export function useWidgetPanel(): {
    * settle in click order.
    */
   const runChainRef = useRef<Promise<void>>(Promise.resolve())
+  /** Queued or running open sequences per widget; a reconcile must spare these. */
+  const openingRef = useRef<Map<WidgetId, number>>(new Map())
   /** Idle-destroy timers for hidden panels. */
   const timersRef = useRef<Map<WidgetId, number>>(new Map())
   const widthRef = useRef(storedWidth())
@@ -394,34 +345,39 @@ export function useWidgetPanel(): {
     [destroyOne],
   )
 
+  /** Opening panels a reconcile spared; checked again once they settle. */
+  const recheckRef = useRef<Set<WidgetId>>(new Set())
+
   // Panels can be destroyed outside this hook (Settings "Close all" / individual
   // close).
+  const reconcile = useCallback(async () => {
+    const openingBefore = [...openingRef.current.keys()]
+    let live: WidgetId[]
+    try {
+      live = await commands.listWidgetPanels()
+    } catch {
+      return
+    }
+    const liveSet = new Set(live)
+    const opening = new Set([...openingBefore, ...openingRef.current.keys()])
+    for (const id of opening) if (!liveSet.has(id)) recheckRef.current.add(id)
+    for (const id of panelsGone(liveRef.current.keys(), liveSet, opening)) {
+      clearTimer(id)
+      liveRef.current.delete(id)
+    }
+    const visible = visibleRef.current
+    if (visible !== null && panelsGone([visible], liveSet, opening).length > 0) {
+      cancelPanelAnim()
+      visibleRef.current = null
+      setActiveWidgetId(null)
+      setPanelRect(null)
+      hideGrip()
+    }
+  }, [clearTimer, hideGrip, cancelPanelAnim])
+
   useEffect(() => {
     let cancelled = false
     let unlisten: UnlistenFn | null = null
-    const reconcile = async () => {
-      let live: WidgetId[]
-      try {
-        live = await commands.listWidgetPanels()
-      } catch {
-        return
-      }
-      const liveSet = new Set(live)
-      for (const id of [...liveRef.current.keys()]) {
-        if (!liveSet.has(id)) {
-          clearTimer(id)
-          liveRef.current.delete(id)
-        }
-      }
-      const visible = visibleRef.current
-      if (visible !== null && !liveSet.has(visible)) {
-        cancelPanelAnim()
-        visibleRef.current = null
-        setActiveWidgetId(null)
-        setPanelRect(null)
-        hideGrip()
-      }
-    }
     void listen<void>(WIDGET_PANELS_CHANGED_EVENT, () => void reconcile()).then((fn) => {
       if (cancelled) fn()
       else unlisten = fn
@@ -430,7 +386,7 @@ export function useWidgetPanel(): {
       cancelled = true
       unlisten?.()
     }
-  }, [clearTimer, hideGrip, cancelPanelAnim])
+  }, [reconcile])
 
   const toggleWidget = useCallback(
     (widget: Widget) => {
@@ -472,7 +428,11 @@ export function useWidgetPanel(): {
         // so revealing the target under a still-visible newer panel would
         // leave it covered.
         const stale = () => visibleRef.current !== widget.id
-        if (previous !== null) {
+        const drop = () => {
+          hideOne(widget.id)
+          if (visibleRef.current === null) hideGrip()
+        }
+        if (previous !== null && previous !== visibleRef.current) {
           hideOne(previous)
           // Make the outgoing widget's header (and resize grip) vanish with its
           // panel.
@@ -489,8 +449,7 @@ export function useWidgetPanel(): {
             widget.id, url, startX, panel.y, panel.width, panel.height, dark,
           )
           if (stale()) {
-            hideOne(widget.id)
-            hideGrip()
+            drop()
             return
           }
         }
@@ -500,8 +459,7 @@ export function useWidgetPanel(): {
           commands.showWidgetPanel(widget.id, startX, panel.y, panel.width, panel.height),
         ])
         if (stale()) {
-          hideOne(widget.id)
-          hideGrip()
+          drop()
           return
         }
         if (!shown) {
@@ -511,12 +469,16 @@ export function useWidgetPanel(): {
           await commands.showWidgetPanel(widget.id, startX, panel.y, panel.width, panel.height)
         }
         if (!off) animatePanelIn(widget.id, panel)
-        if (stale()) {
-          hideOne(widget.id)
-          hideGrip()
+        if (stale()) drop()
+      }
+      countOpening(openingRef.current, widget.id, 1)
+      const settle = () => {
+        countOpening(openingRef.current, widget.id, -1)
+        if (!openingRef.current.has(widget.id) && recheckRef.current.delete(widget.id)) {
+          void reconcile()
         }
       }
-      runChainRef.current = runChainRef.current.then(run).catch(fail)
+      runChainRef.current = runChainRef.current.then(run).catch(fail).finally(settle)
     },
     [
       dismiss,
@@ -526,6 +488,7 @@ export function useWidgetPanel(): {
       showChrome,
       hideGrip,
       animatePanelIn,
+      reconcile,
     ],
   )
 

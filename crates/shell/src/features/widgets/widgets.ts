@@ -231,3 +231,22 @@ export function makeCustomWidget(label: string, url: string, group: WidgetCatego
     group: group === 'custom' ? null : group,
   }
 }
+
+/**
+ * The known panels missing from the engine's list. A panel still opening may
+ * be missing from a list taken mid-creation, so it never counts as gone.
+ */
+export function panelsGone(
+  known: Iterable<WidgetId>,
+  live: ReadonlySet<WidgetId>,
+  opening: ReadonlySet<WidgetId>,
+): WidgetId[] {
+  return [...known].filter((id) => !live.has(id) && !opening.has(id))
+}
+
+/** Counts one more or one fewer queued open sequence for widget `id`. */
+export function countOpening(opening: Map<WidgetId, number>, id: WidgetId, by: 1 | -1): void {
+  const left = (opening.get(id) ?? 0) + by
+  if (left > 0) opening.set(id, left)
+  else opening.delete(id)
+}
