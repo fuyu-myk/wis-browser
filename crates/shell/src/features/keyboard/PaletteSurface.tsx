@@ -45,12 +45,15 @@ import { useBrowserState } from '@/hooks/useBrowserState'
 import { useBrowserStateEvents } from '@/hooks/useBrowserStateEvents'
 import { useThemeApply } from '@/hooks/useThemeApply'
 import { menusGlass } from '@/lib/glass'
+import { sinkFromHere } from '@/lib/motion'
+import { revealInList } from '@/features/keyboard/lib/listScroll'
 import { isPrivate } from '@/features/workspaces/lib/containers'
 import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 const KEYACTION_EVENT = 'wis-keyaction'
 const PALETTE_FOCUS_EVENT = 'wis-overlay-palette-focus'
 const PALETTE_CLOSED_EVENT = 'wis-overlay-palette-closed'
+const PALETTE_CLOSE_EVENT = 'wis-overlay-palette-close'
 
 /** How much history to pull per search; the source shows the best few. */
 const HISTORY_LIMIT = 30
@@ -99,15 +102,21 @@ export function PaletteSurface() {
   const [closing, setClosing] = useState(false)
   const [openNonce, setOpenNonce] = useState(0)
   const [showing, setShowing] = useState(false)
+  const openRef = useRef(false)
+  const panelRef = useRef<HTMLDivElement | null>(null)
   const close = useCallback(async () => {
+    if (!openRef.current) return
+    openRef.current = false
     // Sink back to the bottom edge before the overlay hides.
+    sinkFromHere(panelRef.current)
     setClosing(true)
     await new Promise((resolve) => setTimeout(resolve, SINK_MS))
-    setClosing(false)
+    if (openRef.current) return
     setQuery('')
     setHighlightId(null)
     setShowing(false)
     await commands.hideOverlay('palette').catch(() => undefined)
+    if (openRef.current) return
     await emitInWindow(PALETTE_CLOSED_EVENT).catch(() => undefined)
   }, [])
 
@@ -300,15 +309,19 @@ export function PaletteSurface() {
       `[data-palette-index="${highlight}"]`,
     )
     if (!el) return
-    el.scrollIntoView({ block: 'nearest' })
+    revealInList(container, el)
   }, [highlight, sectioned.flat.length])
 
   useEffect(() => {
     let unlisten: UnlistenFn | null = null
     let cancelled = false
     void listenInWindow(PALETTE_FOCUS_EVENT, () => {
-      setOpenNonce((n) => n + 1)
-      setShowing(true)
+      if (!openRef.current) {
+        openRef.current = true
+        setOpenNonce((n) => n + 1)
+        setClosing(false)
+        setShowing(true)
+      }
       void commands.focusSelf().catch(() => undefined)
       const focusInput = () => {
         const el = inputRef.current
@@ -329,6 +342,19 @@ export function PaletteSurface() {
       unlisten?.()
     }
   }, [])
+
+  useEffect(() => {
+    let unlisten: UnlistenFn | null = null
+    let cancelled = false
+    void listenInWindow(PALETTE_CLOSE_EVENT, () => void close()).then((fn) => {
+      if (cancelled) fn()
+      else unlisten = fn
+    })
+    return () => {
+      cancelled = true
+      unlisten?.()
+    }
+  }, [close])
 
   const activate = useCallback((item: PaletteItem) => {
     void item.activate()
@@ -383,6 +409,7 @@ export function PaletteSurface() {
     >
       <div
         key={openNonce}
+        ref={panelRef}
         className={cx('kb-palette', { 'glass-menus': glassMenus, 'is-closing': closing })}
         role="dialog"
         aria-modal="true"

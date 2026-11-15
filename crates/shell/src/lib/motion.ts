@@ -31,3 +31,16 @@ export function motionStill(host: MotionHost = document.body): boolean {
 export function scrollBehavior(host: MotionHost = document.body): ScrollBehavior {
   return motionStill(host) ? 'auto' : 'smooth'
 }
+
+type Pose = Pick<CSSStyleDeclaration, 'transform' | 'opacity'>
+
+/** Pins the next `kb-sink-out` to the panel's current pose. */
+export function sinkFromHere(
+  panel: HTMLElement | null,
+  read: (el: HTMLElement) => Pose = getComputedStyle,
+): void {
+  if (!panel) return
+  const now = read(panel)
+  panel.style.setProperty('--sink-from-transform', now.transform)
+  panel.style.setProperty('--sink-from-opacity', now.opacity)
+}

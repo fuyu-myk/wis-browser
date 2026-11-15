@@ -25,10 +25,12 @@ import { useBrowserState } from '@/hooks/useBrowserState'
 import { useBrowserStateEvents } from '@/hooks/useBrowserStateEvents'
 import { useThemeApply } from '@/hooks/useThemeApply'
 import { menusGlass } from '@/lib/glass'
+import { sinkFromHere } from '@/lib/motion'
 import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 const PICKER_FOCUS_EVENT = 'wis-overlay-windowpicker-focus'
 const PICKER_CLOSED_EVENT = 'wis-overlay-windowpicker-closed'
+const PICKER_CLOSE_EVENT = 'wis-overlay-windowpicker-close'
 
 export function WindowPickerSurface() {
   const { data: state } = useBrowserState()
@@ -40,14 +42,19 @@ export function WindowPickerSurface() {
   const [closing, setClosing] = useState(false)
   const panelRef = useRef<HTMLDivElement | null>(null)
   const busyRef = useRef(false)
+  const openRef = useRef(false)
 
   const rowCount = free.length + 1
 
   const close = useCallback(async () => {
+    if (!openRef.current) return
+    openRef.current = false
+    sinkFromHere(panelRef.current)
     setClosing(true)
     await new Promise((resolve) => setTimeout(resolve, SINK_MS))
-    setClosing(false)
+    if (openRef.current) return
     await commands.hideOverlay('windowpicker').catch(() => undefined)
+    if (openRef.current) return
     await emitInWindow(PICKER_CLOSED_EVENT).catch(() => undefined)
   }, [])
 
@@ -90,6 +97,7 @@ export function WindowPickerSurface() {
     let unlisten: UnlistenFn | null = null
     let cancelled = false
     void listenInWindow(PICKER_FOCUS_EVENT, () => {
+      openRef.current = true
       setClosing(false)
       setHighlight(0)
       void commands
@@ -109,6 +117,19 @@ export function WindowPickerSurface() {
       unlisten?.()
     }
   }, [])
+
+  useEffect(() => {
+    let unlisten: UnlistenFn | null = null
+    let cancelled = false
+    void listenInWindow(PICKER_CLOSE_EVENT, () => void close()).then((fn) => {
+      if (cancelled) fn()
+      else unlisten = fn
+    })
+    return () => {
+      cancelled = true
+      unlisten?.()
+    }
+  }, [close])
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === 'Escape') {

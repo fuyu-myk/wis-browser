@@ -8062,7 +8062,10 @@ body.motion-off *::after {
   to { transform: translateY(0); opacity: 1; }
 }
 @keyframes kb-sink-out {
-  from { transform: translateY(0); opacity: 1; }
+  from {
+    transform: var(--sink-from-transform, translateY(0));
+    opacity: var(--sink-from-opacity, 1);
+  }
   to { transform: translateY(calc(80vh * var(--motion-move))); opacity: 0; }
 }
 .kb-palette { animation: kb-rise-in var(--dur-slow) var(--ease-standard); }
@@ -8071,7 +8074,11 @@ body.motion-off *::after {
   pointer-events: none;
 }
 .kb-palette-backdrop.is-closing { opacity: 0; transition: opacity 220ms var(--ease-exit); }
-.kb-palette-backdrop { border-radius: var(--radius-xl); overflow: hidden; }
+.kb-palette-backdrop {
+  border-radius: var(--radius-xl);
+  overflow: hidden;
+  transition: opacity 120ms ease-out;
+}
 .kb-findbar-wrap {
   transform: translateX(-50%) translateY(10px) scale(0.97);
   pointer-events: none;

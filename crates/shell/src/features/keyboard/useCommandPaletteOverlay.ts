@@ -3,9 +3,9 @@
  *
  * Cmd+L (or any other handler that dispatches the
  * `wis-command-palette-open` DOM event) toggles a full-window overlay
- * webview that hosts `PaletteSurface`. The palette closes itself by
- * calling `hideOverlay('palette')` and broadcasts a Tauri event so this
- * hook resets the toggle state.
+ * webview that hosts `PaletteSurface`. The palette always closes itself,
+ * sinking out before it calls `hideOverlay('palette')`, and broadcasts a
+ * Tauri event so this hook resets the toggle state.
  */
 
 import { useCallback, useEffect, useRef } from 'react'
@@ -19,10 +19,13 @@ import { emitInWindow, listenInWindow } from '@/lib/windowEvents'
 
 const PALETTE_FOCUS_EVENT = 'wis-overlay-palette-focus'
 const PALETTE_CLOSED_EVENT = 'wis-overlay-palette-closed'
+const PALETTE_CLOSE_EVENT = 'wis-overlay-palette-close'
+const CLOSE_FALLBACK_MS = 600
 
 export function useCommandPaletteOverlay(): void {
   const overlay = useOverlay('palette')
   const openRef = useRef(false)
+  const fallbackRef = useRef<number | undefined>(undefined)
 
   // The palette centers over the content (webview) area.
   const contentRect = () => {
@@ -45,15 +48,19 @@ export function useCommandPaletteOverlay(): void {
     await emitInWindow(PALETTE_FOCUS_EVENT).catch(() => undefined)
   }, [overlay])
 
-  const close = useCallback(async () => {
-    await overlay.hide()
-    openRef.current = false
-  }, [overlay])
-
   const toggle = useCallback(() => {
-    if (openRef.current) void close()
-    else void open()
-  }, [open, close])
+    if (!openRef.current) {
+      void open()
+      return
+    }
+    void emitInWindow(PALETTE_CLOSE_EVENT).catch(() => undefined)
+    window.clearTimeout(fallbackRef.current)
+    fallbackRef.current = window.setTimeout(() => {
+      if (!openRef.current) return
+      openRef.current = false
+      void overlay.hide().catch(() => undefined)
+    }, CLOSE_FALLBACK_MS)
+  }, [open, overlay])
 
   useEffect(() => {
     void commands.ensureOverlay('palette').catch(() => undefined)
@@ -78,6 +85,7 @@ export function useCommandPaletteOverlay(): void {
     let cancelled = false
     void listenInWindow(PALETTE_CLOSED_EVENT, () => {
       openRef.current = false
+      window.clearTimeout(fallbackRef.current)
     }).then((fn) => {
       if (cancelled) fn()
       else unlisten = fn
@@ -85,6 +93,7 @@ export function useCommandPaletteOverlay(): void {
     return () => {
       cancelled = true
       unlisten?.()
+      window.clearTimeout(fallbackRef.current)
     }
   }, [])
 }

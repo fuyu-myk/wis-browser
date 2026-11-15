@@ -4,8 +4,9 @@
  * The `new_window` keyaction (menu / accelerator, focus-scoped in
  * useKeyActions) dispatches the `wis-window-picker-open` DOM event, which
  * toggles a content-area overlay webview hosting `WindowPickerSurface`. The
- * surface closes itself via `hideOverlay('windowpicker')` and broadcasts a
- * Tauri event so this hook resets its toggle state.
+ * surface always closes itself, sinking out before it calls
+ * `hideOverlay('windowpicker')`, and broadcasts a Tauri event so this hook
+ * resets its toggle state.
  */
 
 import { useCallback, useEffect, useRef } from 'react'
@@ -20,10 +21,13 @@ export const WINDOW_PICKER_OPEN_EVENT = 'wis-window-picker-open'
 
 const PICKER_FOCUS_EVENT = 'wis-overlay-windowpicker-focus'
 const PICKER_CLOSED_EVENT = 'wis-overlay-windowpicker-closed'
+const PICKER_CLOSE_EVENT = 'wis-overlay-windowpicker-close'
+const CLOSE_FALLBACK_MS = 600
 
 export function useWindowPickerOverlay(): void {
   const overlay = useOverlay('windowpicker')
   const openRef = useRef(false)
+  const fallbackRef = useRef<number | undefined>(undefined)
 
   // Center over the content (webview) area.
   const contentRect = () => {
@@ -46,15 +50,19 @@ export function useWindowPickerOverlay(): void {
     await emitInWindow(PICKER_FOCUS_EVENT).catch(() => undefined)
   }, [overlay])
 
-  const close = useCallback(async () => {
-    await overlay.hide()
-    openRef.current = false
-  }, [overlay])
-
   const toggle = useCallback(() => {
-    if (openRef.current) void close()
-    else void open()
-  }, [open, close])
+    if (!openRef.current) {
+      void open()
+      return
+    }
+    void emitInWindow(PICKER_CLOSE_EVENT).catch(() => undefined)
+    window.clearTimeout(fallbackRef.current)
+    fallbackRef.current = window.setTimeout(() => {
+      if (!openRef.current) return
+      openRef.current = false
+      void overlay.hide().catch(() => undefined)
+    }, CLOSE_FALLBACK_MS)
+  }, [open, overlay])
 
   useEffect(() => {
     void commands.ensureOverlay('windowpicker').catch(() => undefined)
@@ -79,6 +87,7 @@ export function useWindowPickerOverlay(): void {
     let cancelled = false
     void listenInWindow(PICKER_CLOSED_EVENT, () => {
       openRef.current = false
+      window.clearTimeout(fallbackRef.current)
     }).then((fn) => {
       if (cancelled) fn()
       else unlisten = fn
@@ -86,6 +95,7 @@ export function useWindowPickerOverlay(): void {
     return () => {
       cancelled = true
       unlisten?.()
+      window.clearTimeout(fallbackRef.current)
     }
   }, [])
 }
