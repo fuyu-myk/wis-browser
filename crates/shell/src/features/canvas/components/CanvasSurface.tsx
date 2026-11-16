@@ -66,7 +66,7 @@ import { CanvasGroups, type GroupOutline } from '@/features/canvas/components/Ca
 import { canvasMenuItems, CanvasMenu, menuState, type CanvasCommands } from '@/features/canvas/components/CanvasMenu'
 import { CanvasProps } from '@/features/canvas/components/CanvasProps'
 import { follow, transformOf, typing } from '@/features/canvas/components/dom'
-import { paintDrag, type Dragged } from '@/features/canvas/components/paintDrag'
+import { dragBase, paintDrag, type DragBase, type Dragged } from '@/features/canvas/components/paintDrag'
 import { useAwakeCards } from '@/features/canvas/hooks/useAwakeCards'
 import { useCardHealth, type CardPulse } from '@/features/canvas/hooks/useCardHealth'
 import { useLiveCard } from '@/features/canvas/hooks/useLiveCard'
@@ -117,6 +117,7 @@ const FRAME_LIMITS: Limits = { minW: MIN_FRAME_W, maxW: MAX_FRAME_SIZE, minH: MI
 const CARD_LIMITS: Limits = { minW: MIN_CARD_WIDTH, maxW: MAX_CARD_WIDTH, minH: MIN_CARD_HEIGHT, maxH: MAX_CARD_HEIGHT }
 
 const NONE: Selection = new Set()
+const NO_DRAG: DragBase = { bases: new Map(), frames: new Map(), edges: [] }
 const viewTransform = ({ x, y, k }: CanvasView) => `translate3d(${x}px,${y}px,0) scale(${k})`
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n))
 const sameSet = (a: Selection, b: Selection) => a.size === b.size && [...a].every((id) => b.has(id))
@@ -128,14 +129,14 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
   const view = useRef<CanvasView>(doc.view)
   const docRef = useRef(doc)
   docRef.current = doc
-  const props = useRef({ onChange, onView, onUndo, onRedo })
-  props.current = { onChange, onView, onUndo, onRedo }
+  const props = useRef({ onChange, onView, onFit, onUndo, onRedo })
+  props.current = { onChange, onView, onFit, onUndo, onRedo }
   const cardEls = useRef(new Map<string, HTMLElement>())
   const frameEls = useRef(new Map<string, HTMLElement>())
   const groupEls = useRef(new Map<string, GroupOutline>())
   const dragged = useRef<Dragged | null>(null)
   const sizing = useRef<Sizing | null>(null)
-  const { heights, measuredFor, heightOf, resizes } = useCardHeights(layerRef, docRef)
+  const { heights, measuredFor, heightOf, resizes, adopt } = useCardHeights(layerRef, docRef)
   const edgeEls = useRef(new Map<string, SVGGraphicsElement[]>())
   const frame = useRef(0)
   const viewTimer = useRef(0)
@@ -236,28 +237,33 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     cards: ReadonlySet<string>,
     frameIds: ReadonlySet<string>,
     onClick?: () => void,
+    copy = false,
   ) => {
-    const current = docRef.current
-    const bases = new Map(current.cards.filter((c) => cards.has(c.id)).map((c) => [c.id, c] as const))
-    const frameBases = new Map(current.frames.filter((f) => frameIds.has(f.id)).map((f) => [f.id, f] as const))
-    const edges = current.edges.filter((edge) => cards.has(edge.from) || cards.has(edge.to))
     const start = { px: e.clientX, py: e.clientY }
-    let moving = false
+    let base: DragBase | null = null
     follow(
       (ev) => {
         const dx = ev.clientX - start.px
         const dy = ev.clientY - start.py
-        if (!moving && Math.hypot(dx, dy) < DRAG_SLOP) return
-        moving = true
+        if (!base && Math.hypot(dx, dy) < DRAG_SLOP) return
+        if (!base) {
+          const own = { doc: docRef.current, cards, frames: frameIds }
+          const made = copy ? copying.carry(cards, frameIds) : own
+          base = made ? dragBase(made.doc, made.cards, made.frames) : NO_DRAG
+        }
+        if (base === NO_DRAG) return
         const k = view.current.k
-        dragged.current = { bases, frames: frameBases, edges, dx: dx / k, dy: dy / k }
+        dragged.current = { ...base, dx: dx / k, dy: dy / k }
         schedule()
       },
       () => {
         const d = dragged.current
         dragged.current = null
-        if (moving && d) props.current.onChange(moveFrames(docRef.current, frameIds, cards, d.dx, d.dy))
-        else onClick?.()
+        if (!d) return onClick?.()
+        const move = (doc: CanvasDoc) =>
+          moveFrames(doc, new Set(d.frames.keys()), new Set(d.bases.keys()), d.dx, d.dy)
+        if (copy) props.current.onFit(move)
+        else props.current.onChange(move(docRef.current))
       },
     )
   }
@@ -504,6 +510,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     frame: () => (pickedRef.current?.kind === 'frame' ? pickedRef.current.id : null),
     boxOf,
     heightOf,
+    adopt,
     change: (next) => props.current.onChange(next),
     show(clip) {
       const outer = [...clip.frames].sort((a, b) => b.w * b.h - a.w * a.h)[0]
@@ -589,9 +596,10 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
       }
       const moving = wasSelected && !e.metaKey ? current : own
       if (moving !== current) select(moving)
-      drag(e, moving, NONE, () => {
+      const settle = () => {
         if (moving === current && !sameSet(current, own)) select(own)
-      })
+      }
+      drag(e, moving, NONE, settle, e.altKey)
     },
     edit(id) {
       commands.editCard(id)
@@ -655,7 +663,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
       pick({ kind: 'frame', id: target.id })
       const current = docRef.current
       const inside = frameContents(current, target, current.cards.map((c) => ({ ...boxOf(c), id: c.id })))
-      drag(e, inside.cards, inside.frames)
+      drag(e, inside.cards, inside.frames, undefined, e.altKey)
     },
     resize(target, e) {
       if (e.button !== 0) return

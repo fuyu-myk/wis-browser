@@ -3,6 +3,7 @@ import {
   frameAround,
   type Box,
   type CanvasCard,
+  type CanvasDoc,
   type CanvasEdge,
   type CanvasFrame,
 } from '@/features/canvas/lib/canvas'
@@ -16,6 +17,21 @@ export interface Dragged {
   edges: CanvasEdge[]
   dx: number
   dy: number
+}
+
+export type DragBase = Omit<Dragged, 'dx' | 'dy'>
+
+/** Where what a drag carries starts, and the arrows that follow it. */
+export function dragBase(
+  doc: CanvasDoc,
+  cards: ReadonlySet<string>,
+  frames: ReadonlySet<string>,
+): DragBase {
+  return {
+    bases: new Map(doc.cards.filter((c) => cards.has(c.id)).map((c) => [c.id, c] as const)),
+    frames: new Map(doc.frames.filter((f) => frames.has(f.id)).map((f) => [f.id, f] as const)),
+    edges: doc.edges.filter((edge) => cards.has(edge.from) || cards.has(edge.to)),
+  }
 }
 
 export interface DragTargets {

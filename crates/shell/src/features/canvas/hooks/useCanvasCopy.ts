@@ -5,6 +5,7 @@
  */
 
 import { useEffect, useRef, useState, type RefObject } from 'react'
+import { flushSync } from 'react-dom'
 
 import type { Box, CanvasCard, CanvasDoc } from '@/features/canvas/lib/canvas'
 import {
@@ -13,6 +14,7 @@ import {
   clipBounds,
   clipOf,
   clipText,
+  copyInPlace,
   frameContents,
   framesOutside,
   noteFromText,
@@ -38,6 +40,7 @@ export interface CopyHost {
   frame: () => string | null
   boxOf: (card: CanvasCard) => Box
   heightOf: (card: CanvasCard) => number
+  adopt: (from: readonly CanvasCard[], to: readonly CanvasCard[]) => void
   change: (doc: CanvasDoc) => void
   /** Selects what was just added. */
   show: (clip: Clip) => void
@@ -50,6 +53,14 @@ export interface CanvasCopy {
   /** Whether anything is selected or picked to duplicate. */
   canDuplicate: () => boolean
   duplicate: () => void
+  /** Lays copies over the items for an Alt-drag: what to carry off, or null past a limit. */
+  carry: (cards: ReadonlySet<string>, frames: ReadonlySet<string>) => Carried | null
+}
+
+export interface Carried {
+  doc: CanvasDoc
+  cards: ReadonlySet<string>
+  frames: ReadonlySet<string>
 }
 
 const textSelected = () => !(window.getSelection()?.isCollapsed ?? true)
@@ -100,7 +111,20 @@ export function useCanvasCopy(
     }
     const canDuplicate = () => taking() !== null
     const copy = () => void document.execCommand('copy')
-    return { taking, paste, duplicate, canDuplicate, copy }
+    const carry = (cards: ReadonlySet<string>, frames: ReadonlySet<string>): Carried | null => {
+      const { host: h } = latest.current
+      const doc = h.doc()
+      const made = copyInPlace(doc, cards, frames)
+      if (!made) return null
+      h.adopt(doc.cards.filter((c) => cards.has(c.id)), made.clip.cards)
+      flushSync(() => {
+        h.change(made.doc)
+        h.show(made.clip)
+      })
+      const ids = (items: ReadonlyArray<{ id: string }>) => new Set(items.map((i) => i.id))
+      return { doc: made.doc, cards: ids(made.clip.cards), frames: ids(made.clip.frames) }
+    }
+    return { taking, paste, duplicate, canDuplicate, copy, carry }
   })
 
   useEffect(() => {

@@ -250,3 +250,50 @@ describe('long pasted text', () => {
   })
 })
 
+describe('copies an Alt-drag carries off', () => {
+  const ofClip = (clip) => ({
+    cards: new Set(clip.cards.map((c) => c.id)),
+    frames: new Set(clip.frames.map((f) => f.id)),
+  })
+
+  test('sit exactly over the originals, with fresh ids and their own arrows', () => {
+    const made = copy.copyInPlace(board, new Set(['a', 'b']), new Set(), ids())
+    assert.deepEqual(
+      made.clip.cards.map((c) => [c.id, c.x, c.y]),
+      [
+        ['n1', 0, 0],
+        ['n2', 300, 0],
+      ],
+    )
+    assert.deepEqual(made.doc.cards.slice(0, 3), board.cards)
+    assert.deepEqual(made.doc.edges.at(-1), { id: 'n3', from: 'n1', to: 'n2' })
+  })
+
+  test('leave the originals where they were once carried off', () => {
+    const made = copy.copyInPlace(board, new Set(['a']), new Set(['f']), ids())
+    const { cards, frames } = ofClip(made.clip)
+    const moved = canvas.moveFrames(made.doc, frames, cards, 100, 50)
+    assert.deepEqual(moved.cards.slice(0, 3), board.cards)
+    assert.deepEqual(moved.frames[0], board.frames[0])
+    assert.deepEqual([moved.cards[3].x, moved.cards[3].y], [100, 50])
+    assert.deepEqual([moved.frames[1].x, moved.frames[1].y], [60, 10])
+  })
+
+  test('keep the order of the originals in the canvas, which their heights follow', () => {
+    const made = copy.copyInPlace(board, new Set(['b', 'a']), new Set(), ids())
+    assert.deepEqual(
+      made.clip.cards.map((c) => c.text),
+      ['# A', 'B'],
+    )
+  })
+
+  test('are refused whole past a limit', () => {
+    const full = doc(Array.from({ length: canvas.MAX_CARDS }, (_, i) => note(`x${i}`, i, 0)))
+    assert.equal(copy.copyInPlace(full, new Set(['x0']), new Set()), null)
+  })
+
+  test('need something to copy', () => {
+    assert.equal(copy.copyInPlace(board, new Set(), new Set()), null)
+  })
+})
+

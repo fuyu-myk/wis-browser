@@ -179,6 +179,20 @@ export function withClip(doc: CanvasDoc, clip: Clip): CanvasDoc | null {
   }
 }
 
+/** Copies laid exactly over the items, for an Alt-drag to carry off; null past a limit. */
+export function copyInPlace(
+  doc: CanvasDoc,
+  cardIds: ReadonlySet<string>,
+  frameIds: ReadonlySet<string>,
+  mint?: () => string,
+): { doc: CanvasDoc; clip: Clip } | null {
+  const taken = clipOf(doc, cardIds, frameIds)
+  if (!taken) return null
+  const clip = remint(taken, mint)
+  const next = withClip(doc, clip)
+  return next && { doc: next, clip }
+}
+
 /** The doc with a cut clip taken out. */
 export function withoutClip(doc: CanvasDoc, clip: Clip): CanvasDoc {
   const frames = new Set(clip.frames.map((f) => f.id))
