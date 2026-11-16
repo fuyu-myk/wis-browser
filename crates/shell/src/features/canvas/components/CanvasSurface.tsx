@@ -13,10 +13,8 @@ import {
   addCard,
   addEdge,
   addFrame,
-  boxBetween,
   canGroup,
   canUngroup,
-  cardsTouching,
   expandToGroups,
   frameAround,
   groupCards,
@@ -81,6 +79,8 @@ import { chosenBoxes, contentBoxes } from '@/features/canvas/lib/canvasZoom'
 import { foundBoxes } from '@/features/canvas/lib/canvasFind'
 import { useCanvasFind } from '@/features/canvas/hooks/useCanvasFind'
 import { useSnapGuides } from '@/features/canvas/hooks/useSnapGuides'
+import { useMindMap } from '@/features/canvas/hooks/useMindMap'
+import { useBoxSelect } from '@/features/canvas/hooks/useBoxSelect'
 import { CanvasFindBar } from '@/features/canvas/components/CanvasFind'
 
 const DRAG_SLOP = 3
@@ -148,8 +148,6 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
   const [editing, setEditing] = useState<string | null>(null)
   const [live, setLive] = useLiveCard(viewportRef, cardEls)
   const [renaming, setRenaming] = useState<string | null>(null)
-  const [draft, setDraft] = useState<CanvasCard | null>(null)
-  const [marquee, setMarquee] = useState<Box | null>(null)
   const [linking, setLinking] = useState<Linking | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; at: Point; html?: string } | null>(null)
   const [panning, setPanning] = useState(false)
@@ -178,7 +176,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
       boxOf,
     )
   }
-  const { view, zoom, schedule, settle: settleView, zoomBy, fitTo, size } = useSurfaceView(
+  const { view, zoom, schedule, settle: settleView, zoomBy, fitTo, reveal, size } = useSurfaceView(
     viewportRef,
     layerRef,
     zoomRef,
@@ -186,6 +184,23 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     onView,
     paintRest,
   )
+  const boxing = useBoxSelect({
+    doc: () => docRef.current,
+    view: () => view.current,
+    local: (x, y) => localPoint(x, y),
+    heightOf: (id) => cardEls.current.get(id)?.offsetHeight ?? 0,
+    selected: () => selectedRef.current,
+    select: (ids) => select(ids),
+  })
+  const marquee = boxing.marquee
+  const mind = useMindMap({
+    doc: () => docRef.current,
+    change: (next) => props.current.onChange(next),
+    select: (ids) => select(ids),
+    heightOf: (card) => heightOf(card),
+    reveal,
+  })
+  const draft = mind.draft?.card
   const snapping = useSnapGuides({
     doc: () => docRef.current,
     view: () => view.current,
@@ -339,7 +354,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     duplicate: () => copying.duplicate(),
     newCard(at) {
       select(NONE)
-      setDraft(newCard(at.x, at.y))
+      mind.open(newCard(at.x, at.y))
     },
     newHtmlCard(at) {
       const made = newHtmlCard(at.x, at.y)
@@ -397,6 +412,12 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     ...commands,
     canDuplicate: () => copying.canDuplicate(),
     find: () => finding.show(),
+    branch(way) {
+      const [only] = selectedRef.current
+      if (selectedRef.current.size !== 1 || only === undefined) return false
+      mind.branch(only, way)
+      return true
+    },
     selectAll: () => select(new Set(docRef.current.cards.map((c) => c.id))),
     undo: () => props.current.onUndo(),
     redo: () => props.current.onRedo(),
@@ -419,42 +440,6 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     )
   }
 
-  const boxSelect = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const keep = e.shiftKey ? selectedRef.current : NONE
-    const deep = e.metaKey
-    const start = localPoint(e.clientX, e.clientY)
-    const boxes = docRef.current.cards.map((c) => ({
-      id: c.id,
-      x: c.x,
-      y: c.y,
-      w: c.w,
-      h: cardEls.current.get(c.id)?.offsetHeight ?? 0,
-    }))
-    select(keep)
-    let latest = start
-    let pending = 0
-    const update = () => {
-      pending = 0
-      const box = boxBetween(start.x, start.y, latest.x, latest.y)
-      setMarquee(box)
-      const a = toCanvas(view.current, box.x, box.y)
-      const b = toCanvas(view.current, box.x + box.w, box.y + box.h)
-      const hits = cardsTouching(boxes, boxBetween(a.x, a.y, b.x, b.y))
-      const picked = new Set([...keep, ...hits])
-      select(deep ? picked : expandToGroups(docRef.current, picked))
-    }
-    follow(
-      (ev) => {
-        latest = localPoint(ev.clientX, ev.clientY)
-        if (pending === 0) pending = requestAnimationFrame(update)
-      },
-      () => {
-        cancelAnimationFrame(pending)
-        setMarquee(null)
-      },
-    )
-  }
-
   const onBackgroundDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button === 1 || (e.button === 0 && spaceHeld.current)) {
       e.preventDefault()
@@ -463,7 +448,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     }
     if (e.button !== 0 || (e.target as Element).closest('.canvas-card')) return
     setPicked(null)
-    boxSelect(e)
+    boxing.start(e)
   }
 
   const canvasPoint = (clientX: number, clientY: number) => {
@@ -517,15 +502,6 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
       setPicked(null)
     },
   })
-
-  const commitDraft = (text: string) => {
-    const card = draft
-    setDraft(null)
-    if (card && text.trim() !== '') {
-      props.current.onChange(addCard(docRef.current, { ...card, text }))
-      select(new Set([card.id]))
-    }
-  }
 
   const handlers = useRef<CardHandlers>({
     register(id, el) {
@@ -631,6 +607,10 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
       if (text.trim() === '') props.current.onChange(removeCard(docRef.current, id))
       else if (text !== current.text) props.current.onChange(updateCard(docRef.current, id, { text }))
     },
+    next(id, text, way) {
+      setEditing(null)
+      mind.finish(id, text, way)
+    },
   }).current
 
   const edgeHandlers = useRef({
@@ -730,10 +710,11 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
           ))}
           {draft && (
             <div
+              key={draft.id}
               className="canvas-card is-selected is-editing"
               style={{ width: draft.w, transform: transformOf(draft.x, draft.y) }}
             >
-              <CardEditor text="" onDone={commitDraft} />
+              <CardEditor text="" onDone={(text) => mind.commit(text)} onNext={(text, way) => mind.commit(text, way)} />
             </div>
           )}
           <svg className="canvas-guides" ref={snapping.layer} aria-hidden />

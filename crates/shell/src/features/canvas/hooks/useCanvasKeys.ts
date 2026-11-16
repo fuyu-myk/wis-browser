@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 
-import { typing } from '@/features/canvas/components/dom'
+import { control, typing } from '@/features/canvas/components/dom'
 
 /** What the canvas shortcuts do; read fresh on every key. */
 export interface CanvasKeyActions {
@@ -18,6 +18,8 @@ export interface CanvasKeyActions {
   frameSelection: () => void
   selectAll: () => void
   find: () => void
+  /** Tab or Enter on one selected card; whether it took the key. */
+  branch: (way: 'child' | 'sibling') => boolean
   zoomToFit: () => void
   zoomToSelection: () => void
   undo: () => void
@@ -73,6 +75,10 @@ export function useCanvasKeys(actions: CanvasKeyActions): void {
         e.preventDefault()
         if (e.shiftKey) act.redo()
         else act.undo()
+      } else if (e.key === 'Tab' && !mod && !e.altKey && !e.shiftKey && !control(e.target)) {
+        if (act.branch('child')) e.preventDefault()
+      } else if (e.key === 'Enter' && !e.altKey && !e.shiftKey && !e.repeat && !control(e.target)) {
+        if (act.branch('sibling')) e.preventDefault()
       } else if (e.shiftKey && !mod && !e.altKey && (e.code === 'Digit1' || e.code === 'Digit2')) {
         e.preventDefault()
         if (e.repeat) return

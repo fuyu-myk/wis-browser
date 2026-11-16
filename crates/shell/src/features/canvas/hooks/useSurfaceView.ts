@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState, type MutableRefObject, type RefObject } from 'react'
 
 import { zoomAt, type Box, type CanvasView } from '@/features/canvas/lib/canvas'
-import { easeOut, fitBoxes, GLIDE_MS, viewBetween } from '@/features/canvas/lib/canvasZoom'
+import { easeOut, FIT_MARGIN, fitBoxes, GLIDE_MS, viewBetween } from '@/features/canvas/lib/canvasZoom'
 import { useViewGestures } from '@/features/canvas/hooks/useViewGestures'
 
 const VIEW_SETTLE_MS = 400
@@ -25,6 +25,8 @@ export interface SurfaceView {
   zoomBy: (factor: number) => void
   /** Glides to show the boxes, or jumps there under Reduce Motion; a press or any other move stops it. */
   fitTo: (boxes: readonly Box[]) => void
+  /** Glides just far enough, at the same zoom, to bring the box into view. */
+  reveal: (box: Box) => void
   size: () => { w: number; h: number }
 }
 
@@ -108,7 +110,16 @@ export function useSurfaceView(
       const to = fitBoxes(boxes, w, h)
       if (to) glideTo(to)
     }
-    return { schedule, settle, zoomBy, fitTo, size, halt }
+    const reveal = (box: Box) => {
+      const { w, h } = size()
+      const v = view.current
+      const into = (at: number, span: number, room: number) =>
+        at < FIT_MARGIN ? FIT_MARGIN - at : at + span > room - FIT_MARGIN ? room - FIT_MARGIN - at - span : 0
+      const dx = into(box.x * v.k + v.x, box.w * v.k, w)
+      const dy = into(box.y * v.k + v.y, box.h * v.k, h)
+      if (dx !== 0 || dy !== 0) glideTo({ ...v, x: v.x + dx, y: v.y + dy })
+    }
+    return { schedule, settle, zoomBy, fitTo, reveal, size, halt }
   })
 
   useViewGestures(viewport, view, () => {

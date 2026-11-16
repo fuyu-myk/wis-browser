@@ -1,9 +1,10 @@
-import { memo, useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { memo, useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 
 import { AiMarkdown } from '@/features/ai/components/AiMarkdown'
 import { type CanvasCard, type CardImage } from '@/features/canvas/lib/canvas'
 import { titleOf } from '@/features/canvas/lib/canvasAgent'
 import { imageSrc } from '@/features/canvas/lib/canvasImages'
+import type { Next } from '@/features/canvas/lib/canvasMindMap'
 import { isDrawn } from '@/features/canvas/lib/canvasShapes'
 import { SIDE_SCROLLERS } from '@/features/canvas/lib/canvasWheel'
 import { cx } from '@/lib/cx'
@@ -27,6 +28,7 @@ export interface CardHandlers {
   fit: (id: string) => void
   restore: (id: string) => void
   commit: (id: string, text: string) => void
+  next: (id: string, text: string, way: Next) => void
 }
 
 interface CardProps {
@@ -148,7 +150,12 @@ export const Card = memo(function Card({ card, selected, editing, live, paused, 
       ) : image ? (
         <Picture image={image} name={card.text || 'Image'} full={sharp} className="canvas-image" />
       ) : editing ? (
-        <CardEditor text={card.text} code={html} onDone={(text) => handlers.commit(card.id, text)} />
+        <CardEditor
+          text={card.text}
+          code={html}
+          onDone={(text) => handlers.commit(card.id, text)}
+          onNext={html ? undefined : (text, way) => handlers.next(card.id, text, way)}
+        />
       ) : html && paused ? (
         <HtmlPaused title={titleOf(card)} />
       ) : html ? (
@@ -199,10 +206,20 @@ interface CardEditorProps {
   text: string
   code?: boolean
   onDone: (text: string) => void
+  onNext?: (text: string, way: Next) => void
 }
 
-export function CardEditor({ text, code = false, onDone }: CardEditorProps) {
+/** Tab for a child, Cmd+Enter for a sibling. */
+function nextOf(e: KeyboardEvent<HTMLTextAreaElement>): Next | null {
+  const mod = e.metaKey || e.ctrlKey
+  if (e.nativeEvent.isComposing || e.altKey || e.shiftKey) return null
+  if (e.key === 'Tab' && !mod) return 'child'
+  return e.key === 'Enter' && mod ? 'sibling' : null
+}
+
+export function CardEditor({ text, code = false, onDone, onNext }: CardEditorProps) {
   const ref = useRef<HTMLTextAreaElement>(null)
+  const handed = useRef(false)
   const fit = () => {
     const el = ref.current
     if (!el || code) return
@@ -213,7 +230,7 @@ export function CardEditor({ text, code = false, onDone }: CardEditorProps) {
     const el = ref.current
     if (!el) return
     fit()
-    el.focus()
+    el.focus({ preventScroll: true })
     if (code) el.select()
     else el.setSelectionRange(el.value.length, el.value.length)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -227,10 +244,18 @@ export function CardEditor({ text, code = false, onDone }: CardEditorProps) {
       placeholder={code ? 'Paste or write HTML' : 'Write in Markdown'}
       spellCheck={!code}
       onInput={fit}
-      onBlur={(e) => onDone(e.currentTarget.value)}
+      onBlur={(e) => {
+        if (!handed.current) onDone(e.currentTarget.value)
+      }}
       onPointerDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
         if (e.key === 'Escape') e.currentTarget.blur()
+        const way = onNext ? nextOf(e) : null
+        if (!way || !onNext) return
+        e.preventDefault()
+        if (e.currentTarget.value.trim() === '') return
+        handed.current = true
+        onNext(e.currentTarget.value, way)
       }}
     />
   )

@@ -4,6 +4,11 @@ export const transformOf = (x: number, y: number): string => `translate3d(${x}px
 export const typing = (target: EventTarget | null): boolean =>
   target instanceof Element && target.closest('input, textarea') !== null
 
+/** Whether Enter and Tab belong to a focused control. */
+export const control = (target: EventTarget | null): boolean =>
+  target instanceof Element &&
+  target.closest('button, a[href], select, summary, [role="button"], [role="menuitem"], [contenteditable="true"]') !== null
+
 export function readBase64(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
