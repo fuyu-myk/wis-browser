@@ -5,8 +5,8 @@
 
 import { useEffect, useRef, useState, type MutableRefObject, type RefObject } from 'react'
 
-import { zoomAt, type CanvasView } from '@/features/canvas/lib/canvas'
-import { easeOut, GLIDE_MS, viewBetween } from '@/features/canvas/lib/canvasZoom'
+import { zoomAt, type Box, type CanvasView } from '@/features/canvas/lib/canvas'
+import { easeOut, fitBoxes, GLIDE_MS, viewBetween } from '@/features/canvas/lib/canvasZoom'
 import { useViewGestures } from '@/features/canvas/hooks/useViewGestures'
 
 const VIEW_SETTLE_MS = 400
@@ -23,9 +23,8 @@ export interface SurfaceView {
   schedule: () => void
   settle: () => void
   zoomBy: (factor: number) => void
-  /** Glides to the view, or jumps there under Reduce Motion; a press or any other move stops it. */
-  glideTo: (to: CanvasView) => void
-  size: () => { w: number; h: number }
+  /** Glides to show the boxes, or jumps there under Reduce Motion; a press or any other move stops it. */
+  fitTo: (boxes: readonly Box[]) => void
 }
 
 /** `paintMore` paints whatever else moves with the view in the same frame. */
@@ -103,7 +102,12 @@ export function useSurfaceView(
       }
       gliding = requestAnimationFrame(step)
     }
-    return { schedule, settle, zoomBy, glideTo, size, halt }
+    const fitTo = (boxes: readonly Box[]) => {
+      const { w, h } = size()
+      const to = fitBoxes(boxes, w, h)
+      if (to) glideTo(to)
+    }
+    return { schedule, settle, zoomBy, fitTo, halt }
   })
 
   useViewGestures(viewport, view, () => {

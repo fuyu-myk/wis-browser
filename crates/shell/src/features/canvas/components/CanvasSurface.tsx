@@ -77,7 +77,10 @@ import { useCardHeights } from '@/features/canvas/hooks/useCardHeights'
 import { useViewportPointer } from '@/features/canvas/hooks/useViewportPointer'
 import { slantOf } from '@/features/canvas/lib/canvasShapes'
 import { FAR_ZOOM, useSurfaceView, viewTransform } from '@/features/canvas/hooks/useSurfaceView'
-import { chosenBoxes, contentBoxes, fitBoxes } from '@/features/canvas/lib/canvasZoom'
+import { chosenBoxes, contentBoxes } from '@/features/canvas/lib/canvasZoom'
+import { foundBoxes } from '@/features/canvas/lib/canvasFind'
+import { useCanvasFind } from '@/features/canvas/hooks/useCanvasFind'
+import { CanvasFindBar } from '@/features/canvas/components/CanvasFind'
 
 const DRAG_SLOP = 3
 const NEW_FRAME_W = 480
@@ -173,7 +176,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
       boxOf,
     )
   }
-  const { view, zoom, schedule, settle: settleView, zoomBy, glideTo, size } = useSurfaceView(
+  const { view, zoom, schedule, settle: settleView, zoomBy, fitTo } = useSurfaceView(
     viewportRef,
     layerRef,
     zoomRef,
@@ -301,15 +304,10 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     fitAll() {
       props.current.onChange(setFitAll(docRef.current, !docRef.current.fitAll))
     },
-    zoomToFit() {
-      const to = fitBoxes(contentBoxes(docRef.current, boxOf), size().w, size().h)
-      if (to) glideTo(to)
-    },
+    zoomToFit: () => fitTo(contentBoxes(docRef.current, boxOf)),
     zoomToSelection() {
       const boxes = chosenBoxes(docRef.current, boxOf, selectedRef.current, pickedRef.current)
-      if (boxes.length === 0) return commands.zoomToFit()
-      const to = fitBoxes(boxes, size().w, size().h)
-      if (to) glideTo(to)
+      fitTo(boxes.length > 0 ? boxes : contentBoxes(docRef.current, boxOf))
     },
     collapse() {
       const open = menuState(docRef.current, selectedRef.current, false).restore
@@ -383,6 +381,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     },
     ...commands,
     canDuplicate: () => copying.canDuplicate(),
+    find: () => finding.show(),
     selectAll: () => select(new Set(docRef.current.cards.map((c) => c.id))),
     undo: () => props.current.onUndo(),
     redo: () => props.current.onRedo(),
@@ -479,6 +478,11 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
   const closeMenu = useCallback(() => setMenu(null), [])
   const pointer = useViewportPointer(viewportRef)
   const imageInput = useImageInput(viewportRef, pointer, canvasPoint, onImages)
+  const finding = useCanvasFind(doc, {
+    els: { cards: cardEls.current, frames: frameEls.current, edges: edgeEls.current },
+    go: (found) => fitTo(foundBoxes(docRef.current, boxOf, found)),
+    done: () => viewportRef.current?.focus({ preventScroll: true }),
+  })
   const copying = useCanvasCopy(viewportRef, pointer, canvasPoint, {
     doc: () => docRef.current,
     selection: () => selectedRef.current,
@@ -736,6 +740,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
           onClick={() => zoomBy(1 / view.current.k)}
         />
       </div>
+      <CanvasFindBar find={finding} />
       <CanvasProps
         doc={doc}
         selected={selected}

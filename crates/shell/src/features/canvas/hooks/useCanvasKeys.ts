@@ -17,6 +17,7 @@ export interface CanvasKeyActions {
   ungroup: () => void
   frameSelection: () => void
   selectAll: () => void
+  find: () => void
   zoomToFit: () => void
   zoomToSelection: () => void
   undo: () => void
@@ -31,6 +32,11 @@ export function useCanvasKeys(actions: CanvasKeyActions): void {
   useEffect(() => {
     let held = false
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault()
+        latest.current.find()
+        return
+      }
       if (typing(e.target)) return
       const act = latest.current
       const mod = e.metaKey || e.ctrlKey

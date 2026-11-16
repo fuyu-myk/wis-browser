@@ -1871,3 +1871,148 @@ body,
 .kb-ai-md tbody tr:last-child td {
   border-bottom: 0;
 }
+
+.canvas-find {
+  position: fixed;
+  left: 50%;
+  top: 14px;
+  z-index: 11;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  width: min(420px, calc(100vw - 280px));
+  min-width: 260px;
+  height: 32px;
+  padding: 0 4px 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--card-bg);
+  box-shadow: var(--card-shadow);
+  color: var(--text-secondary);
+  transform: translate(-50%, 0) scale(1);
+  transition: transform 200ms cubic-bezier(0.2, 0.7, 0.3, 1);
+  animation: canvas-find-in 200ms cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+@keyframes canvas-find-in {
+  from {
+    transform: translate(-50%, -10px) scale(0.97);
+  }
+}
+.canvas-find.is-closing {
+  transform: translate(-50%, -64px) scale(0.97);
+  pointer-events: none;
+}
+.canvas-find:focus-within {
+  border-color: var(--border-strong);
+}
+.canvas-find-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.canvas-find-input {
+  flex: 1;
+  min-width: 40px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font: 13px var(--font-sans);
+  outline: none;
+}
+.canvas-find-count {
+  flex: none;
+  font: 500 12px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.canvas-find-html {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-left: 4px;
+  font: 500 12px var(--font-sans);
+  white-space: nowrap;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.canvas-find-html input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.canvas-find button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.canvas-find button:hover:not(:disabled) {
+  background: var(--overlay);
+  color: var(--text-primary);
+}
+.canvas-find button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.canvas-find button svg {
+  width: 14px;
+  height: 14px;
+}
+@media (max-width: 680px) {
+  .canvas-find-html span {
+    display: none;
+  }
+}
+:root:has(.canvas-find:not(.is-closing)) .canvas-agent {
+  top: 54px;
+}
+.canvas-agent {
+  transition: top 200ms cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .canvas-find,
+  .canvas-agent {
+    animation: none;
+    transition: none;
+  }
+}
+
+.canvas-card[data-found]:not(.is-selected):not(.is-drawn),
+.canvas-frame[data-found]:not(.is-selected) {
+  border-color: var(--accent);
+}
+.canvas-card[data-found='current']:not(.is-drawn) {
+  border-color: var(--accent);
+  box-shadow: var(--edge-on), var(--card-shadow);
+}
+.canvas-frame[data-found='current'] {
+  border-color: var(--accent);
+  box-shadow: var(--edge-on);
+}
+.canvas-card.is-image[data-found='current']::after {
+  box-shadow: var(--edge-on);
+}
+.canvas-card.is-drawn[data-found] .canvas-shape path {
+  stroke: var(--accent);
+}
+.canvas-card.is-drawn[data-found='current'] .canvas-shape path {
+  stroke-width: 2;
+}
+.canvas-edge[data-found] {
+  stroke: var(--accent);
+}
+.canvas-edge[data-found='current'] {
+  stroke-width: 2;
+}
+.canvas-edge-label[data-found] {
+  fill: var(--accent);
+}

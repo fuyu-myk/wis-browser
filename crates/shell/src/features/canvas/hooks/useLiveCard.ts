@@ -1,6 +1,6 @@
 import { useEffect, useState, type MutableRefObject, type RefObject } from 'react'
 
-import { isEscapeFrom } from '@/features/canvas/components/CanvasHtml'
+import { isKeyFrom } from '@/features/canvas/components/CanvasHtml'
 
 /** The HTML card taking input; a click outside it or its Escape ends that. */
 export function useLiveCard(
@@ -19,7 +19,7 @@ export function useLiveCard(
       if (!card()?.contains(e.target as Node)) setLive(null)
     }
     const onMessage = (e: MessageEvent) => {
-      if (isEscapeFrom(e, card()?.querySelector('iframe'))) setLive(null)
+      if (isKeyFrom(e, card()?.querySelector('iframe'), 'escape')) setLive(null)
     }
     window.addEventListener('pointerdown', onDown, true)
     window.addEventListener('message', onMessage)

@@ -2,14 +2,15 @@ import { useEffect, useRef } from 'react'
 
 export const CARD_FRAME_PATH = '/frame'
 
-export function isEscapeFrom(e: MessageEvent, frame: HTMLIFrameElement | null | undefined): boolean {
+/** Escape or Cmd+F pressed inside a card's frame. */
+export function isKeyFrom(e: MessageEvent, frame: Element | null | undefined, key: 'escape' | 'find'): boolean {
   const data: unknown = e.data
   return (
-    !!frame &&
+    frame instanceof HTMLIFrameElement &&
     e.source === frame.contentWindow &&
     typeof data === 'object' &&
     data !== null &&
-    (data as { wisCard?: unknown }).wisCard === 'escape'
+    (data as { wisCard?: unknown }).wisCard === key
   )
 }
 

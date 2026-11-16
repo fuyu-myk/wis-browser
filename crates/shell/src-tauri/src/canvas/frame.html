@@ -47,6 +47,11 @@
     })
     addEventListener('keydown', function (k) {
       if (k.key === 'Escape') parent.postMessage({ wisCard: 'escape' }, '*')
+      var find = (k.metaKey || k.ctrlKey) && !k.shiftKey && !k.altKey && k.key.toLowerCase() === 'f'
+      if (find) {
+        k.preventDefault()
+        parent.postMessage({ wisCard: 'find' }, '*')
+      }
     }, true)
   })
 </script>
