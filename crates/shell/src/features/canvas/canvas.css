@@ -418,6 +418,20 @@ body,
   tab-size: 2;
 }
 
+.canvas-guides {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+.canvas-guides line {
+  stroke: var(--accent);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
 .canvas-edges {
   position: absolute;
   left: 0;

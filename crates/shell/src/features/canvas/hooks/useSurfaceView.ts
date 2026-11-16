@@ -25,6 +25,7 @@ export interface SurfaceView {
   zoomBy: (factor: number) => void
   /** Glides to show the boxes, or jumps there under Reduce Motion; a press or any other move stops it. */
   fitTo: (boxes: readonly Box[]) => void
+  size: () => { w: number; h: number }
 }
 
 /** `paintMore` paints whatever else moves with the view in the same frame. */
@@ -107,7 +108,7 @@ export function useSurfaceView(
       const to = fitBoxes(boxes, w, h)
       if (to) glideTo(to)
     }
-    return { schedule, settle, zoomBy, fitTo, halt }
+    return { schedule, settle, zoomBy, fitTo, size, halt }
   })
 
   useViewGestures(viewport, view, () => {

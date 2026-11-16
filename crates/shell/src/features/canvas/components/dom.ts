@@ -17,8 +17,10 @@ export function follow(move: (e: PointerEvent) => void, done: (e: PointerEvent) 
   const up = (e: PointerEvent) => {
     window.removeEventListener('pointermove', move)
     window.removeEventListener('pointerup', up)
+    window.removeEventListener('pointercancel', up)
     done(e)
   }
   window.addEventListener('pointermove', move)
   window.addEventListener('pointerup', up)
+  window.addEventListener('pointercancel', up)
 }

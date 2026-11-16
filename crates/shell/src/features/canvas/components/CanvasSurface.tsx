@@ -80,6 +80,7 @@ import { FAR_ZOOM, useSurfaceView, viewTransform } from '@/features/canvas/hooks
 import { chosenBoxes, contentBoxes } from '@/features/canvas/lib/canvasZoom'
 import { foundBoxes } from '@/features/canvas/lib/canvasFind'
 import { useCanvasFind } from '@/features/canvas/hooks/useCanvasFind'
+import { useSnapGuides } from '@/features/canvas/hooks/useSnapGuides'
 import { CanvasFindBar } from '@/features/canvas/components/CanvasFind'
 
 const DRAG_SLOP = 3
@@ -160,6 +161,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     slant: slantOf(card),
   })
   const paintRest = () => {
+    snapping.paint()
     const s = sizing.current
     const sized = s && (s.kind === 'frame' ? frameEls : cardEls).current.get(s.id)
     if (s && sized) {
@@ -176,7 +178,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
       boxOf,
     )
   }
-  const { view, zoom, schedule, settle: settleView, zoomBy, fitTo } = useSurfaceView(
+  const { view, zoom, schedule, settle: settleView, zoomBy, fitTo, size } = useSurfaceView(
     viewportRef,
     layerRef,
     zoomRef,
@@ -184,6 +186,12 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     onView,
     paintRest,
   )
+  const snapping = useSnapGuides({
+    doc: () => docRef.current,
+    view: () => view.current,
+    size,
+    boxOf: (card) => boxOf(card),
+  })
   const far = zoom < FAR_ZOOM
   const awakeCards = useAwakeCards(viewportRef)
   const wanted = !far && doc.cards.some((c) => c.kind === 'html' && !c.collapsed && awakeCards.awake.has(c.id))
@@ -221,6 +229,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
   ) => {
     const start = { px: e.clientX, py: e.clientY }
     let base: DragBase | null = null
+    let snap: ReturnType<typeof snapping.move> | null = null
     follow(
       (ev) => {
         const dx = ev.clientX - start.px
@@ -230,13 +239,16 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
           const own = { doc: docRef.current, cards, frames: frameIds }
           const made = copy ? copying.carry(cards, frameIds) : own
           base = made ? dragBase(made.doc, made.cards, made.frames) : NO_DRAG
+          snap = base === NO_DRAG ? null : snapping.move(base)
         }
-        if (base === NO_DRAG) return
+        if (!snap) return
         const k = view.current.k
-        dragged.current = { ...base, dx: dx / k, dy: dy / k }
+        dragged.current = { ...base, ...snap(dx / k, dy / k, ev.metaKey) }
         schedule()
       },
       () => {
+        snapping.clear()
+        schedule()
         const d = dragged.current
         dragged.current = null
         if (!d) return onClick?.()
@@ -256,20 +268,23 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     commit: (doc: CanvasDoc, w: number, h: number) => CanvasDoc,
   ) => {
     const start = { px: e.clientX, py: e.clientY }
+    const item = [...docRef.current.cards, ...docRef.current.frames].find((i) => i.id === target.id)
+    const box = { id: target.id, x: item?.x ?? 0, y: item?.y ?? 0, w: target.w, h: target.h }
+    const fit = snapping.resize(box, { x: true, y: kind !== 'note' && !limits.ratio }, (w, h) =>
+      limits.ratio
+        ? withRatio(w, limits.ratio, limits)
+        : { w: clamp(w, limits.minW, limits.maxW), h: kind === 'note' ? target.h : clamp(h, limits.minH, limits.maxH) },
+    )
     follow(
       (ev) => {
         const k = view.current.k
-        const w = target.w + (ev.clientX - start.px) / k
-        const size = limits.ratio
-          ? withRatio(w, limits.ratio, limits)
-          : {
-              w: clamp(w, limits.minW, limits.maxW),
-              h: clamp(target.h + (ev.clientY - start.py) / k, limits.minH, limits.maxH),
-            }
+        const size = fit(target.w + (ev.clientX - start.px) / k, target.h + (ev.clientY - start.py) / k, ev.metaKey)
         sizing.current = { kind, id: target.id, ...size }
         schedule()
       },
       () => {
+        snapping.clear()
+        schedule()
         const s = sizing.current
         sizing.current = null
         if (s) delete (s.kind === 'frame' ? frameEls : cardEls).current.get(s.id)?.dataset.sizing
@@ -721,6 +736,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
               <CardEditor text="" onDone={commitDraft} />
             </div>
           )}
+          <svg className="canvas-guides" ref={snapping.layer} aria-hidden />
         </div>
         {marquee && (
           <div
