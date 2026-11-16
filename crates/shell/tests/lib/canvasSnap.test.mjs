@@ -37,7 +37,7 @@ describe('a move', () => {
   })
 
   test('stays put out of reach', () => {
-    assert.deepEqual(snap.snapMove(box(250, 150, 100, 50), [plan], 6), { dx: 0, dy: 0, guides: [] })
+    assert.deepEqual(snap.snapMove(box(250, 150, 100, 50), [plan], 6), { dx: 0, dy: 0, guides: [], gaps: [] })
   })
 
   test('one guide covers every item on the same line', () => {
@@ -45,6 +45,100 @@ describe('a move', () => {
     const moved = snap.snapMove(box(2, 300, 80, 40), [plan, below], 6)
     assert.equal(moved.dx, -2)
     assert.deepEqual(moved.guides, [{ axis: 'x', at: 0, from: 0, to: 640 }])
+  })
+})
+
+describe('equal spacing', () => {
+  const left = box(0, 0, 100, 50)
+  const right = box(300, 0, 100, 50)
+
+  test('centres a card between its neighbours, marking both gaps', () => {
+    const moved = snap.snapMove(box(147, 0, 100, 50), [left, right], 6)
+    assert.equal(moved.dx, 3)
+    assert.deepEqual(moved.gaps, [
+      { axis: 'x', from: 100, to: 150, lo: 0, hi: 50 },
+      { axis: 'x', from: 250, to: 300, lo: 0, hi: 50 },
+    ])
+  })
+
+  test('repeats a gap the row already has', () => {
+    const near = box(150, 0, 100, 50)
+    const moved = snap.snapMove(box(303, 10, 100, 50), [left, near], 6)
+    assert.equal(moved.dx, -3, 'the same 50 after the last card')
+    assert.deepEqual(
+      moved.gaps.map((g) => [g.from, g.to]),
+      [
+        [250, 300],
+        [100, 150],
+      ],
+    )
+  })
+
+  test('works down a column too', () => {
+    const top = box(0, 0, 100, 40)
+    const middle = box(0, 70, 100, 40)
+    const moved = snap.snapMove(box(5, 142, 100, 40), [top, middle], 6)
+    assert.equal(moved.dy, -2, 'the same 30 below the middle card')
+    assert.deepEqual(
+      moved.gaps.map((g) => [g.axis, g.from, g.to]),
+      [
+        ['y', 110, 140],
+        ['y', 40, 70],
+      ],
+    )
+  })
+
+  test('a frame counts by its edge, not the cards nested in it', () => {
+    const frame = box(0, -50, 1000, 200)
+    const nested = box(100, 0, 100, 50)
+    const after = box(1100, 0, 100, 50)
+    const moved = snap.snapMove(box(1296, 0, 100, 50), [frame, nested, after], 6)
+    assert.equal(moved.dx, 4, 'the 100 between the frame and the card after it')
+    assert.deepEqual(
+      moved.gaps.map((g) => [g.from, g.to]),
+      [
+        [1200, 1300],
+        [1000, 1100],
+      ],
+    )
+  })
+
+  test('inside a frame, the cards in it set the spacing', () => {
+    const frame = box(0, -50, 1000, 200)
+    const moved = snap.snapMove(box(497, 0, 100, 50), [frame, box(100, 0, 100, 50), box(300, 0, 100, 50)], 6)
+    assert.equal(moved.dx, 3)
+    assert.deepEqual(
+      moved.gaps.map((g) => [g.from, g.to]),
+      [
+        [400, 500],
+        [200, 300],
+      ],
+    )
+  })
+
+  test('a repeated gap never lands it on another item', () => {
+    const items = [box(0, 0, 100, 50), box(200, 0, 100, 50), box(420, 0, 100, 50)]
+    assert.equal(snap.snapMove(box(395, 0, 100, 50), items, 6).dx, 0)
+  })
+
+  test('only the run of even gaps next to it is marked', () => {
+    const items = [box(0, 0, 100, 50), box(124, 0, 100, 50), box(400, 0, 100, 50), box(524, 0, 100, 50)]
+    const moved = snap.snapMove(box(650, 0, 100, 50), items, 6)
+    assert.equal(moved.dx, -2)
+    assert.deepEqual(
+      moved.gaps.map((g) => [g.from, g.to]),
+      [
+        [624, 648],
+        [500, 524],
+      ],
+    )
+  })
+
+  test('only items in line with it count', () => {
+    const elsewhere = box(150, 500, 100, 50)
+    const moved = snap.snapMove(box(303, 0, 100, 50), [left, elsewhere], 6)
+    assert.equal(moved.dx, 0)
+    assert.deepEqual(moved.gaps, [])
   })
 })
 
