@@ -6,6 +6,7 @@ import { titleOf } from '@/features/canvas/lib/canvasAgent'
 import { imageSrc } from '@/features/canvas/lib/canvasImages'
 import type { Next } from '@/features/canvas/lib/canvasMindMap'
 import { isDrawn } from '@/features/canvas/lib/canvasShapes'
+import { continueTask, type Edit } from '@/features/canvas/lib/canvasTasks'
 import { SIDE_SCROLLERS } from '@/features/canvas/lib/canvasWheel'
 import { cx } from '@/lib/cx'
 import { isWebUrl } from '@/lib/url'
@@ -29,6 +30,7 @@ export interface CardHandlers {
   restore: (id: string) => void
   commit: (id: string, text: string) => void
   next: (id: string, text: string, way: Next) => void
+  check: (id: string, line: number) => void
 }
 
 interface CardProps {
@@ -112,6 +114,7 @@ export const Card = memo(function Card({ card, selected, editing, live, paused, 
   const folded = card.collapsed !== undefined
   const shape = folded ? undefined : card.shape
   const shaped = useShapeHeight(shape, card.h ?? 0, editing, root, folded)
+  const check = useCallback((line: number) => handlers.check(id, line), [handlers, id])
   return (
     <div
       className={cx('canvas-card', {
@@ -161,9 +164,9 @@ export const Card = memo(function Card({ card, selected, editing, live, paused, 
       ) : html ? (
         <HtmlFrame html={card.text} live={live} />
       ) : shape ? (
-        <ShapeText text={card.text} onOpenLink={openLink} textRef={shaped.textRef} />
+        <ShapeText text={card.text} onOpenLink={openLink} onCheck={check} textRef={shaped.textRef} />
       ) : (
-        <AiMarkdown text={card.text} onOpenLink={openLink} />
+        <AiMarkdown text={card.text} onOpenLink={openLink} onCheck={check} />
       )}
       {html && selected && still && !folded && (
         <button
@@ -217,6 +220,23 @@ function nextOf(e: KeyboardEvent<HTMLTextAreaElement>): Next | null {
   return e.key === 'Enter' && mod ? 'sibling' : null
 }
 
+/** Makes `edit` as typing would. */
+function apply(el: HTMLTextAreaElement, edit: Edit): void {
+  el.setSelectionRange(edit.from, edit.to)
+  const done = edit.insert === '' ? document.execCommand('delete') : document.execCommand('insertText', false, edit.insert)
+  if (!done) el.setRangeText(edit.insert, edit.from, edit.to, 'end')
+}
+
+function taskEnter(e: KeyboardEvent<HTMLTextAreaElement>): boolean {
+  const el = e.currentTarget
+  if (e.key !== 'Enter' || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.nativeEvent.isComposing) return false
+  const edit = el.selectionStart === el.selectionEnd ? continueTask(el.value, el.selectionStart) : null
+  if (!edit) return false
+  e.preventDefault()
+  apply(el, edit)
+  return true
+}
+
 export function CardEditor({ text, code = false, onDone, onNext }: CardEditorProps) {
   const ref = useRef<HTMLTextAreaElement>(null)
   const handed = useRef(false)
@@ -250,6 +270,7 @@ export function CardEditor({ text, code = false, onDone, onNext }: CardEditorPro
       onPointerDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
         if (e.key === 'Escape') e.currentTarget.blur()
+        if (!code && taskEnter(e)) return fit()
         const way = onNext ? nextOf(e) : null
         if (!way || !onNext) return
         e.preventDefault()

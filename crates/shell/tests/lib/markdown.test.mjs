@@ -189,6 +189,33 @@ describe('blocks', () => {
     )
   })
 
+  test('a box after the marker makes a task, ticked by x, with its line in the text', () => {
+    const [, list] = parseMarkdown('Trip\n- [ ] Book\n- [x] Pack\n- [X] *Go*\n- plain')
+    assert.deepEqual(list.items, [
+      { depth: 0, spans: [text('Book')], task: { done: false, line: 1 } },
+      { depth: 0, spans: [text('Pack')], task: { done: true, line: 2 } },
+      { depth: 0, spans: [{ kind: 'em', text: 'Go' }], task: { done: true, line: 3 } },
+      { depth: 0, spans: [text('plain')] },
+    ])
+  })
+
+  test('numbered and empty items can be tasks', () => {
+    const [list] = parseMarkdown('1. [ ] a\n2) [x]')
+    assert.deepEqual(list.items, [
+      { depth: 0, spans: [text('a')], task: { done: false, line: 0 } },
+      { depth: 0, spans: [], task: { done: true, line: 1 } },
+    ])
+  })
+
+  test('a box needs a space after it and a space or x inside', () => {
+    const [list] = parseMarkdown('- [ ]a\n- [y] b\n- [] c')
+    assert.deepEqual(
+      list.items.map((i) => i.task),
+      [undefined, undefined, undefined],
+    )
+    assert.deepEqual(list.items[0].spans, [text('[ ]a')])
+  })
+
   test('a list ends at the first line that is not an item', () => {
     assert.deepEqual(parseMarkdown('lead\n- a\nafter').map((b) => b.kind), ['paragraph', 'list', 'paragraph'])
   })

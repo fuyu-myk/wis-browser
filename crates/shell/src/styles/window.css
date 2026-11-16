@@ -8934,6 +8934,38 @@ body[data-close-btn="hidden"] .kb-topbar .h-tab .close { display: none; }
 }
 .kb-ai-md li > ul,
 .kb-ai-md li > ol { margin-top: 3px; }
+.kb-ai-md .kb-ai-task { list-style: none; }
+.kb-ai-task-box {
+  appearance: none;
+  position: relative;
+  display: inline-block;
+  box-sizing: border-box;
+  width: 13px;
+  height: 13px;
+  margin: 0 5px 0 -18px;
+  border: 1.5px solid var(--text-tertiary);
+  border-radius: 4px;
+  vertical-align: -1px;
+}
+.kb-ai-task-box:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.kb-ai-task-box:checked::after {
+  content: '';
+  position: absolute;
+  top: 0.25px;
+  left: 2.75px;
+  width: 3px;
+  height: 6px;
+  border: solid var(--text-on-accent);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.kb-ai-task[data-done] > .kb-ai-task-text {
+  color: var(--text-tertiary);
+  text-decoration: line-through;
+}
 .kb-ai-md blockquote {
   margin: 0;
   padding-left: 10px;

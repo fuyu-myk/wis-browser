@@ -6,14 +6,15 @@ import { outline, shapeHeight, type NoteShape } from '@/features/canvas/lib/canv
 interface ShapeTextProps {
   text: string
   onOpenLink: (href: string) => void
+  onCheck?: (line: number) => void
   textRef?: RefObject<HTMLDivElement>
 }
 
 /** A shaped note's text, in the block its shape insets (canvas.css). */
-export function ShapeText({ text, onOpenLink, textRef }: ShapeTextProps) {
+export function ShapeText({ text, onOpenLink, onCheck, textRef }: ShapeTextProps) {
   return (
     <div ref={textRef} className="canvas-shape-text">
-      <AiMarkdown text={text} onOpenLink={onOpenLink} />
+      <AiMarkdown text={text} onOpenLink={onOpenLink} onCheck={onCheck} />
     </div>
   )
 }

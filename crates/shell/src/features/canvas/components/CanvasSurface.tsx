@@ -77,6 +77,7 @@ import { slantOf } from '@/features/canvas/lib/canvasShapes'
 import { FAR_ZOOM, useSurfaceView, viewTransform } from '@/features/canvas/hooks/useSurfaceView'
 import { chosenBoxes, contentBoxes } from '@/features/canvas/lib/canvasZoom'
 import { foundBoxes } from '@/features/canvas/lib/canvasFind'
+import { toggleTask } from '@/features/canvas/lib/canvasTasks'
 import { useCanvasFind } from '@/features/canvas/hooks/useCanvasFind'
 import { useSnapGuides } from '@/features/canvas/hooks/useSnapGuides'
 import { useMindMap } from '@/features/canvas/hooks/useMindMap'
@@ -615,6 +616,11 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     next(id, text, way) {
       setEditing(null)
       mind.finish(id, text, way)
+    },
+    check(id, line) {
+      const current = docRef.current.cards.find((c) => c.id === id)
+      const text = current && toggleTask(current.text, line)
+      if (current && text !== current.text) props.current.onChange(updateCard(docRef.current, id, { text }))
     },
   }).current
 

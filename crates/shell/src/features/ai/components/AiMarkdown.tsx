@@ -1,7 +1,7 @@
 import { createContext, Fragment, memo, useContext, type ReactNode } from 'react'
 
 import { codeRuns } from '@/features/ai/lib/codeTokens'
-import { parseMarkdown, type Block, type ListItem, type Span } from '@/features/ai/lib/markdown'
+import { parseMarkdown, type Block, type ListItem, type Span, type Task } from '@/features/ai/lib/markdown'
 import { hostOf } from '@/features/ai/lib/ai'
 import { splitCitations } from '@/features/ai/lib/research'
 import { isWebUrl } from '@/lib/url'
@@ -14,12 +14,35 @@ interface Citations {
 
 const CitationsContext = createContext<Citations | undefined>(undefined)
 
+/** Ticks or clears the task on a line of the text. */
+type OnCheck = (line: number) => void
+
+const CheckContext = createContext<OnCheck | undefined>(undefined)
+
 interface AiMarkdownProps {
   text: string
   /** Receives only http(s) hrefs; refused schemes render as plain text. The
    *  visible text rides along for the deceptive-text check. */
   onOpenLink: (href: string, text: string) => void
   citations?: Citations
+  /** Without it, checklist boxes are read-only. */
+  onCheck?: OnCheck
+}
+
+function TaskBox({ task, label }: { task: Task; label: string }) {
+  const onCheck = useContext(CheckContext)
+  return (
+    <input
+      type="checkbox"
+      className="kb-ai-task-box"
+      checked={task.done}
+      disabled={!onCheck}
+      aria-label={label}
+      onChange={() => onCheck?.(task.line)}
+      onPointerDown={onCheck && ((e) => e.stopPropagation())}
+      onDoubleClick={onCheck && ((e) => e.stopPropagation())}
+    />
+  )
 }
 
 function PlainText({ text }: { text: string }) {
@@ -102,11 +125,21 @@ function listOf(
         children.push(items[j])
         j += 1
       }
+      const { spans, task } = items[i]
+      const nested = children.length > 0 && listOf(children, ordered, depth + 1, onOpenLink)
       out.push(
-        <li key={i}>
-          {spansOf(items[i].spans, onOpenLink)}
-          {children.length > 0 && listOf(children, ordered, depth + 1, onOpenLink)}
-        </li>,
+        task ? (
+          <li key={i} className="kb-ai-task" data-done={task.done || undefined}>
+            <TaskBox task={task} label={spans.map((s) => s.text).join('') || 'Task'} />
+            <span className="kb-ai-task-text">{spansOf(spans, onOpenLink)}</span>
+            {nested}
+          </li>
+        ) : (
+          <li key={i}>
+            {spansOf(spans, onOpenLink)}
+            {nested}
+          </li>
+        ),
       )
       i = j
     } else {
@@ -210,14 +243,17 @@ export const AiMarkdown = memo(function AiMarkdown({
   text,
   onOpenLink,
   citations,
+  onCheck,
 }: AiMarkdownProps) {
   return (
     <CitationsContext.Provider value={citations}>
-      <div className="kb-ai-text kb-ai-md">
-        {parseMarkdown(text).map((block, i) => (
-          <BlockView key={i} block={block} onOpenLink={onOpenLink} />
-        ))}
-      </div>
+      <CheckContext.Provider value={onCheck}>
+        <div className="kb-ai-text kb-ai-md">
+          {parseMarkdown(text).map((block, i) => (
+            <BlockView key={i} block={block} onOpenLink={onOpenLink} />
+          ))}
+        </div>
+      </CheckContext.Provider>
     </CitationsContext.Provider>
   )
 })

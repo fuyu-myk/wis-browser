@@ -15,9 +15,15 @@ export type Span =
   | { kind: 'code'; text: string }
   | { kind: 'link'; text: string; href: string }
 
+export interface Task {
+  done: boolean
+  line: number
+}
+
 export interface ListItem {
   depth: number
   spans: Span[]
+  task?: Task
 }
 
 export type Block =
@@ -32,6 +38,7 @@ export type Block =
 const HEADING = /^(#{1,6})\s+(.*)$/
 const FENCE = /^```([A-Za-z0-9+#._-]*)\s*$/
 const LIST_ITEM = /^(\s*)([-*+]|\d{1,3}[.)])\s+(.*)$/
+const TASK = /^\[([ xX])\](?:\s+(.*))?$/
 const QUOTE = /^>\s?(.*)$/
 const RULE = /^ {0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/
 const TABLE_ROW = /^\s*\|(.+)\|\s*$/
@@ -172,7 +179,12 @@ export function parseMarkdown(text: string): Block[] {
         const next = LIST_ITEM.exec(lines[i])
         if (!next) break
         const depth = Math.min(Math.floor(next[1].length / 2), 2)
-        items.push({ depth, spans: parseSpans(next[3]) })
+        const box = TASK.exec(next[3])
+        items.push(
+          box
+            ? { depth, spans: parseSpans(box[2] ?? ''), task: { done: box[1] !== ' ', line: i } }
+            : { depth, spans: parseSpans(next[3]) },
+        )
         i += 1
       }
       blocks.push({ kind: 'list', ordered, items })
