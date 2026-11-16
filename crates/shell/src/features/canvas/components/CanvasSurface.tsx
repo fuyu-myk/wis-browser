@@ -73,7 +73,7 @@ import { useLiveCard } from '@/features/canvas/hooks/useLiveCard'
 import { useCardFit } from '@/features/canvas/hooks/useCardFit'
 import { useCanvasKeys } from '@/features/canvas/hooks/useCanvasKeys'
 import { useImageInput, type OnImages } from '@/features/canvas/hooks/useImageInput'
-import { useCanvasCopy } from '@/features/canvas/hooks/useCanvasCopy'
+import { useCanvasCopy, type ClipImages } from '@/features/canvas/hooks/useCanvasCopy'
 import { useCardHeights } from '@/features/canvas/hooks/useCardHeights'
 import { useViewportPointer } from '@/features/canvas/hooks/useViewportPointer'
 import { slantOf } from '@/features/canvas/lib/canvasShapes'
@@ -93,6 +93,7 @@ interface CanvasSurfaceProps {
   onUndo: () => void
   onRedo: () => void
   onImages: OnImages
+  clipImages: ClipImages
   pulse: CardPulse
   handle?: MutableRefObject<SurfaceHandle | null>
 }
@@ -122,7 +123,7 @@ const viewTransform = ({ x, y, k }: CanvasView) => `translate3d(${x}px,${y}px,0)
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n))
 const sameSet = (a: Selection, b: Selection) => a.size === b.size && [...a].every((id) => b.has(id))
 
-export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, onImages, pulse, handle }: CanvasSurfaceProps) {
+export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, onImages, clipImages, pulse, handle }: CanvasSurfaceProps) {
   const viewportRef = useRef<HTMLDivElement>(null)
   const layerRef = useRef<HTMLDivElement>(null)
   const zoomRef = useRef<HTMLButtonElement>(null)
@@ -511,6 +512,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     boxOf,
     heightOf,
     adopt,
+    images: clipImages,
     change: (next) => props.current.onChange(next),
     show(clip) {
       const outer = [...clip.frames].sort((a, b) => b.w * b.h - a.w * a.h)[0]

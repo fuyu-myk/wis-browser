@@ -67,6 +67,10 @@ export interface CanvasChannel {
   aiReadDocument: (kind: DocumentKind, data: string, maxChars: number) => Promise<DocumentOutcome>
   /** Stores an image, and its preview when given, both as base64; resolves to its id. */
   putImage: (data: string, preview?: string) => Promise<string>
+  /** The images a copy holds, which a paste in another workspace may take. */
+  offerImages: (ids: string[]) => Promise<null>
+  /** Brings offered images into this workspace, for a paste to show. */
+  takeImages: (ids: string[]) => Promise<null>
   /** Starts on-device dictation; what it hears arrives through `onMic`. */
   aiMicStart: () => Promise<null>
   aiMicStop: () => Promise<null>
@@ -187,6 +191,8 @@ export function createCanvasChannel(post: ((text: string) => void) | null): Canv
         if (typeof id !== 'string' || !IMAGE_ID.test(id)) throw new Error('Wis could not keep that image.')
         return id
       }),
+    offerImages: (ids) => request({ op: 'offerImages', ids }),
+    takeImages: (ids) => request({ op: 'takeImages', ids }),
     aiMicStart: () => request({ op: 'aiMicStart' }),
     aiMicStop: () => request({ op: 'aiMicStop' }),
     mic: (raw) => {

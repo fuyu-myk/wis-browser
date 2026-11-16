@@ -73,6 +73,11 @@ export function clipText(clip: Clip): string {
     .join('\n\n')
 }
 
+/** The images the clip's cards show, each once. */
+export function clipImages(clip: Clip): string[] {
+  return [...new Set(clip.cards.flatMap((c) => (c.image ? [c.image.id] : [])))]
+}
+
 export function writeClip(clip: Clip): string {
   return serializeDoc({ version: 1, view: { x: 0, y: 0, k: 1 }, ...clip })
 }

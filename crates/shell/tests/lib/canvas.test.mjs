@@ -146,6 +146,21 @@ describe('the channel', () => {
     assert.equal((await creating).name, 'Trip')
   })
 
+  test('a copy offers its images, and a paste takes them, by id', async () => {
+    const { posted, channel } = setup()
+    const ids = ['0123456789abcdef0123456789abcdef']
+    const offering = channel.offerImages(ids)
+    const taking = channel.takeImages(ids)
+    assert.deepEqual(posted, [
+      { id: 1, op: 'offerImages', ids },
+      { id: 2, op: 'takeImages', ids },
+    ])
+    channel.reply({ id: 1, ok: true })
+    channel.reply({ id: 2, ok: false, error: 'That image is no longer on its canvas.' })
+    assert.equal(await offering, null)
+    await assert.rejects(taking, /no longer on its canvas/)
+  })
+
   test('an image is sent with its op first and comes back as its id', async () => {
     const posted = []
     const channel = createCanvasChannel((text) => posted.push(text))

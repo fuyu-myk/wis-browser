@@ -250,6 +250,26 @@ describe('long pasted text', () => {
   })
 })
 
+describe('images a clip carries', () => {
+  const pic = (id, image) => ({
+    ...note(id, 0, 0, `${id}.png`),
+    kind: 'image',
+    h: 100,
+    image: { id: image, w: 10, h: 10 },
+  })
+  const [a, b] = ['a'.repeat(32), 'b'.repeat(32)]
+
+  test('are named once each, in the order of their cards', () => {
+    const board = doc([pic('i1', b), note('n', 0, 0), pic('i2', a), pic('i3', b)])
+    const clip = copy.clipOf(board, new Set(['i1', 'n', 'i2', 'i3']))
+    assert.deepEqual(copy.clipImages(clip), [b, a])
+  })
+
+  test('are none for a clip of notes', () => {
+    assert.deepEqual(copy.clipImages(copy.clipOf(board, new Set(['a', 'b']))), [])
+  })
+})
+
 describe('copies an Alt-drag carries off', () => {
   const ofClip = (clip) => ({
     cards: new Set(clip.cards.map((c) => c.id)),

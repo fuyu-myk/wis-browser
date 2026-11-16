@@ -77,7 +77,7 @@ impl ImageFiles {
     }
 
     /// Links a kept image, and its preview when it has one, into another
-    /// workspace's folder.
+    /// workspace's folder, marked new as a write would be.
     pub(super) fn link(&self, from: WorkspaceId, to: WorkspaceId, id: &str) -> std::io::Result<()> {
         let (source, dir) = (self.dir(from), self.dir(to));
         let _io = IO.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -86,11 +86,16 @@ impl ImageFiles {
             (id.to_owned(), true),
             (format!("{id}{PREVIEW_FILE}"), false),
         ] {
-            match held_files::hard_link(&source.join(&name), &dir.join(&name)) {
+            let target = dir.join(&name);
+            match held_files::hard_link(&source.join(&name), &target) {
                 Err(err) if err.kind() == ErrorKind::AlreadyExists => {}
-                Err(err) if err.kind() == ErrorKind::NotFound && !needed => {}
+                Err(err) if err.kind() == ErrorKind::NotFound && !needed => continue,
                 other => other?,
             }
+            fs::File::options()
+                .append(true)
+                .open(&target)?
+                .set_modified(SystemTime::now())?;
         }
         Ok(())
     }
@@ -425,6 +430,40 @@ mod tests {
         assert_eq!(files.read(to, &id, false).unwrap(), Some(png()));
         assert_eq!(files.preview(to, &id).unwrap(), Some(jpeg()));
         assert!(files.link(from, bare, &id).is_err(), "nothing to link from");
+    }
+
+    #[test]
+    fn a_linked_image_is_new_to_a_prune_that_began_before_it() {
+        let scratch = Scratch::new();
+        let files = scratch.files();
+        let (from, to) = (WorkspaceId::new(), WorkspaceId::new());
+        let id = image_id(PNG);
+        files.put(from, &id, &png(), Some(&jpeg())).unwrap();
+        let old = SystemTime::now() - Duration::from_secs(3600);
+        for name in [id.clone(), format!("{id}{PREVIEW_FILE}")] {
+            fs::File::options()
+                .append(true)
+                .open(files.dir(from).join(name))
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        }
+        let launched = SystemTime::now() - Duration::from_secs(60);
+        files.link(from, to, &id).unwrap();
+        let known = HashSet::from([to]);
+        let pruned = files.prune(launched, &known, |_| Ok(HashSet::new()));
+        assert_eq!(pruned.unwrap(), 0);
+        assert_eq!(files.read(to, &id, true).unwrap(), Some(jpeg()));
+
+        fs::File::options()
+            .append(true)
+            .open(files.dir(to).join(&id))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        files.link(from, to, &id).unwrap();
+        let pruned = files.prune(launched, &known, |_| Ok(HashSet::new()));
+        assert_eq!(pruned.unwrap(), 0, "one already there is marked new too");
     }
 
     #[test]

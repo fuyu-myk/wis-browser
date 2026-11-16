@@ -299,6 +299,7 @@ export function CanvasApp({ channel }: { channel: CanvasChannel }) {
         onUndo={onUndo}
         onRedo={onRedo}
         onImages={addImages}
+        clipImages={channel}
         pulse={pulse}
         handle={surface}
       />

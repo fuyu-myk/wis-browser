@@ -5,9 +5,11 @@
 //! Images are files per workspace (`canvas-images/<workspace>/<id>`,
 //! the preview beside it as `<id>.small`), kept out of the database; private
 //! workspaces keep theirs in memory. Canvas tabs of the same workspace read
-//! them at `/image/<id>` and `/image/<id>/small`.
+//! them at `/image/<id>` and `/image/<id>/small`. A paste in another
+//! workspace takes what the last copy offered (`offer.rs`).
 
 mod files;
+mod offer;
 mod private;
 
 use std::collections::HashSet;
@@ -25,6 +27,7 @@ use wis_core::{WisError, WisResult, WorkspaceId};
 
 use crate::canvas::store::CanvasTab;
 use files::ImageFiles;
+use offer::Offer;
 use private::{Kept, PrivateImages};
 
 pub const MAX_PUT_MESSAGE: usize = (MAX_IMAGE_BYTES + MAX_PREVIEW_BYTES).div_ceil(3) * 4 + 4096;
@@ -32,9 +35,12 @@ const DIR: &str = "canvas-images";
 const PATH: &str = "/image/";
 const PREVIEW: &str = "/small";
 const PUT_HEAD: &str = r#","op":"putImage""#;
+/// Maximum cards a copy can hold (`MAX_CARDS` in canvas.ts).
+const MAX_OFFERED: usize = 5000;
 
 static FILES: OnceLock<ImageFiles> = OnceLock::new();
 static PRIVATE: LazyLock<Mutex<PrivateImages>> = LazyLock::new(Default::default);
+static OFFER: Mutex<Option<Offer>> = Mutex::new(None);
 
 pub fn start(app_data: &Path) {
     let _ = FILES.set(ImageFiles::new(app_data.join(DIR)));
@@ -175,11 +181,11 @@ pub fn shown(tab: CanvasTab, id: &str, preview: bool) -> Option<(ImageBytes, boo
         .map(|full| (full, preview))
 }
 
-/// Blocking: a stored image and its own preview, for a backup.
+/// Blocking: a stored image and its own preview, for a backup or a paste.
 pub fn backed_up(workspace: WorkspaceId, id: &str) -> Option<(ImageBytes, Option<ImageBytes>)> {
     let files = FILES.get()?;
     let logged = |err: std::io::Error| {
-        log::warn!("reading a canvas image for a backup: {err}");
+        log::warn!("reading a canvas image to copy: {err}");
         None
     };
     let full = files.read(workspace, id, false).unwrap_or_else(logged)?;
@@ -227,6 +233,74 @@ pub fn restore(
     kept
 }
 
+fn checked(ids: &[String]) -> WisResult<()> {
+    if ids.len() > MAX_OFFERED || !ids.iter().all(|id| is_image_id(id)) {
+        return Err(refused("Wis could not read that image."));
+    }
+    Ok(())
+}
+
+/// What a copy in `tab` offers to paste in other workspaces, in place of
+/// the last copy's.
+pub fn offer(tab: CanvasTab, ids: Vec<String>) -> WisResult<()> {
+    checked(&ids)?;
+    *OFFER.lock().expect("canvas image offer poisoned") = Some(Offer::new(tab, ids));
+    Ok(())
+}
+
+/// Blocking: brings the offered images among `ids` into the tab's workspace.
+pub fn take(tab: CanvasTab, ids: &[String]) -> WisResult<()> {
+    checked(ids)?;
+    let offered = OFFER
+        .lock()
+        .expect("canvas image offer poisoned")
+        .as_ref()
+        .map(|offer| (offer.from, offer.wanted(tab, ids)));
+    let Some((from, wanted)) = offered else {
+        return Ok(());
+    };
+    let mut gone = false;
+    for id in &wanted {
+        gone |= !carry(from, tab, id)?;
+    }
+    if gone {
+        return Err(refused("That image is no longer on its canvas."));
+    }
+    Ok(())
+}
+
+/// Blocking: one workspace's image and its preview, kept for another; false
+/// when the first no longer holds it.
+fn carry(from: CanvasTab, to: CanvasTab, id: &str) -> WisResult<bool> {
+    if !from.private && !to.private {
+        let files = FILES
+            .get()
+            .ok_or_else(|| refused("Wis could not keep that image."))?;
+        match files.link(from.workspace, to.workspace, id) {
+            Ok(()) => return Ok(true),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(err) => log::warn!("linking a pasted canvas image, copying it instead: {err}"),
+        }
+    }
+    let Some((full, preview)) = kept(from, id) else {
+        return Ok(false);
+    };
+    store(to, full, preview)?;
+    Ok(true)
+}
+
+/// Blocking for a stored workspace.
+fn kept(tab: CanvasTab, id: &str) -> Option<(ImageBytes, Option<ImageBytes>)> {
+    if !tab.private {
+        return backed_up(tab.workspace, id);
+    }
+    let kept = PRIVATE
+        .lock()
+        .expect("canvas images poisoned")
+        .get(tab.workspace, id)?;
+    Some((kept.full.clone(), kept.preview.clone()))
+}
+
 /// The image store for tests, in a folder no test removes.
 #[cfg(test)]
 pub fn test_store() -> std::path::PathBuf {
@@ -239,6 +313,14 @@ pub fn test_store() -> std::path::PathBuf {
 }
 
 pub fn forget_private(workspace: WorkspaceId) {
+    let mut offer = OFFER.lock().expect("canvas image offer poisoned");
+    if offer
+        .as_ref()
+        .is_some_and(|o| o.from.workspace == workspace)
+    {
+        *offer = None;
+    }
+    drop(offer);
     PRIVATE
         .lock()
         .expect("canvas images poisoned")
@@ -406,6 +488,86 @@ mod tests {
             put(tab, &b64(PNG), Some(&b64(JPEG))).unwrap();
             assert_eq!(shown(tab, &id, true), Some((jpeg(), false)));
         }
+    }
+
+    #[test]
+    fn a_carried_image_arrives_with_its_preview_between_any_two_stores() {
+        test_store();
+        let pairs = [
+            (stored_tab(), stored_tab()),
+            (private_tab(), stored_tab()),
+            (stored_tab(), private_tab()),
+            (private_tab(), private_tab()),
+        ];
+        for (from, to) in pairs {
+            let id = put(from, &b64(PNG), Some(&b64(JPEG))).unwrap();
+            carry(from, to, &id).unwrap();
+            assert_eq!(shown(to, &id, false), Some((png(), false)));
+            assert_eq!(shown(to, &id, true), Some((jpeg(), false)));
+            assert_eq!(
+                shown(from, &id, false),
+                Some((png(), false)),
+                "the original stays"
+            );
+            for tab in [from, to] {
+                forget_private(tab.workspace);
+                remove_workspace(tab.workspace);
+            }
+        }
+    }
+
+    #[test]
+    fn an_image_its_workspace_no_longer_holds_is_not_carried() {
+        test_store();
+        let (from, to) = (stored_tab(), private_tab());
+        let gone = image_id(b"never kept");
+        assert!(!carry(from, to, &gone).unwrap());
+        assert_eq!(find(to, &gone, false), None);
+    }
+
+    /// The only test that offers, since every paste reads the one offer.
+    #[test]
+    fn a_paste_takes_only_what_the_last_copy_offered() {
+        test_store();
+        let (a, b, c) = (stored_tab(), private_tab(), private_tab());
+        let offered = put(a, &b64(PNG), None).unwrap();
+        let held_back = put(a, &b64(JPEG), None).unwrap();
+        offer(a, vec![offered.clone()]).unwrap();
+        take(b, &[offered.clone(), held_back.clone()]).unwrap();
+        assert_eq!(find(b, &offered, false), Some(png()));
+        assert_eq!(find(b, &held_back, false), None, "never offered");
+
+        let gone = image_id(b"never kept");
+        let d = private_tab();
+        offer(a, vec![gone.clone(), offered.clone()]).unwrap();
+        assert!(
+            take(d, &[gone, offered.clone()]).is_err(),
+            "the missing one is told"
+        );
+        assert_eq!(find(d, &offered, false), Some(png()), "the rest still come");
+        forget_private(d.workspace);
+
+        offer(b, Vec::new()).unwrap();
+        take(c, std::slice::from_ref(&offered)).unwrap();
+        assert_eq!(
+            find(c, &offered, false),
+            None,
+            "a later copy replaced the offer"
+        );
+
+        offer(b, vec![offered.clone()]).unwrap();
+        forget_private(b.workspace);
+        take(c, std::slice::from_ref(&offered)).unwrap();
+        assert_eq!(
+            find(c, &offered, false),
+            None,
+            "a closed private workspace withdraws it"
+        );
+
+        assert!(take(c, &["../canvas.html".to_owned()]).is_err());
+        assert!(offer(a, vec![offered.clone(); MAX_OFFERED + 1]).is_err());
+        forget_private(c.workspace);
+        remove_workspace(a.workspace);
     }
 
     #[test]

@@ -8,10 +8,12 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
 
 import type { Box, CanvasCard, CanvasDoc } from '@/features/canvas/lib/canvas'
+import type { CanvasChannel } from '@/features/canvas/lib/canvasChannel'
 import {
   CLIP_TYPE,
   besideOffset,
   clipBounds,
+  clipImages,
   clipOf,
   clipText,
   copyInPlace,
@@ -33,6 +35,9 @@ import { typing } from '@/features/canvas/components/dom'
 
 type Point = { x: number; y: number }
 
+/** How image cards follow a paste into another workspace. */
+export type ClipImages = Pick<CanvasChannel, 'offerImages' | 'takeImages'>
+
 export interface CopyHost {
   doc: () => CanvasDoc
   selection: () => ReadonlySet<string>
@@ -41,6 +46,7 @@ export interface CopyHost {
   boxOf: (card: CanvasCard) => Box
   heightOf: (card: CanvasCard) => number
   adopt: (from: readonly CanvasCard[], to: readonly CanvasCard[]) => void
+  images: ClipImages
   change: (doc: CanvasDoc) => void
   /** Selects what was just added. */
   show: (clip: Clip) => void
@@ -128,6 +134,7 @@ export function useCanvasCopy(
   })
 
   useEffect(() => {
+    let live = true
     const ours = (e: Event) => !typing(e.target) && !textSelected()
     const enable = (e: Event) => {
       if (ours(e) && actions.taking() !== null) e.preventDefault()
@@ -140,8 +147,9 @@ export function useCanvasCopy(
       e.clipboardData.setData(CLIP_TYPE, writeClip(clip))
       const text = clipText(clip)
       if (text !== '') e.clipboardData.setData('text/plain', text)
-      if (!cutting) return
       const { host: h } = latest.current
+      void h.images.offerImages(clipImages(clip)).catch(() => null)
+      if (!cutting) return
       h.change(withoutClip(h.doc(), clip))
       h.clear()
     }
@@ -157,7 +165,13 @@ export function useCanvasCopy(
       if (!clip && text.trim() === '') return
       e.preventDefault()
       const spot = pasteSpot(el, pointer.current)
-      actions.paste(latest.current.canvasPoint(spot.x, spot.y), clip, text)
+      const at = latest.current.canvasPoint(spot.x, spot.y)
+      const images = clip ? clipImages(clip) : []
+      if (images.length === 0) return actions.paste(at, clip, text)
+      const show = () => {
+        if (live) actions.paste(at, clip, text)
+      }
+      void latest.current.host.images.takeImages(images).then(show, show)
     }
     window.addEventListener('beforecopy', enable)
     window.addEventListener('beforecut', enable)
@@ -165,6 +179,7 @@ export function useCanvasCopy(
     window.addEventListener('cut', cut)
     window.addEventListener('paste', paste)
     return () => {
+      live = false
       window.removeEventListener('beforecopy', enable)
       window.removeEventListener('beforecut', enable)
       window.removeEventListener('copy', copy)

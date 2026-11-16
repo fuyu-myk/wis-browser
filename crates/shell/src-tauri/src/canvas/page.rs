@@ -436,6 +436,7 @@ pub fn start(app: AppHandle) {
             };
             let storage = worker_app.state::<AppState>().storage.clone();
             let from = label.clone();
+            let asked = head_id(&text);
             let now = chrono::Utc::now().timestamp_millis();
             match tauri::async_runtime::spawn_blocking(move || {
                 handle(storage.as_ref(), &from, &text, now)
@@ -443,7 +444,14 @@ pub fn start(app: AppHandle) {
             .await
             {
                 Ok(reply) => deliver(&worker_app, &label, &reply),
-                Err(err) => log::warn!("canvas message panicked: {err}"),
+                Err(err) => {
+                    log::warn!("canvas message panicked: {err}");
+                    if let Some(id) = asked {
+                        let error = "Wis could not finish that.";
+                        let reply = json!({ "id": id, "ok": false, "error": error });
+                        deliver(&worker_app, &label, &reply.to_string());
+                    }
+                }
             }
             crate::canvas::address::follow(&worker_app, &label).await;
             if CLOSED_TABS_CHANGED.swap(false, Ordering::Relaxed) {
@@ -598,6 +606,13 @@ enum Request<'a> {
         data: &'a str,
         preview: Option<&'a str>,
     },
+    OfferImages {
+        ids: Vec<String>,
+    },
+    /// Brings offered images into this tab's workspace before a paste shows them.
+    TakeImages {
+        ids: Vec<String>,
+    },
     /// An item handed to this tab for a canvas it no longer shows.
     Keep {
         canvas: CanvasId,
@@ -643,6 +658,21 @@ fn run(storage: &dyn Storage, label: &str, request: Request<'_>, now: i64) -> Wi
         let id = images::put(tab, data, preview)?;
         return Ok(json!({ "id": id }));
     }
+    if matches!(
+        request,
+        Request::OfferImages { .. } | Request::TakeImages { .. }
+    ) {
+        let memory = MEMORY.lock().expect("canvas memory poisoned");
+        memory.check_open(tab.workspace)?;
+    }
+    if let Request::OfferImages { ids } = request {
+        images::offer(tab, ids)?;
+        return Ok(Value::Null);
+    }
+    if let Request::TakeImages { ids } = request {
+        images::take(tab, &ids)?;
+        return Ok(Value::Null);
+    }
 
     let mut memory = MEMORY.lock().expect("canvas memory poisoned");
     memory.check_open(tab.workspace)?;
@@ -685,7 +715,11 @@ fn run(storage: &dyn Storage, label: &str, request: Request<'_>, now: i64) -> Wi
             crate::canvas::inbox::keep(&mut memory, storage, tab, canvas, &item.checked()?, now)?;
             Value::Null
         }
-        Request::Pulse { .. } | Request::Ground | Request::PutImage { .. } => Value::Null,
+        Request::Pulse { .. }
+        | Request::Ground
+        | Request::PutImage { .. }
+        | Request::OfferImages { .. }
+        | Request::TakeImages { .. } => Value::Null,
     })
 }
 
@@ -1606,6 +1640,36 @@ mod tests {
         crate::canvas::inbox::forgotten(&label);
         TABS.lock().unwrap().remove(&label);
         MEMORY.lock().unwrap().release_workspace(tab.workspace);
+    }
+
+    /// Offers nothing, since every paste reads the one offer (see `images`).
+    #[test]
+    fn copies_offer_and_pastes_take_images_named_by_id_only() {
+        let storage = SqliteStorage::open_in_memory().unwrap();
+        let label = format!("tab-test-{}", uuid::Uuid::new_v4());
+        let tab = CanvasTab {
+            workspace: wis_core::WorkspaceId::new(),
+            private: true,
+        };
+        register(&label, tab);
+        let send = |op: &str, ids: Value| -> Value {
+            let text = json!({"id": 1, "op": op, "ids": ids}).to_string();
+            serde_json::from_str(&handle(&storage, &label, &text, 1)).unwrap()
+        };
+        for op in ["offerImages", "takeImages"] {
+            let reply = send(op, json!(["../canvas.html"]));
+            assert_eq!(reply["error"], "Wis could not read that image.", "{op}");
+        }
+        let id = "0123456789abcdef0123456789abcdef";
+        assert_eq!(send("takeImages", json!([id]))["ok"], true);
+        assert!(images::find(tab, id, false).is_none(), "never offered");
+        MEMORY.lock().unwrap().release_workspace(tab.workspace);
+        assert_eq!(
+            send("takeImages", json!([id]))["ok"],
+            false,
+            "a released workspace takes nothing"
+        );
+        TABS.lock().unwrap().remove(&label);
     }
 
     #[test]
