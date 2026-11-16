@@ -7,6 +7,7 @@ import type { AiFetchResponse, AiSearchResult, StreamEvent } from '@/bindings/ty
 import type { WireMessage } from '@/features/ai/lib/ai'
 import type { CanvasSummary } from '@/features/canvas/lib/canvas'
 import type { DocumentKind, DocumentOutcome } from '@/features/canvas/lib/canvasAttach'
+import type { DeckKind } from '@/features/canvas/lib/canvasDeck'
 import { readMicEvent, type MicEvent } from '@/features/canvas/lib/canvasDictation'
 import { readSent, type SentItem } from '@/features/canvas/lib/canvasSent'
 
@@ -71,8 +72,8 @@ export interface CanvasChannel {
   saveAgentLog: (canvas: string, log: string | null) => Promise<null>
   /** Stores an image, and its preview when given, both as base64; resolves to its id. */
   putImage: (data: string, preview?: string) => Promise<string>
-  /** Opens a PDF, given as base64, as slides whose pictures Rust keeps. */
-  openDeck: (kind: 'pdf', data: string) => Promise<unknown>
+  /** Opens a PDF or PowerPoint file, given as base64, as slides whose pictures Rust keeps. */
+  openDeck: (kind: DeckKind, data: string) => Promise<unknown>
   /** The images a copy holds, which a paste in another workspace may take. */
   offerImages: (ids: string[]) => Promise<null>
   /** Brings offered images into this workspace, for a paste to show. */

@@ -2,7 +2,10 @@
 //! draws each page and finds its lines of text (`render.rs`); the pictures go
 //! to the canvas image store and the page gets back their ids and the text.
 
+#[cfg(target_os = "macos")]
+mod notes;
 mod render;
+mod slides;
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -16,13 +19,19 @@ use wis_core::{WisError, WisResult};
 
 use crate::canvas::images;
 use crate::canvas::store::CanvasTab;
-use render::{Emitted, CHILD_FLAG};
+use render::Emitted;
 
-pub use render::serve_child;
+/// Runs this process as a deck renderer when it was started as one, and
+/// never returns then.
+pub fn serve_child() {
+    render::serve_child();
+    slides::serve_child();
+}
 
 pub const MAX_BYTES: usize = 40 * 1024 * 1024;
 pub const MAX_MESSAGE: usize = MAX_BYTES.div_ceil(3) * 4 + 4096;
 pub const MAX_SLIDES: usize = 120;
+pub const MAX_NOTE_CHARS: usize = 10_000;
 /// The longest side of a slide's picture, and of its preview.
 const FULL_SIDE: u32 = 2048;
 const SMALL_SIDE: u32 = 400;
@@ -47,6 +56,16 @@ pub type Line = (f64, f64, f64, f64, String);
 #[serde(rename_all = "lowercase")]
 pub enum DeckKind {
     Pdf,
+    Pptx,
+}
+
+impl DeckKind {
+    fn child_flag(self) -> &'static str {
+        match self {
+            Self::Pdf => render::CHILD_FLAG,
+            Self::Pptx => slides::CHILD_FLAG,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -67,6 +86,8 @@ pub struct SlideImage {
 pub struct Slide {
     pub image: SlideImage,
     pub lines: Vec<Line>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -140,6 +161,7 @@ fn fits(kind: DeckKind, bytes: &[u8]) -> bool {
         DeckKind::Pdf => bytes[..bytes.len().min(1024)]
             .windows(5)
             .any(|w| w == b"%PDF-"),
+        DeckKind::Pptx => bytes.starts_with(b"PK\x03\x04"),
     }
 }
 
@@ -161,7 +183,7 @@ pub async fn open(
     if !cfg!(target_os = "macos") {
         return Err(refused("Opening slides needs macOS for now."));
     }
-    rendered(keeper(tab, label.to_owned()), bytes).await
+    rendered(keeper(tab, label.to_owned()), kind, bytes).await
 }
 
 /// Keeps a slide's pictures for the tab's workspace while the tab is still
@@ -196,13 +218,94 @@ enum Stop {
     Memory,
 }
 
-async fn rendered(keep: Keeper, bytes: Vec<u8>) -> WisResult<Outcome> {
+/// The PowerPoint renderer's own tmp folder, removed with everything in it
+/// once the render is over, even when the renderer was killed.
+struct Work(std::path::PathBuf);
+
+const WORK_PREFIX: &str = "wis-slides-";
+const STALE_WORK: Duration = Duration::from_secs(10 * 60);
+
+impl Work {
+    fn create() -> std::io::Result<Self> {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.subsec_nanos());
+        let temp = std::env::temp_dir();
+        sweep(&temp);
+
+        let path = temp.join(format!(
+            "{WORK_PREFIX}{}-{next}-{nanos:09}",
+            std::process::id()
+        ));
+
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+            .create(&path)?;
+
+        #[cfg(not(unix))]
+        std::fs::DirBuilder::new().create(&path)?;
+
+        Ok(Self(path))
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        let path = std::mem::take(&mut self.0);
+        let remove = move || {
+            if let Err(err) = std::fs::remove_dir_all(&path) {
+                log::warn!("removing a deck's working folder: {err}");
+            }
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => drop(runtime.spawn_blocking(remove)),
+            Err(_) => remove(),
+        }
+    }
+}
+
+/// Removes working folders a crash or a power cut left behind.
+fn sweep(temp: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(temp) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let stale = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > STALE_WORK));
+        if stale && entry.file_name().to_string_lossy().starts_with(WORK_PREFIX) {
+            if let Err(err) = std::fs::remove_dir_all(entry.path()) {
+                log::warn!("sweeping an old deck folder: {err}");
+            }
+        }
+    }
+}
+
+async fn rendered(keep: Keeper, kind: DeckKind, bytes: Vec<u8>) -> WisResult<Outcome> {
     use std::process::Stdio;
     use tokio::io::AsyncWriteExt;
 
+    let work = match kind {
+        DeckKind::Pptx => match tokio::task::spawn_blocking(Work::create).await {
+            Ok(Ok(work)) => Some(work),
+            Ok(Err(err)) => {
+                log::warn!("making a deck's working folder: {err}");
+                return Ok(Outcome::Unreadable);
+            }
+            Err(err) => {
+                log::warn!("making a deck's working folder: {err}");
+                return Ok(Outcome::Unreadable);
+            }
+        },
+        DeckKind::Pdf => None,
+    };
     let spawned = std::env::current_exe().and_then(|exe| {
         tokio::process::Command::new(exe)
-            .arg(CHILD_FLAG)
+            .arg(kind.child_flag())
+            .args(work.iter().map(|work| &work.0))
             .env_clear()
             .current_dir("/")
             .stdin(Stdio::piped())
@@ -236,6 +339,9 @@ async fn rendered(keep: Keeper, bytes: Vec<u8>) -> WisResult<Outcome> {
     if let Err(Stop::Broken(why)) = &ended {
         let status = tokio::time::timeout(Duration::from_millis(500), child.wait()).await;
         log::warn!("deck renderer: {why} ({status:?})");
+    }
+    if let Err(err) = child.kill().await {
+        log::debug!("deck renderer was already gone: {err}");
     }
     outcome(slides, ended)
 }
@@ -305,14 +411,15 @@ where
 
         let emitted = serde_json::from_slice::<Emitted>(&line)
             .map_err(|_| Stop::Broken("it wrote a line it never writes"))?;
-        let (w, h, full, small, lines) = match emitted {
+        let (w, h, full, small, lines, notes) = match emitted {
             Emitted::Page {
                 w,
                 h,
                 full,
                 small,
                 lines,
-            } => (w, h, full, small, lines),
+                notes,
+            } => (w, h, full, small, lines, notes),
             Emitted::End { total } => return Ok(Ending::End(total)),
             Emitted::Locked => return Ok(Ending::Locked),
             Emitted::Unreadable => return Ok(Ending::Unreadable),
@@ -339,7 +446,7 @@ where
             .await
             .map_err(|_| Stop::Broken("keeping a picture failed"))?
             .map_err(Stop::Kept)?;
-        slides.push(slide(id, w, h, lines));
+        slides.push(slide(id, w, h, lines, notes));
     }
 }
 
@@ -436,15 +543,27 @@ fn checked_sizes(full: &ImageBytes, small: &ImageBytes, w: u32, h: u32) -> bool 
     )
 }
 
-/// The renderer is confined but reads untrusted files, so its text is
-/// tidied again.
-fn slide(id: String, w: u32, h: u32, lines: Vec<Line>) -> Slide {
+/// Notes as kept: controls but line breaks and tabs dropped, within the
+/// cap; None when blank.
+fn kept_notes(text: String) -> Option<String> {
+    let kept: String = text
+        .chars()
+        .filter(|c| !c.is_control() || *c == '\n' || *c == '\t')
+        .take(MAX_NOTE_CHARS)
+        .collect();
+    let kept = kept.trim();
+    (!kept.is_empty()).then(|| kept.to_owned())
+}
+
+/// The renderers read untrusted files, so their text is tidied again.
+fn slide(id: String, w: u32, h: u32, lines: Vec<Line>, notes: Option<String>) -> Slide {
     let placed = lines
         .into_iter()
         .map(|(x, y, w, h, text)| ([x, y, w, h], text));
     Slide {
         image: SlideImage { id, w, h },
         lines: render::keep_lines(placed),
+        notes: notes.and_then(kept_notes),
     }
 }
 
@@ -475,6 +594,7 @@ mod tests {
             full: b64(&sized(w, h)),
             small: b64(&sized(400, 225)),
             lines: vec![(0.1, 0.1, 0.5, 0.05, "Title".into())],
+            notes: Some("Say \u{0}hello".into()),
         };
         serde_json::to_string(&page).unwrap() + "\n"
     }
@@ -584,8 +704,15 @@ mod tests {
                 (-1.0, 0.5, 2.0, 0.1, format!(" {long} ")),
                 (0.1, 0.1, 0.1, 0.1, "\n".into()),
             ],
+            Some(format!("  Say\u{7}  {}  ", "n".repeat(MAX_NOTE_CHARS))),
         );
         assert_eq!(made.lines.len(), 1);
+        let notes = made.notes.unwrap();
+        assert!(notes.starts_with("Say  n") && notes.chars().count() <= MAX_NOTE_CHARS);
+        assert_eq!(
+            slide("d".repeat(32), 2, 1, vec![], Some(" \n ".into())).notes,
+            None
+        );
         assert_eq!((made.lines[0].0, made.lines[0].2), (0.0, 1.0));
         assert!(made.lines[0].4.len() < long.len());
     }
@@ -638,6 +765,7 @@ mod tests {
             full: b64(PNG),
             small: b64(PNG),
             lines: vec![],
+            notes: None,
         })
         .unwrap()
             + "\n";
@@ -681,7 +809,7 @@ mod tests {
         );
         assert!(outcome(vec![], Err(Stop::Slow)).is_err());
         assert!(outcome(vec![], Err(Stop::Memory)).is_err());
-        let kept = vec![slide("c".repeat(32), 2, 1, vec![])];
+        let kept = vec![slide("c".repeat(32), 2, 1, vec![], None)];
         assert!(matches!(
             outcome(kept, Err(Stop::Slow)).unwrap(),
             Outcome::Opened {
@@ -690,7 +818,7 @@ mod tests {
                 ..
             }
         ));
-        let huge = vec![slide("c".repeat(32), 2, 1, vec![])];
+        let huge = vec![slide("c".repeat(32), 2, 1, vec![], None)];
         assert!(matches!(
             outcome(huge, Ok(Ending::End(usize::MAX))).unwrap(),
             Outcome::Opened {
@@ -722,6 +850,7 @@ mod tests {
                 2,
                 1,
                 vec![(0.5, 0.5, 0.1, 0.1, "Hi".into())],
+                Some("Say hi".into()),
             )],
             total: 3,
             stopped: None,
@@ -730,7 +859,7 @@ mod tests {
             serde_json::to_value(opened).unwrap(),
             json!({
                 "status": "opened",
-                "slides": [{ "image": { "id": "b".repeat(32), "w": 2, "h": 1 }, "lines": [[0.5, 0.5, 0.1, 0.1, "Hi"]] }],
+                "slides": [{ "image": { "id": "b".repeat(32), "w": 2, "h": 1 }, "lines": [[0.5, 0.5, 0.1, 0.1, "Hi"]], "notes": "Say hi" }],
                 "total": 3
             })
         );

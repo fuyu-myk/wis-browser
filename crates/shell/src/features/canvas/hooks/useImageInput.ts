@@ -1,6 +1,6 @@
 /**
- * Images and PDFs reaching the canvas: pasted while no field has the keys,
- * dropped, or picked through "Add image or PDF…". A paste lands under the pointer while it is
+ * Images, PDFs and PowerPoint files reaching the canvas: pasted while no field
+ * has the keys, dropped, or picked through "Add image or file…". A paste lands under the pointer while it is
  * over the canvas, else in the middle of the view.
  */
 
@@ -56,7 +56,7 @@ export function useImageInput(
     pick(at: Point) {
       const input = document.createElement('input')
       input.type = 'file'
-      input.accept = 'image/*,application/pdf,.pdf'
+      input.accept = 'image/*,application/pdf,.pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation,.pptx'
       input.multiple = true
       picker.current = input
       input.addEventListener('change', () => latest.current.onImages([...(input.files ?? [])], at), { once: true })

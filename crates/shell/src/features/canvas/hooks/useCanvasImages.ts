@@ -30,7 +30,7 @@ import { readBase64 } from '@/features/canvas/components/dom'
 const KEPT = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 const PHOTOS = new Set(['image/jpeg', 'image/heic', 'image/heif'])
 const JPEG_QUALITY = 0.9
-const UNSUPPORTED = 'Canvases take PNG, JPEG, GIF, WebP and HEIC images, and PDFs.'
+const UNSUPPORTED = 'Canvases take PNG, JPEG, GIF, WebP and HEIC images, PDFs and PowerPoint files.'
 const TOO_LARGE = 'That image is too large for a canvas.'
 const STILL = 'GIFs over 2560 px or 16 MB are added as still images.'
 

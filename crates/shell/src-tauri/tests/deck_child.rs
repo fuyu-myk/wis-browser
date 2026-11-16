@@ -238,3 +238,82 @@ fn a_broken_pdf_is_unreadable() {
         vec![serde_json::json!({ "kind": "unreadable" })]
     );
 }
+
+#[test]
+fn a_powerpoint_deck_comes_out_as_pictures_lines_and_notes() {
+    let Some(deck) = std::env::var_os("WIS_SLIDES_LIVE") else {
+        println!("slides: skipped (set WIS_SLIDES_LIVE to a .pptx to run)");
+        return;
+    };
+    let work = std::env::temp_dir().join(format!("wis-slides-test-{}", std::process::id()));
+    std::fs::create_dir(&work).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_wis-browser"))
+        .arg("--wis-render-slides")
+        .arg(&work)
+        .env_clear()
+        .current_dir("/")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start the renderer");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&std::fs::read(deck).unwrap())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    std::fs::remove_dir_all(&work).unwrap();
+    assert!(out.status.success(), "renderer failed: {:?}", out.status);
+    let lines: Vec<Value> = String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let (end, pages) = lines.split_last().unwrap();
+    assert_eq!(end["kind"], "end", "{end}");
+    let total = end["total"].as_u64().unwrap();
+    assert!(pages.len() <= 120 && total >= pages.len() as u64);
+    for page in pages {
+        let (w, h) = (page["w"].as_u64().unwrap(), page["h"].as_u64().unwrap());
+        assert_eq!(w.max(h), 2048);
+        assert!(lightness(&jpeg(page, "full"), 0.5, 0.5) >= 0.0);
+        jpeg(page, "small");
+    }
+    let texts: usize = pages
+        .iter()
+        .map(|p| p["lines"].as_array().unwrap().len())
+        .sum();
+    let noted = pages.iter().filter(|p| p.get("notes").is_some()).count();
+    println!(
+        "slides: {} of {total} pages, {texts} lines, {noted} with notes",
+        pages.len()
+    );
+    assert!(texts > 0);
+    if let Some(want) = std::env::var_os("WIS_SLIDES_TEXT") {
+        let lines: Vec<&str> = pages
+            .iter()
+            .flat_map(|p| p["lines"].as_array().unwrap())
+            .filter_map(|line| line[4].as_str())
+            .collect();
+        for word in want.to_string_lossy().split_whitespace() {
+            assert!(
+                lines.iter().any(|line| line.contains(word)),
+                "no line holds {word}: {lines:?}"
+            );
+        }
+    }
+    if std::env::var_os("WIS_SLIDES_NOTES").is_some_and(|set| !set.is_empty()) {
+        assert!(noted > 0);
+    }
+    if let Some(dir) = std::env::var_os("WIS_DECK_DUMP") {
+        for (i, page) in pages.iter().enumerate() {
+            std::fs::write(
+                std::path::Path::new(&dir).join(format!("pptx-{i:02}.jpg")),
+                jpeg(page, "full"),
+            )
+            .unwrap();
+        }
+    }
+}

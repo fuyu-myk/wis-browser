@@ -100,7 +100,7 @@ export function canvasMenuItems(
     ...(html ? [{ label: 'Edit HTML', run: () => commands.editCard(html), divided: false }] : []),
     { label: 'New card', run: () => commands.newCard(at), divided: html !== undefined },
     { label: 'New HTML card', run: () => commands.newHtmlCard(at) },
-    { label: 'Add image or PDF…', run: () => commands.addImage(at) },
+    { label: 'Add image or file…', run: () => commands.addImage(at) },
     { label: 'New frame', run: () => commands.newFrame(at) },
     { label: 'Copy', ...hint('Cmd+C'), disabled: !can.copy, run: commands.copy, divided: true },
     { label: 'Duplicate', ...hint('Cmd+D'), disabled: !can.copy, run: commands.duplicate },

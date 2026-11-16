@@ -26,6 +26,8 @@ pub(super) enum Emitted {
         full: String,
         small: String,
         lines: Vec<Line>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        notes: Option<String>,
     },
     End {
         total: usize,
@@ -359,6 +361,7 @@ mod native {
             full: encode(&full),
             small: encode(&small),
             lines: lines(page, bounds, rotation as i64),
+            notes: None,
         })
     }
 
@@ -651,6 +654,7 @@ mod tests {
             full: "Zg==".into(),
             small: "Zg==".into(),
             lines: vec![(0.5, 0.25, 0.1, 0.05, "Hi".into())],
+            notes: None,
         };
         let text = serde_json::to_string(&page).unwrap();
         assert_eq!(

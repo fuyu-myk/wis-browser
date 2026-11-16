@@ -1,6 +1,6 @@
 /**
- * Opens PDFs dropped, pasted or picked onto the canvas as deck cards: Rust
- * draws the pages, then each deck lands where the file was dropped, selected,
+ * Opens PDF and PowerPoint files dropped, pasted or picked onto the canvas as
+ * deck cards: Rust draws the pages, then each deck lands where the file was dropped, selected,
  * as one undo step.
  */
 
@@ -8,7 +8,7 @@ import { useCallback, useRef, type MutableRefObject } from 'react'
 
 import type { CanvasDoc } from '@/features/canvas/lib/canvas'
 import type { CanvasChannel } from '@/features/canvas/lib/canvasChannel'
-import { deckCard, deckFromReply, deckName, isDeckFile } from '@/features/canvas/lib/canvasDeck'
+import { deckCard, deckFromReply, deckKind, deckName, isDeckFile } from '@/features/canvas/lib/canvasDeck'
 import { addCards } from '@/features/canvas/lib/canvasImages'
 import { useFlash } from '@/features/canvas/hooks/useFlash'
 
@@ -43,7 +43,8 @@ export function useCanvasDecks(
         if (file.size > MAX_DECK_BYTES) throw new Error(`${name} is over 40 MB, too large to open on a canvas.`)
         const opening = `Opening ${name}…`
         setNotice(() => opening)
-        const { deck, stopped } = deckFromReply(await channel.openDeck('pdf', await readBase64(file)))
+        const kind = deckKind(file) ?? 'pdf'
+        const { deck, stopped } = deckFromReply(await channel.openDeck(kind, await readBase64(file)))
         const doc = docRef.current
         if (openId.current !== canvas || !doc) {
           setNotice((shown) => (shown === opening ? null : shown))
@@ -60,7 +61,7 @@ export function useCanvasDecks(
         for (const [i, file] of decks.entries()) {
           await open(file, i).catch((error: unknown) => flash(messageOf(error)))
         }
-        if (all.length > MAX_DECKS) flash(`Opened the first ${MAX_DECKS} PDFs; drop the rest again.`)
+        if (all.length > MAX_DECKS) flash(`Opened the first ${MAX_DECKS} files; drop the rest again.`)
       }
       queue.current = queue.current.then(run, run)
     },

@@ -9,6 +9,7 @@ import {
   deckFromReply,
   deckHeight,
   deckImageIds,
+  deckKind,
   deckStep,
   flipDeck,
   isDeckFile,
@@ -63,6 +64,15 @@ describe('reading a stored deck', () => {
     assert.equal(read.slides[0].notes.length, MAX_NOTES)
     assert.equal(read.at, 0)
     assert.equal(read.total, undefined)
+  })
+
+  test('cuts long notes between characters, as Rust counts them', () => {
+    const notes = '😀'.repeat(MAX_NOTES + 3)
+    const read = readDeck({ slides: [slide(1, { notes })] })
+    assert.equal(Array.from(read.slides[0].notes).length, MAX_NOTES)
+    assert.equal(read.slides[0].notes, '😀'.repeat(MAX_NOTES))
+    const doc = docWith(deckCard('d', { x: 0, y: 0 }, 'Deck', deck(1)))
+    assert.equal(setSlideNotes(doc, 'd', 0, notes).cards[0].deck.slides[0].notes, '😀'.repeat(MAX_NOTES))
   })
 
   test('is nothing without a slide, and keeps at most the slide limit', () => {
@@ -151,10 +161,17 @@ describe('deck pictures', () => {
     assert.equal(slidesNeedFull(card, 1, 2), true)
   })
 
-  test('come from PDF files', () => {
+  test('come from PDF and PowerPoint files', () => {
+    const pptx = 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
     assert.equal(isDeckFile({ type: 'application/pdf', name: 'a.pdf' }), true)
     assert.equal(isDeckFile({ type: '', name: 'Slides.PDF' }), true)
+    assert.equal(isDeckFile({ type: pptx, name: 'talk' }), true)
+    assert.equal(isDeckFile({ type: '', name: 'Talk.PPTX' }), true)
     assert.equal(isDeckFile({ type: 'image/png', name: 'a.png' }), false)
+    assert.equal(isDeckFile({ type: '', name: 'old.ppt' }), false)
+    assert.equal(deckKind({ type: pptx, name: 'talk' }), 'pptx')
+    assert.equal(deckKind({ type: '', name: 'Talk.pptx' }), 'pptx')
+    assert.equal(deckKind({ type: 'application/pdf', name: 'a.pdf' }), 'pdf')
   })
 })
 

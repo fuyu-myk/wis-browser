@@ -37,6 +37,10 @@ const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFi
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const unit = (n: number) => Math.min(1, Math.max(0, n))
 
+/** Notes within `MAX_NOTES` characters, counted as Rust counts them. */
+export const capNotes = (notes: string): string =>
+  notes.length <= MAX_NOTES ? notes : Array.from(notes).slice(0, MAX_NOTES).join('')
+
 function readLine(raw: unknown): SlideLine | null {
   if (!Array.isArray(raw) || raw.length !== 5) return null
   const [x, y, w, h, text] = raw as unknown[]
@@ -53,7 +57,7 @@ function readSlide(raw: unknown): DeckSlide | null {
     const lines = raw.lines.slice(0, MAX_LINES).map(readLine).filter((l): l is SlideLine => l !== null)
     if (lines.length > 0) slide.lines = lines
   }
-  if (typeof raw.notes === 'string' && raw.notes.trim() !== '') slide.notes = raw.notes.slice(0, MAX_NOTES)
+  if (typeof raw.notes === 'string' && raw.notes.trim() !== '') slide.notes = capNotes(raw.notes)
   return slide
 }
 

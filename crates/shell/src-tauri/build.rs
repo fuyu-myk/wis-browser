@@ -7,6 +7,7 @@ use std::process::Command;
 const DEFAULT_MACOS_TARGET: &str = "14.0";
 
 const TRANSLATION_BRIDGE: &str = "swift/Translation.swift";
+const SLIDES_RENDERER: &str = "swift/Slides.swift";
 
 fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
@@ -15,6 +16,8 @@ fn main() {
         // Language detection for page translation.
         println!("cargo:rustc-link-lib=framework=NaturalLanguage");
         build_translation_bridge();
+        build_slides_renderer();
+        link_swift_runtime();
     }
     tauri_build::build()
 }
@@ -39,7 +42,29 @@ fn xcrun(args: &[&str]) -> String {
 /// library. The framework is weak-linked so Wis still launches on
 /// macOS releases that lack it.
 fn build_translation_bridge() {
-    println!("cargo:rerun-if-changed={TRANSLATION_BRIDGE}");
+    build_swift("WisTranslation", TRANSLATION_BRIDGE);
+    println!("cargo:rustc-link-arg=-Wl,-weak_framework,Translation");
+    // The download sheet's SwiftUI half, only from macOS 15.
+    println!("cargo:rustc-link-arg=-Wl,-weak_framework,_Translation_SwiftUI");
+}
+
+/// The PowerPoint renderer the deck child runs on (`src/canvas/deck/slides.rs`).
+fn build_slides_renderer() {
+    build_swift("WisSlides", SLIDES_RENDERER);
+}
+
+/// The Swift runtime ships with macOS. A build whose deployment target
+/// predates it records some of it by `@rpath` name, which this rpath resolves
+/// to the system copy.
+fn link_swift_runtime() {
+    let sdk = xcrun(&["--sdk", "macosx", "--show-sdk-path"]);
+    println!("cargo:rustc-link-search=native={sdk}/usr/lib/swift");
+    println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
+}
+
+/// Compiles one Swift file into a static library `module` and links it.
+fn build_swift(module: &str, source: &str) {
+    println!("cargo:rerun-if-changed={source}");
     for var in [
         "MACOSX_DEPLOYMENT_TARGET",
         "DEVELOPER_DIR",
@@ -66,23 +91,14 @@ fn build_translation_bridge() {
             "-O",
             "-whole-module-optimization",
         ])
-        .args(["-module-name", "WisTranslation", "-sdk", &sdk])
+        .args(["-module-name", module, "-sdk", &sdk])
         .args(["-target", &format!("{arch}-apple-macos{deployment}")])
-        .arg(TRANSLATION_BRIDGE)
+        .arg(source)
         .arg("-o")
-        .arg(out.join("libWisTranslation.a"))
+        .arg(out.join(format!("lib{module}.a")))
         .status()
         .expect("swiftc runs");
-    assert!(status.success(), "swiftc failed on {TRANSLATION_BRIDGE}");
+    assert!(status.success(), "swiftc failed on {source}");
     println!("cargo:rustc-link-search=native={}", out.display());
-    println!("cargo:rustc-link-lib=static=WisTranslation");
-
-    // The Swift runtime ships with macOS. A build whose deployment target
-    // predates it records some of it by `@rpath` name, which this rpath
-    // resolves to the system copy.
-    println!("cargo:rustc-link-search=native={sdk}/usr/lib/swift");
-    println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
-    println!("cargo:rustc-link-arg=-Wl,-weak_framework,Translation");
-    // The download sheet's SwiftUI half, only from macOS 15.
-    println!("cargo:rustc-link-arg=-Wl,-weak_framework,_Translation_SwiftUI");
+    println!("cargo:rustc-link-lib=static={module}");
 }
