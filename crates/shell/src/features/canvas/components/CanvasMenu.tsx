@@ -37,6 +37,8 @@ export interface CanvasCommands {
   collapse: () => void
   shrink: () => void
   fitAll: () => void
+  zoomToFit: () => void
+  zoomToSelection: () => void
   remove: () => void
 }
 
@@ -49,6 +51,8 @@ export interface MenuState {
   frame: boolean
   remove: boolean
   fitAll: boolean
+  /** Whether the canvas holds anything to zoom to. */
+  content: boolean
   /** Whether cards are selected, and whether every one is collapsed. */
   cards: boolean
   restore: boolean
@@ -68,6 +72,7 @@ export function menuState(
     frame: selected.size > 0,
     remove: selected.size > 0 || picked,
     fitAll: doc.fitAll === true,
+    content: doc.cards.length > 0 || doc.frames.length > 0,
     cards: chosen.length > 0,
     restore: chosen.length > 0 && chosen.every((c) => c.collapsed),
   }
@@ -105,6 +110,8 @@ export function canvasMenuItems(
     { label: can.restore ? 'Restore' : 'Collapse', disabled: !can.cards, run: commands.collapse, divided: true },
     { label: 'Shrink to square', disabled: !can.cards || can.restore, run: commands.shrink },
     { label: 'Fit all to content', checked: can.fitAll, run: commands.fitAll, divided: true },
+    { label: 'Zoom to fit', ...hint('Shift+1'), disabled: !can.content, run: commands.zoomToFit, divided: true },
+    { label: 'Zoom to selection', ...hint('Shift+2'), disabled: !can.remove, run: commands.zoomToSelection },
     { label: 'Delete', ...hint('Backspace'), disabled: !can.remove, danger: true, divided: true, run: commands.remove },
   ]
 }

@@ -17,6 +17,8 @@ export interface CanvasKeyActions {
   ungroup: () => void
   frameSelection: () => void
   selectAll: () => void
+  zoomToFit: () => void
+  zoomToSelection: () => void
   undo: () => void
   redo: () => void
 }
@@ -65,6 +67,11 @@ export function useCanvasKeys(actions: CanvasKeyActions): void {
         e.preventDefault()
         if (e.shiftKey) act.redo()
         else act.undo()
+      } else if (e.shiftKey && !mod && !e.altKey && (e.code === 'Digit1' || e.code === 'Digit2')) {
+        e.preventDefault()
+        if (e.repeat) return
+        if (e.code === 'Digit1') act.zoomToFit()
+        else act.zoomToSelection()
       }
     }
     const onKeyUp = (e: KeyboardEvent) => {

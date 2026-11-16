@@ -49,7 +49,6 @@ import {
   toCanvas,
   ungroupCards,
   updateCard,
-  zoomAt,
   type Box,
   type CanvasCard,
   type CanvasDoc,
@@ -77,11 +76,10 @@ import { useCanvasCopy, type ClipImages } from '@/features/canvas/hooks/useCanva
 import { useCardHeights } from '@/features/canvas/hooks/useCardHeights'
 import { useViewportPointer } from '@/features/canvas/hooks/useViewportPointer'
 import { slantOf } from '@/features/canvas/lib/canvasShapes'
-import { useViewGestures } from '@/features/canvas/hooks/useViewGestures'
+import { FAR_ZOOM, useSurfaceView, viewTransform } from '@/features/canvas/hooks/useSurfaceView'
+import { chosenBoxes, contentBoxes, fitBoxes } from '@/features/canvas/lib/canvasZoom'
 
-const VIEW_SETTLE_MS = 400
 const DRAG_SLOP = 3
-const FAR_ZOOM = 0.35
 const NEW_FRAME_W = 480
 const NEW_FRAME_H = 320
 
@@ -119,7 +117,6 @@ const CARD_LIMITS: Limits = { minW: MIN_CARD_WIDTH, maxW: MAX_CARD_WIDTH, minH: 
 
 const NONE: Selection = new Set()
 const NO_DRAG: DragBase = { bases: new Map(), frames: new Map(), edges: [] }
-const viewTransform = ({ x, y, k }: CanvasView) => `translate3d(${x}px,${y}px,0) scale(${k})`
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n))
 const sameSet = (a: Selection, b: Selection) => a.size === b.size && [...a].every((id) => b.has(id))
 
@@ -127,11 +124,10 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
   const viewportRef = useRef<HTMLDivElement>(null)
   const layerRef = useRef<HTMLDivElement>(null)
   const zoomRef = useRef<HTMLButtonElement>(null)
-  const view = useRef<CanvasView>(doc.view)
   const docRef = useRef(doc)
   docRef.current = doc
-  const props = useRef({ onChange, onView, onFit, onUndo, onRedo })
-  props.current = { onChange, onView, onFit, onUndo, onRedo }
+  const props = useRef({ onChange, onFit, onUndo, onRedo })
+  props.current = { onChange, onFit, onUndo, onRedo }
   const cardEls = useRef(new Map<string, HTMLElement>())
   const frameEls = useRef(new Map<string, HTMLElement>())
   const groupEls = useRef(new Map<string, GroupOutline>())
@@ -139,8 +135,6 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
   const sizing = useRef<Sizing | null>(null)
   const { heights, measuredFor, heightOf, resizes, adopt } = useCardHeights(layerRef, docRef)
   const edgeEls = useRef(new Map<string, SVGGraphicsElement[]>())
-  const frame = useRef(0)
-  const viewTimer = useRef(0)
   const spaceHeld = useRef(false)
   const [selected, setSelectedState] = useState<Selection>(NONE)
   const selectedRef = useRef(selected)
@@ -155,13 +149,6 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
   const [linking, setLinking] = useState<Linking | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; at: Point; html?: string } | null>(null)
   const [panning, setPanning] = useState(false)
-  const [zoom, setZoom] = useState(doc.view.k)
-  const far = zoom < FAR_ZOOM
-  const awakeCards = useAwakeCards(viewportRef)
-  const wanted = !far && doc.cards.some((c) => c.kind === 'html' && !c.collapsed && awakeCards.awake.has(c.id))
-  const health = useCardHealth(pulse, wanted)
-  const paused = (card: CanvasCard) =>
-    card.kind === 'html' && !(health.running && !far && awakeCards.awake.has(card.id))
   const boxOf = (card: CanvasCard, dx = 0, dy = 0): Box => ({
     x: card.x + dx,
     y: card.y + dy,
@@ -169,6 +156,37 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     h: heights.current.get(card.id) ?? 0,
     slant: slantOf(card),
   })
+  const paintRest = () => {
+    const s = sizing.current
+    const sized = s && (s.kind === 'frame' ? frameEls : cardEls).current.get(s.id)
+    if (s && sized) {
+      sized.dataset.sizing = ''
+      sized.style.width = `${s.w}px`
+      if (s.kind !== 'note') sized.style.height = `${s.h}px`
+    }
+    const d = dragged.current
+    if (!d) return
+    paintDrag(
+      d,
+      docRef.current.cards,
+      { cards: cardEls.current, frames: frameEls.current, groups: groupEls.current, edges: edgeEls.current },
+      boxOf,
+    )
+  }
+  const { view, zoom, schedule, settle: settleView, zoomBy, glideTo, size } = useSurfaceView(
+    viewportRef,
+    layerRef,
+    zoomRef,
+    doc.view,
+    onView,
+    paintRest,
+  )
+  const far = zoom < FAR_ZOOM
+  const awakeCards = useAwakeCards(viewportRef)
+  const wanted = !far && doc.cards.some((c) => c.kind === 'html' && !c.collapsed && awakeCards.awake.has(c.id))
+  const health = useCardHealth(pulse, wanted)
+  const paused = (card: CanvasCard) =>
+    card.kind === 'html' && !(health.running && !far && awakeCards.awake.has(card.id))
 
   const cardsById = new Map(doc.cards.map((c) => [c.id, c]))
   const boxOfId = (id: string) => {
@@ -187,52 +205,10 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     setPicked(next)
   }
 
-  const paint = () => {
-    frame.current = 0
-    const { k } = view.current
-    const layer = layerRef.current
-    if (layer) {
-      layer.style.transform = viewTransform(view.current)
-      layer.classList.toggle('is-far', k < FAR_ZOOM)
-    }
-    if (zoomRef.current) zoomRef.current.textContent = `${Math.round(k * 100)}%`
-    const s = sizing.current
-    const sized = s && (s.kind === 'frame' ? frameEls : cardEls).current.get(s.id)
-    if (s && sized) {
-      sized.dataset.sizing = ''
-      sized.style.width = `${s.w}px`
-      if (s.kind !== 'note') sized.style.height = `${s.h}px`
-    }
-    const d = dragged.current
-    if (!d) return
-    paintDrag(
-      d,
-      docRef.current.cards,
-      { cards: cardEls.current, frames: frameEls.current, groups: groupEls.current, edges: edgeEls.current },
-      boxOf,
-    )
-  }
-  const schedule = () => {
-    if (frame.current === 0) frame.current = requestAnimationFrame(paint)
-  }
-  const settleView = () => {
-    window.clearTimeout(viewTimer.current)
-    viewTimer.current = window.setTimeout(() => {
-      props.current.onView(view.current)
-      setZoom(view.current.k)
-    }, VIEW_SETTLE_MS)
-  }
   const localPoint = (clientX: number, clientY: number) => {
     const rect = viewportRef.current?.getBoundingClientRect()
     return { x: clientX - (rect?.left ?? 0), y: clientY - (rect?.top ?? 0) }
   }
-  const zoomBy = (factor: number) => {
-    const rect = viewportRef.current?.getBoundingClientRect()
-    view.current = zoomAt(view.current, (rect?.width ?? 0) / 2, (rect?.height ?? 0) / 2, factor)
-    schedule()
-    settleView()
-  }
-
   const drag = (
     e: ReactPointerEvent<HTMLElement>,
     cards: ReadonlySet<string>,
@@ -325,6 +301,16 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     fitAll() {
       props.current.onChange(setFitAll(docRef.current, !docRef.current.fitAll))
     },
+    zoomToFit() {
+      const to = fitBoxes(contentBoxes(docRef.current, boxOf), size().w, size().h)
+      if (to) glideTo(to)
+    },
+    zoomToSelection() {
+      const boxes = chosenBoxes(docRef.current, boxOf, selectedRef.current, pickedRef.current)
+      if (boxes.length === 0) return commands.zoomToFit()
+      const to = fitBoxes(boxes, size().w, size().h)
+      if (to) glideTo(to)
+    },
     collapse() {
       const open = menuState(docRef.current, selectedRef.current, false).restore
       setEditing(null)
@@ -379,21 +365,9 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     return () => {
       handle.current = null
     }
-  }, [handle, heightOf])
+  }, [handle, heightOf, view])
 
   const refit = useCardFit(doc, cardEls, sizing, onFit)
-  useViewGestures(viewportRef, view, () => {
-    schedule()
-    settleView()
-  })
-  useEffect(() => {
-    schedule()
-    return () => {
-      window.clearTimeout(viewTimer.current)
-      cancelAnimationFrame(frame.current)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
 
   useCanvasKeys({
     selecting: () => selectedRef.current.size > 0,
