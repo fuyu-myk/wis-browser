@@ -64,6 +64,16 @@ describe('image cards', () => {
   })
 })
 
+describe('deck cards', () => {
+  const deck = { id: 'd', x: 0, y: 0, w: 720, h: 500, kind: 'deck', text: 'Q3 review', deck: { slides: [{ image: { id: 'f'.repeat(32), w: 2048, h: 1152 } }] } }
+
+  test('the agent counts and names a deck, and renames it within a name', () => {
+    const out = agent.runCanvasTool(doc([deck, note('n', 800, 0)]), call('update_cards', { cards: [{ id: 'd', text: '  ' }, { id: 'n', text: 'x' }] }), ctx())
+    assert.equal(out.summary, 'Edited a note and a deck')
+    assert.equal(out.doc.cards[0].text, 'Deck')
+  })
+})
+
 describe('reading', () => {
   test('read_canvas lists cards by title with frames, arrows, selection and the view', () => {
     const d = doc([note('a', 0, 0, '# Plan\nmore'), { ...canvas.newHtmlCard(500, 500, 'h'), text: '<title>Chart</title>' }], {

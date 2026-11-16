@@ -69,6 +69,10 @@ const named = (card: CanvasCard | undefined) => (card ? titleOf(card) || 'Untitl
 
 const boxOf = (card: CanvasCard, heightOf: HeightOf): Box => ({ x: card.x, y: card.y, w: card.w, h: heightOf(card) })
 
+const KIND_LABELS = { html: 'Visual', image: 'Image', deck: 'Deck' } as const
+
+const labelOf = (card: CanvasCard): string => (card.kind ? KIND_LABELS[card.kind] : 'Note')
+
 export function propsView(
   doc: CanvasDoc,
   selected: ReadonlySet<string>,
@@ -99,12 +103,12 @@ export function propsView(
   if (cards.length === 0) return null
   const boxes = cards.map((c) => boxOf(c, heightOf))
   const one = cards.length === 1 ? cards[0] : null
-  const fitting = cards.filter((c) => c.kind !== 'image').length
+  const fitting = cards.filter((c) => c.kind !== 'image' && c.kind !== 'deck').length
   const fits = cards.filter((c) => c.fit).length
   return {
     kind: 'cards',
     ids: cards.map((c) => c.id),
-    label: one ? (one.kind === 'html' ? 'Visual' : one.kind === 'image' ? 'Image' : 'Note') : `${cards.length} cards`,
+    label: one ? labelOf(one) : `${cards.length} cards`,
     title: one ? titleOf(one) : '',
     box: frameAround(boxes, 0),
     w: shared(boxes.map((b) => b.w)),

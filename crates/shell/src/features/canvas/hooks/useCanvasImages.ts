@@ -22,6 +22,7 @@ import {
   scaled,
   type Placed,
 } from '@/features/canvas/lib/canvasImages'
+import { useFlash } from '@/features/canvas/hooks/useFlash'
 
 import type { SurfaceHandle } from '@/features/canvas/components/CanvasSurface'
 import { readBase64 } from '@/features/canvas/components/dom'
@@ -29,8 +30,7 @@ import { readBase64 } from '@/features/canvas/components/dom'
 const KEPT = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 const PHOTOS = new Set(['image/jpeg', 'image/heic', 'image/heif'])
 const JPEG_QUALITY = 0.9
-const NOTICE_MS = 4000
-const UNSUPPORTED = 'Canvases show PNG, JPEG, GIF, WebP and HEIC images.'
+const UNSUPPORTED = 'Canvases take PNG, JPEG, GIF, WebP and HEIC images, and PDFs.'
 const TOO_LARGE = 'That image is too large for a canvas.'
 const STILL = 'GIFs over 2560 px or 16 MB are added as still images.'
 
@@ -87,17 +87,9 @@ export function useCanvasImages(
   surface: MutableRefObject<SurfaceHandle | null>,
   setNotice: (update: (shown: string | null) => string | null) => void,
 ): { add: (files: readonly File[], at: { x: number; y: number }) => void; spoken: string } {
-  const timer = useRef(0)
   const [spoken, setSpoken] = useState('')
   const queue = useRef<Promise<void>>(Promise.resolve())
-  const flash = useCallback(
-    (message: string) => {
-      window.clearTimeout(timer.current)
-      setNotice(() => message)
-      timer.current = window.setTimeout(() => setNotice((shown) => (shown === message ? null : shown)), NOTICE_MS)
-    },
-    [setNotice],
-  )
+  const flash = useFlash(setNotice)
 
   const add = useCallback(
     (files: readonly File[], at: { x: number; y: number }) => {

@@ -349,7 +349,7 @@ fn free_private_images(workspace: wis_core::WorkspaceId) {
     images::keep_private(workspace, &named);
 }
 
-fn tab_for(label: &str) -> Option<CanvasTab> {
+pub(crate) fn tab_for(label: &str) -> Option<CanvasTab> {
     TABS.lock()
         .expect("canvas tabs poisoned")
         .get(label)
@@ -518,8 +518,11 @@ fn refuse(label: &str, text: &str, message: &str) {
 }
 
 fn receive(label: String, text: String) {
+    let deck = crate::canvas::deck::is_deck_request(&text);
     let limit = if crate::canvas::agent::is_document_request(&text) {
         crate::canvas::agent::MAX_DOCUMENT_MESSAGE
+    } else if deck {
+        crate::canvas::deck::MAX_MESSAGE
     } else if images::is_put_request(&text) {
         images::MAX_PUT_MESSAGE
     } else {
@@ -532,6 +535,13 @@ fn receive(label: String, text: String) {
             text.get(..32).unwrap_or(""),
             "That is too much for one canvas message.",
         );
+        return;
+    }
+    if deck {
+        match tab_for(&label) {
+            Some(tab) => crate::canvas::deck::receive(label, tab, text),
+            None => refuse(&label, &text, "this tab is not a canvas"),
+        }
         return;
     }
     if crate::canvas::agent::is_ai_request(&text) {

@@ -135,7 +135,7 @@ export function titleOf(card: CanvasCard): string {
 }
 
 const named = (card: CanvasCard) => titleOf(card) || 'Untitled'
-const WORDS = ['note', 'visual', 'image'] as const
+const WORDS = ['note', 'visual', 'image', 'deck'] as const
 const wordOf = (card: CanvasCard) => (card.kind === 'html' ? 'visual' : (card.kind ?? 'note'))
 const labelled = (card: CanvasCard) => (card.kind ? `${named(card)} (${wordOf(card)})` : named(card))
 const some = (n: number, word: string) => (n === 1 ? `a ${word}` : `${n} ${word}s`)
@@ -319,13 +319,15 @@ function createCards(doc: CanvasDoc, args: Record<string, unknown>, ctx: AgentCo
   }
 }
 
-const imageText = (text: string) =>
-  Array.from(text.replace(/\s+/g, ' ').trim()).slice(0, MAX_IMAGE_NAME).join('') || 'Image'
+const nameText = (text: string, fallback: string) =>
+  Array.from(text.replace(/\s+/g, ' ').trim()).slice(0, MAX_IMAGE_NAME).join('') || fallback
 
 function patchOf(card: CanvasCard, change: Record<string, unknown>): Partial<CanvasCard> {
   const html = card.kind === 'html'
   const patch: Partial<CanvasCard> = {}
-  if (typeof change.text === 'string') patch.text = card.image ? imageText(change.text) : change.text.slice(0, html ? MAX_HTML_TEXT : MAX_CARD_TEXT)
+  if (typeof change.text === 'string') {
+    patch.text = card.image || card.deck ? nameText(change.text, card.deck ? 'Deck' : 'Image') : change.text.slice(0, html ? MAX_HTML_TEXT : MAX_CARD_TEXT)
+  }
   if (finite(change.x)) patch.x = coord(change.x)
   if (finite(change.y)) patch.y = coord(change.y)
   if (card.collapsed) return patch

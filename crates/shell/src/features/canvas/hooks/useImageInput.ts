@@ -1,11 +1,12 @@
 /**
- * Images reaching the canvas: pasted while no field has the keys, dropped, or
- * picked through "Add image…". A paste lands under the pointer while it is
+ * Images and PDFs reaching the canvas: pasted while no field has the keys,
+ * dropped, or picked through "Add image or PDF…". A paste lands under the pointer while it is
  * over the canvas, else in the middle of the view.
  */
 
 import { useEffect, useRef, type DragEvent, type RefObject } from 'react'
 
+import { isDeckFile } from '@/features/canvas/lib/canvasDeck'
 import { isImageFile } from '@/features/canvas/lib/canvasImages'
 import { pasteSpot } from '@/features/canvas/hooks/useViewportPointer'
 
@@ -31,7 +32,7 @@ export function useImageInput(
     if (!el) return
     const paste = (e: ClipboardEvent) => {
       if (typing(e.target) || !e.clipboardData) return
-      const files = [...e.clipboardData.files].filter(isImageFile)
+      const files = [...e.clipboardData.files].filter((f) => isImageFile(f) || isDeckFile(f))
       if (files.length === 0) return
       e.preventDefault()
       const at = pasteSpot(el, pointer.current)
@@ -55,7 +56,7 @@ export function useImageInput(
     pick(at: Point) {
       const input = document.createElement('input')
       input.type = 'file'
-      input.accept = 'image/*'
+      input.accept = 'image/*,application/pdf,.pdf'
       input.multiple = true
       picker.current = input
       input.addEventListener('change', () => latest.current.onImages([...(input.files ?? [])], at), { once: true })

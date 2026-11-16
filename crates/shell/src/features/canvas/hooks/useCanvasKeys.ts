@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 
-import { control, typing } from '@/features/canvas/components/dom'
+import { control, slideButton, typing } from '@/features/canvas/components/dom'
 import type { Way } from '@/features/canvas/lib/canvasMindMap'
 
 const WAYS = new Map<string, Way>([
@@ -90,7 +90,7 @@ export function useCanvasKeys(actions: CanvasKeyActions): void {
         if (act.branch('child')) e.preventDefault()
       } else if (e.key === 'Enter' && !e.altKey && !e.shiftKey && !e.repeat && !control(e.target)) {
         if (act.branch('sibling')) e.preventDefault()
-      } else if (way && !mod && !e.altKey && !e.shiftKey && !control(e.target)) {
+      } else if (way && !mod && !e.altKey && !e.shiftKey && (!control(e.target) || slideButton(e.target))) {
         if (act.step(way)) e.preventDefault()
       } else if (e.shiftKey && !mod && !e.altKey && (e.code === 'Digit1' || e.code === 'Digit2')) {
         e.preventDefault()

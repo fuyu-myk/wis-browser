@@ -1,5 +1,7 @@
 /** Note blocks that scroll sideways: fenced code and tables. */
 export const SIDE_SCROLLERS = '.kb-ai-md-pre, .kb-ai-md-tablewrap'
+/** Card parts that scroll up and down: a deck's slide list and notes. */
+export const COLUMN_SCROLLERS = '.canvas-deck-list, .canvas-deck-notes'
 
 export const GESTURE_GAP_MS = 200
 

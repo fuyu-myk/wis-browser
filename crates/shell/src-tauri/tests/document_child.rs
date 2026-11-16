@@ -9,6 +9,8 @@ use serde_json::{json, Value};
 fn reader(args: &[&str], input: &[u8]) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_wis-browser"))
         .arg("--wis-read-document")
+        .env_clear()
+        .current_dir("/")
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

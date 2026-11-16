@@ -2,6 +2,7 @@
 
 pub(crate) mod address;
 pub(crate) mod agent;
+pub(crate) mod deck;
 pub(crate) mod dictation;
 pub(crate) mod document_text;
 pub(crate) mod handover;

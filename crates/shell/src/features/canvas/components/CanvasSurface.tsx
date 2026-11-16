@@ -53,6 +53,7 @@ import {
   type CanvasView,
 } from '@/features/canvas/lib/canvas'
 import { frameContents } from '@/features/canvas/lib/canvasCopy'
+import { deckStep, flipDeck, setSlideNotes } from '@/features/canvas/lib/canvasDeck'
 import { fitImages, needsFull, withRatio, type SizeLimits } from '@/features/canvas/lib/canvasImages'
 import { cx } from '@/lib/cx'
 
@@ -421,7 +422,9 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     },
     step(way) {
       const id = onlySelected()
-      if (id !== undefined) mind.step(id, way)
+      const flipped = id === undefined ? null : deckStep(docRef.current, id, way)
+      if (flipped) props.current.onFit(() => flipped)
+      else if (id !== undefined) mind.step(id, way)
       return id !== undefined
     },
     selectAll: () => select(new Set(docRef.current.cards.map((c) => c.id))),
@@ -602,7 +605,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     },
     fit(id) {
       const card = docRef.current.cards.find((c) => c.id === id)
-      if (card?.image) props.current.onChange(fitImages(docRef.current, [id]))
+      if (card?.image || card?.deck) props.current.onChange(fitImages(docRef.current, [id]))
       else if (card?.fit) refit(id)
       else props.current.onChange(setCardsFit(docRef.current, [id], true))
     },
@@ -621,6 +624,14 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
       const current = docRef.current.cards.find((c) => c.id === id)
       const text = current && toggleTask(current.text, line)
       if (current && text !== current.text) props.current.onChange(updateCard(docRef.current, id, { text }))
+    },
+    flip(id, at) {
+      props.current.onFit((doc) => flipDeck(doc, id, at))
+    },
+    notes(id, slide, edit) {
+      setEditing(null)
+      const notes = docRef.current.cards.find((c) => c.id === id)?.deck?.slides[slide]?.notes ?? ''
+      props.current.onChange(setSlideNotes(docRef.current, id, slide, edit(notes)))
     },
   }).current
 

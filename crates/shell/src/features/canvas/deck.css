@@ -1,0 +1,132 @@
+/* Deck cards: the slide list, the slide shown and its notes. Sizes match cardDeck.ts. */
+
+.canvas-card.is-deck {
+  padding: 0;
+}
+.canvas-deck {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  grid-template-rows: 34px minmax(0, 1fr) 112px;
+  gap: 10px;
+  padding: 0 10px 10px;
+}
+
+.canvas-deck-head {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 2px;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+.canvas-deck-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.canvas-deck-count {
+  flex: none;
+  color: var(--text-muted);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.canvas-deck-list {
+  position: relative;
+  grid-row: 2 / 4;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  list-style: none;
+}
+.canvas-deck-item {
+  position: relative;
+  flex: none;
+}
+.canvas-deck-thumb {
+  display: block;
+  width: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--card-border);
+  border-radius: 6px;
+  background: var(--surface-raised);
+  box-shadow: var(--edge-off);
+  cursor: default;
+  transition:
+    border-color var(--edge-fade),
+    box-shadow var(--edge-fade);
+}
+.canvas-deck-thumb[aria-current] {
+  border-color: var(--accent);
+  box-shadow: var(--edge-on);
+}
+.canvas-deck-thumb:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.canvas-deck-thumb img {
+  display: block;
+  width: 100%;
+  height: auto;
+  pointer-events: none;
+}
+.canvas-deck-number {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+  pointer-events: none;
+}
+
+.canvas-deck-slide {
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  overflow: hidden;
+}
+.canvas-deck-picture {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 6px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  pointer-events: none;
+}
+
+.canvas-deck-notes {
+  min-height: 0;
+  overflow-y: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--card-border);
+}
+.canvas-deck-hint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.canvas-layer.is-far .canvas-card > .canvas-deck {
+  visibility: visible;
+}
+.canvas-layer.is-far .canvas-deck > :not(.canvas-deck-slide) {
+  visibility: hidden;
+}

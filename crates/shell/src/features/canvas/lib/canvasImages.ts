@@ -14,6 +14,7 @@ import {
   type CanvasDoc,
   type CardImage,
 } from '@/features/canvas/lib/canvas'
+import { deckHeight, MIN_DECK_HEIGHT, shownSlide, slidesNeedFull } from '@/features/canvas/lib/canvasDeck'
 
 /** The longest side an image is stored at. */
 export const MAX_IMAGE_SIDE = 2560
@@ -102,6 +103,7 @@ export const previewDue = new Set<string>()
 
 /** Whether a card is drawn with more pixels than its image's preview holds. */
 export function needsFull(card: CanvasCard, zoom: number, pixelRatio: number): boolean {
+  if (card.deck) return slidesNeedFull(card, zoom, pixelRatio)
   const image = card.image
   if (!image || Math.max(image.w, image.h) <= PREVIEW_SIDE) return false
   if (image.animated || previewDue.has(image.id)) return true
@@ -120,12 +122,19 @@ export function keepRatio(card: CanvasCard, field: 'w' | 'h', value: number): { 
   return rounded(withRatio(field === 'w' ? value : value * ratio, ratio, IMAGE_LIMITS))
 }
 
+/** The height that fits a deck card to its shown slide at its width. */
+function deckFit(card: CanvasCard): number | undefined {
+  const deck = card.deck
+  return deck && clamp(deckHeight(card.w, deck.slides[shownSlide(deck)].image), MIN_DECK_HEIGHT, MAX_CARD_HEIGHT)
+}
+
 /** Fitting an image card gives it back its image's proportions at its width. */
 export function fitImages(doc: CanvasDoc, ids: readonly string[]): CanvasDoc {
   const picked = new Set(ids)
-  const takes = (c: CanvasCard) => picked.has(c.id) && !c.collapsed && !!c.image && keepRatio(c, 'w', c.w).h !== c.h
+  const fitted = (c: CanvasCard) => (c.deck ? { w: c.w, h: deckFit(c) } : keepRatio(c, 'w', c.w))
+  const takes = (c: CanvasCard) => picked.has(c.id) && !c.collapsed && !!(c.image || c.deck) && fitted(c).h !== c.h
   if (!doc.cards.some(takes)) return doc
-  return { ...doc, cards: doc.cards.map((c) => (takes(c) ? { ...c, ...keepRatio(c, 'w', c.w) } : c)) }
+  return { ...doc, cards: doc.cards.map((c) => (takes(c) ? { ...c, ...fitted(c) } : c)) }
 }
 
 export const addedText = (count: number): string => (count === 1 ? 'Added an image.' : `Added ${count} images.`)

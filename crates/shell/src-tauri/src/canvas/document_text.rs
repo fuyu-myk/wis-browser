@@ -217,6 +217,8 @@ async fn run_child(kind: DocKind, bytes: &[u8], max: usize) -> std::io::Result<O
 
     let mut child = tokio::process::Command::new(std::env::current_exe()?)
         .args([CHILD_FLAG, kind.arg(), &max.to_string()])
+        .env_clear()
+        .current_dir("/")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -284,6 +286,11 @@ fn child(kind: DocKind, max: usize) -> i32 {
         Err(_) => 1,
     }
 }
+
+pub(crate) use native::{close_inherited, confine, limit_cpu};
+
+#[cfg(target_os = "macos")]
+pub(crate) use native::string;
 
 #[cfg(target_os = "macos")]
 mod native {
@@ -418,7 +425,10 @@ mod native {
 
     /// Copied as UTF-16, so a NUL or a lone surrogate inside cannot end or
     /// drop the text.
-    unsafe fn string(ns: *mut AnyObject) -> String {
+    ///
+    /// # Safety
+    /// `ns` is nil or a live `NSString`.
+    pub unsafe fn string(ns: *mut AnyObject) -> String {
         if ns.is_null() {
             return String::new();
         }

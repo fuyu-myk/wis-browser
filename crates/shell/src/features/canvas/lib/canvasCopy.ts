@@ -22,6 +22,7 @@ import {
   type CanvasEdge,
   type CanvasFrame,
 } from '@/features/canvas/lib/canvas'
+import { deckImageIds } from '@/features/canvas/lib/canvasDeck'
 import { GAP, clearShift, type Budget } from '@/features/canvas/lib/canvasLayout'
 
 /** Readable only by canvas pages. */
@@ -73,9 +74,9 @@ export function clipText(clip: Clip): string {
     .join('\n\n')
 }
 
-/** The images the clip's cards show, each once. */
+/** The images the clip's cards show, each once: image cards' and every deck slide's. */
 export function clipImages(clip: Clip): string[] {
-  return [...new Set(clip.cards.flatMap((c) => (c.image ? [c.image.id] : [])))]
+  return [...new Set(clip.cards.flatMap((c) => (c.image ? [c.image.id] : deckImageIds(c))))]
 }
 
 export function writeClip(clip: Clip): string {

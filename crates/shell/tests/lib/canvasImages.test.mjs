@@ -222,3 +222,23 @@ describe('telling a screen reader', () => {
     assert.equal(images.addedText(3), 'Added 3 images.')
   })
 })
+
+describe('deck cards', () => {
+  const slide = (w, h) => ({ image: { id: 'c'.repeat(32), w, h } })
+  const deck = { id: 'd', x: 0, y: 0, w: 720, h: 300, text: 'Deck', kind: 'deck', deck: { slides: [slide(2048, 1152), slide(1536, 2048)] } }
+
+  test('draw the shown slide sharp once it outgrows its preview', () => {
+    assert.equal(images.needsFull(deck, 0.25, 2), false)
+    assert.equal(images.needsFull(deck, 1, 2), true)
+  })
+
+  test('fit back to the shown slide', () => {
+    const doc = { ...canvas.emptyDoc(), cards: [deck] }
+    const fitted = images.fitImages(doc, ['d'])
+    const first = fitted.cards[0].h
+    assert.ok(first > deck.h)
+    const turned = images.fitImages({ ...doc, cards: [{ ...deck, deck: { ...deck.deck, at: 1 } }] }, ['d'])
+    assert.ok(turned.cards[0].h > first)
+    assert.equal(images.fitImages(fitted, ['d']), fitted)
+  })
+})

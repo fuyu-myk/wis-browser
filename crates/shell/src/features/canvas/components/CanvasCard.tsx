@@ -3,14 +3,16 @@ import { memo, useCallback, useEffect, useRef, useState, type KeyboardEvent, typ
 import { AiMarkdown } from '@/features/ai/components/AiMarkdown'
 import { type CanvasCard, type CardImage } from '@/features/canvas/lib/canvas'
 import { titleOf } from '@/features/canvas/lib/canvasAgent'
+import { shownSlide } from '@/features/canvas/lib/canvasDeck'
 import { imageSrc } from '@/features/canvas/lib/canvasImages'
 import type { Next } from '@/features/canvas/lib/canvasMindMap'
 import { isDrawn } from '@/features/canvas/lib/canvasShapes'
-import { continueTask, type Edit } from '@/features/canvas/lib/canvasTasks'
+import { continueTask, toggleTask, type Edit } from '@/features/canvas/lib/canvasTasks'
 import { SIDE_SCROLLERS } from '@/features/canvas/lib/canvasWheel'
 import { cx } from '@/lib/cx'
 import { isWebUrl } from '@/lib/url'
 
+import { DeckView } from '@/features/canvas/components/CanvasDeck'
 import { HtmlFrame, HtmlPaused } from '@/features/canvas/components/CanvasHtml'
 import { ShapeOutline, ShapeText, useShapeHeight } from '@/features/canvas/components/NoteShape'
 import { transformOf } from '@/features/canvas/components/dom'
@@ -31,6 +33,8 @@ export interface CardHandlers {
   commit: (id: string, text: string) => void
   next: (id: string, text: string, way: Next) => void
   check: (id: string, line: number) => void
+  flip: (id: string, at: number) => void
+  notes: (id: string, slide: number, edit: (notes: string) => string) => void
 }
 
 interface CardProps {
@@ -66,10 +70,11 @@ function Picture({ image, name, full, className }: { image: CardImage; name: str
 /** A collapsed card: an initial, `</>` for a visual or the picture itself, and its title beneath. */
 function Folded({ card }: { card: CanvasCard }) {
   const title = titleOf(card) || 'Untitled'
-  if (card.image) {
+  const picture = card.image ?? (card.deck && card.deck.slides[shownSlide(card.deck)].image)
+  if (picture) {
     return (
       <>
-        <Picture image={card.image} name={title} full={false} className="canvas-folded-image" />
+        <Picture image={picture} name={title} full={false} className="canvas-folded-image" />
         <span className="canvas-folded-label">{title}</span>
       </>
     )
@@ -115,6 +120,10 @@ export const Card = memo(function Card({ card, selected, editing, live, paused, 
   const shape = folded ? undefined : card.shape
   const shaped = useShapeHeight(shape, card.h ?? 0, editing, root, folded)
   const check = useCallback((line: number) => handlers.check(id, line), [handlers, id])
+  const deck = folded ? undefined : card.deck
+  const at = deck ? shownSlide(deck) : 0
+  const flip = useCallback((slide: number) => handlers.flip(id, slide), [handlers, id])
+  const tick = useCallback((line: number) => handlers.notes(id, at, (notes) => toggleTask(notes, line)), [handlers, id, at])
   return (
     <div
       className={cx('canvas-card', {
@@ -125,12 +134,13 @@ export const Card = memo(function Card({ card, selected, editing, live, paused, 
         'is-drawn': shape !== undefined && isDrawn(shape),
         'is-collapsed': folded,
         'is-image': image !== undefined,
+        'is-deck': deck !== undefined,
       })}
       data-card={card.id}
       data-color={card.color}
       data-shape={shape}
       ref={ref}
-      style={{ width: card.w, height: html || image || folded ? card.h : undefined, transform: transformOf(card.x, card.y) }}
+      style={{ width: card.w, height: html || image || deck || folded ? card.h : undefined, transform: transformOf(card.x, card.y) }}
       onPointerDown={
         still
           ? (e) => {
@@ -152,6 +162,20 @@ export const Card = memo(function Card({ card, selected, editing, live, paused, 
         <Folded card={card} />
       ) : image ? (
         <Picture image={image} name={card.text || 'Image'} full={sharp} className="canvas-image" />
+      ) : deck ? (
+        <DeckView
+          name={card.text || 'Deck'}
+          deck={deck}
+          sharp={sharp}
+          editor={
+            editing ? (
+              <CardEditor text={deck.slides[at].notes ?? ''} label="Slide notes" onDone={(text) => handlers.notes(id, at, () => text)} />
+            ) : undefined
+          }
+          onFlip={flip}
+          onCheck={tick}
+          onOpenLink={openLink}
+        />
       ) : editing ? (
         <CardEditor
           text={card.text}
@@ -208,6 +232,7 @@ export const Card = memo(function Card({ card, selected, editing, live, paused, 
 interface CardEditorProps {
   text: string
   code?: boolean
+  label?: string
   onDone: (text: string) => void
   onNext?: (text: string, way: Next) => void
 }
@@ -237,7 +262,7 @@ function taskEnter(e: KeyboardEvent<HTMLTextAreaElement>): boolean {
   return true
 }
 
-export function CardEditor({ text, code = false, onDone, onNext }: CardEditorProps) {
+export function CardEditor({ text, code = false, label, onDone, onNext }: CardEditorProps) {
   const ref = useRef<HTMLTextAreaElement>(null)
   const handed = useRef(false)
   const fit = () => {
@@ -260,7 +285,7 @@ export function CardEditor({ text, code = false, onDone, onNext }: CardEditorPro
       ref={ref}
       className={cx('canvas-card-editor', { 'is-code': code })}
       defaultValue={text}
-      aria-label={code ? 'Card HTML' : 'Card text'}
+      aria-label={label ?? (code ? 'Card HTML' : 'Card text')}
       placeholder={code ? 'Paste or write HTML' : 'Write in Markdown'}
       spellCheck={!code}
       onInput={fit}

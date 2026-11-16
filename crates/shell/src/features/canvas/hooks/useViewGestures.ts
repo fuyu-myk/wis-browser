@@ -1,13 +1,21 @@
 import { useEffect, useRef, type MutableRefObject, type RefObject } from 'react'
 
 import { zoomAt, type CanvasView } from '@/features/canvas/lib/canvas'
-import { gestureLatch, scrolledTo, scrollsBlock, SIDE_SCROLLERS, type SideScroll } from '@/features/canvas/lib/canvasWheel'
+import {
+  COLUMN_SCROLLERS,
+  gestureLatch,
+  scrolledTo,
+  scrollsBlock,
+  SIDE_SCROLLERS,
+  type SideScroll,
+} from '@/features/canvas/lib/canvasWheel'
 
 const LINE_PX = 16
 
-/** The block a gesture scrolls, with its position kept fractional. */
+/** The block a gesture scrolls, which way, with its position kept fractional. */
 interface BlockScroll extends SideScroll {
   block: HTMLElement
+  upright: boolean
 }
 
 interface GestureEvent extends UIEvent {
@@ -33,10 +41,13 @@ export function useViewGestures(
     }
     let latch = gestureLatch<BlockScroll>()
     const blockUnder = (target: EventTarget | null, dx: number, dy: number): BlockScroll | null => {
-      const block = target instanceof Element ? target.closest<HTMLElement>(SIDE_SCROLLERS) : null
-      if (!block) return null
-      const at = { left: block.scrollLeft, room: block.scrollWidth - block.clientWidth }
-      return scrollsBlock(dx, dy, at) ? { block, ...at } : null
+      if (!(target instanceof Element)) return null
+      const side = target.closest<HTMLElement>(SIDE_SCROLLERS)
+      const across = side && { left: side.scrollLeft, room: side.scrollWidth - side.clientWidth }
+      if (side && across && scrollsBlock(dx, dy, across)) return { block: side, upright: false, ...across }
+      const column = target.closest<HTMLElement>(COLUMN_SCROLLERS)
+      const down = column && { left: column.scrollTop, room: column.scrollHeight - column.clientHeight }
+      return column && down && scrollsBlock(dy, dx, down) ? { block: column, upright: true, ...down } : null
     }
     const onWheel = (e: WheelEvent) => {
       if (!e.ctrlKey && (e.target as Element).closest('textarea')) return
@@ -47,8 +58,9 @@ export function useViewGestures(
       if (e.ctrlKey) latch = gestureLatch<BlockScroll>()
       const scrolling = e.ctrlKey ? null : latch(e.timeStamp, () => blockUnder(e.target, dx, dy))
       if (scrolling) {
-        scrolling.left = scrolledTo(scrolling, dx, view.current.k)
-        scrolling.block.scrollLeft = scrolling.left
+        scrolling.left = scrolledTo(scrolling, scrolling.upright ? dy : dx, view.current.k)
+        if (scrolling.upright) scrolling.block.scrollTop = scrolling.left
+        else scrolling.block.scrollLeft = scrolling.left
         return
       }
       const p = local(e.clientX, e.clientY)

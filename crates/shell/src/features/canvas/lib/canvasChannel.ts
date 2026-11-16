@@ -71,6 +71,8 @@ export interface CanvasChannel {
   saveAgentLog: (canvas: string, log: string | null) => Promise<null>
   /** Stores an image, and its preview when given, both as base64; resolves to its id. */
   putImage: (data: string, preview?: string) => Promise<string>
+  /** Opens a PDF, given as base64, as slides whose pictures Rust keeps. */
+  openDeck: (kind: 'pdf', data: string) => Promise<unknown>
   /** The images a copy holds, which a paste in another workspace may take. */
   offerImages: (ids: string[]) => Promise<null>
   /** Brings offered images into this workspace, for a paste to show. */
@@ -195,6 +197,7 @@ export function createCanvasChannel(post: ((text: string) => void) | null): Canv
         if (typeof id !== 'string' || !IMAGE_ID.test(id)) throw new Error('Wis could not keep that image.')
         return id
       }),
+    openDeck: (kind, data) => request<unknown>({ op: 'openDeck', kind, data }),
     loadAgentLog: (canvas) =>
       request<unknown>({ op: 'loadAgentLog', canvas }).then((value) => (typeof value === 'string' ? value : null)),
     saveAgentLog: (canvas, log) => request({ op: 'saveAgentLog', canvas, log }),

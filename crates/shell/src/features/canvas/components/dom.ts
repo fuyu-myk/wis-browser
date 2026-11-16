@@ -4,6 +4,10 @@ export const transformOf = (x: number, y: number): string => `translate3d(${x}px
 export const typing = (target: EventTarget | null): boolean =>
   target instanceof Element && target.closest('input, textarea') !== null
 
+/** A deck's slide button, which leaves the arrow keys to the canvas. */
+export const slideButton = (target: EventTarget | null): boolean =>
+  target instanceof Element && target.closest('.canvas-deck-thumb') !== null
+
 /** Whether Enter, Tab and the arrow keys belong to a focused control. */
 export const control = (target: EventTarget | null): boolean =>
   target instanceof Element &&

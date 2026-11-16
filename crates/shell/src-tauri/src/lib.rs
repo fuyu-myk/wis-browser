@@ -32,6 +32,7 @@ use state::AppState;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     canvas::document_text::serve_child();
+    canvas::deck::serve_child();
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,wis_network=debug"));
     let subscriber = tracing_subscriber::fmt()

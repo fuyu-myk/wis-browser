@@ -15,11 +15,13 @@ import {
   type History,
 } from '@/features/canvas/lib/canvas'
 import { openingCanvas, type CanvasChannel, type LoadedCanvas } from '@/features/canvas/lib/canvasChannel'
+import { isDeckFile } from '@/features/canvas/lib/canvasDeck'
 import { readInbox } from '@/features/canvas/lib/canvasSent'
 
 import { CanvasAgentHost } from '@/features/canvas/components/CanvasAgent'
 import { CanvasSurface, type SurfaceHandle } from '@/features/canvas/components/CanvasSurface'
 import { CanvasSwitcher } from '@/features/canvas/components/CanvasSwitcher'
+import { useCanvasDecks } from '@/features/canvas/hooks/useCanvasDecks'
 import { useCanvasImages } from '@/features/canvas/hooks/useCanvasImages'
 import { useSentItems, type Arrived } from '@/features/canvas/hooks/useSentItems'
 
@@ -199,6 +201,15 @@ export function CanvasApp({ channel }: { channel: CanvasChannel }) {
     [apply],
   )
   const { add: addImages, spoken } = useCanvasImages(channel, openId, docRef, onChange, surface, setNotice)
+  const addDecks = useCanvasDecks(channel, openId, docRef, onChange, surface, setNotice)
+  const addFiles = useCallback(
+    (files: readonly File[], at: { x: number; y: number }) => {
+      const decks = files.filter(isDeckFile)
+      if (decks.length > 0) addDecks(decks, at)
+      if (decks.length < files.length) addImages(files.filter((f) => !isDeckFile(f)), at)
+    },
+    [addDecks, addImages],
+  )
   const ready = state.kind === 'ready' ? state : null
   useSentItems(channel, ready?.id ?? null, ready?.doc ?? null, docRef, onChange, onFit, surface, arrived)
   const onUndo = useCallback(() => step(undo), [step])
@@ -298,7 +309,7 @@ export function CanvasApp({ channel }: { channel: CanvasChannel }) {
         onFit={onFit}
         onUndo={onUndo}
         onRedo={onRedo}
-        onImages={addImages}
+        onImages={addFiles}
         clipImages={channel}
         pulse={pulse}
         handle={surface}

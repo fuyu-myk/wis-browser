@@ -96,6 +96,11 @@ pub fn put_bytes(tab: CanvasTab, full: ImageBytes) -> WisResult<String> {
     store(tab, full, None)
 }
 
+/// Blocking for a stored workspace: keeps an image and its preview as they came.
+pub fn put_pair(tab: CanvasTab, full: ImageBytes, preview: ImageBytes) -> WisResult<String> {
+    store(tab, full, Some(preview))
+}
+
 fn store(tab: CanvasTab, full: ImageBytes, preview: Option<ImageBytes>) -> WisResult<String> {
     let id = image_id(&full.bytes);
     if tab.private {

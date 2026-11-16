@@ -1,0 +1,179 @@
+// Decks: slides opened from a PDF, read back from a stored canvas (`features/canvas/lib/canvasDeck.ts`).
+
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+
+import { emptyDoc, parseDoc } from '../../src/features/canvas/lib/canvas.ts'
+import {
+  deckCard,
+  deckFromReply,
+  deckHeight,
+  deckImageIds,
+  deckStep,
+  flipDeck,
+  isDeckFile,
+  MAX_NOTES,
+  MAX_SLIDES,
+  readDeck,
+  setSlideNotes,
+  shownSlide,
+  slidesNeedFull,
+  stepDeck,
+} from '../../src/features/canvas/lib/canvasDeck.ts'
+
+const id = (n) => String(n).padStart(32, 'a')
+const slide = (n, extra = {}) => ({ image: { id: id(n), w: 2048, h: 1152 }, ...extra })
+const deck = (count, extra = {}) => ({ slides: Array.from({ length: count }, (_, i) => slide(i)), ...extra })
+
+function docWith(card) {
+  return { ...emptyDoc(), cards: [card] }
+}
+
+describe('reading a stored deck', () => {
+  test('keeps slides, their lines and notes, and the slide shown', () => {
+    const read = readDeck({
+      slides: [slide(1, { lines: [[0.1, 0.2, 0.5, 0.05, 'Title']], notes: 'Say hello' }), slide(2)],
+      at: 1,
+      total: 9,
+    })
+    assert.deepEqual(read, {
+      slides: [slide(1, { lines: [[0.1, 0.2, 0.5, 0.05, 'Title']], notes: 'Say hello' }), slide(2)],
+      at: 1,
+      total: 9,
+    })
+  })
+
+  test('drops what does not hold together', () => {
+    const read = readDeck({
+      slides: [
+        { image: { id: 'nope', w: 1, h: 1 } },
+        slide(3, {
+          lines: [[0.1, 0.1, 0.1, 0.1, 'ok'], [0.1, 'x', 0.1, 0.1, 'bad'], [2, -1, 0.5, 0.5, 'clamped'], 'junk'],
+          notes: 'n'.repeat(MAX_NOTES + 5),
+        }),
+      ],
+      at: 7,
+      total: -3,
+    })
+    assert.equal(read.slides.length, 1)
+    assert.deepEqual(read.slides[0].lines, [
+      [0.1, 0.1, 0.1, 0.1, 'ok'],
+      [1, 0, 0.5, 0.5, 'clamped'],
+    ])
+    assert.equal(read.slides[0].notes.length, MAX_NOTES)
+    assert.equal(read.at, 0)
+    assert.equal(read.total, undefined)
+  })
+
+  test('is nothing without a slide, and keeps at most the slide limit', () => {
+    assert.equal(readDeck({ slides: [] }), null)
+    assert.equal(readDeck('deck'), null)
+    assert.equal(readDeck(deck(MAX_SLIDES + 4)).slides.length, MAX_SLIDES)
+  })
+
+  test('survives a saved canvas as a card with its own height', () => {
+    const card = { id: 'd1', x: 1, y: 2, w: 700, h: 480, text: 'Q3 review', kind: 'deck', deck: deck(2) }
+    const doc = parseDoc(JSON.stringify({ ...emptyDoc(), cards: [card, { ...card, id: 'd2', deck: { slides: [] } }] }))
+    assert.equal(doc.cards.length, 1)
+    assert.deepEqual(doc.cards[0], card)
+  })
+})
+
+describe('a new deck card', () => {
+  test('is sized so the first slide shows whole above its notes', () => {
+    const card = deckCard('d', { x: 100, y: 100 }, 'Deck', deck(3))
+    assert.equal(card.kind, 'deck')
+    assert.equal(card.text, 'Deck')
+    assert.equal(card.h, deckHeight(card.w, card.deck.slides[0].image))
+    assert.equal(card.x, 100 - card.w / 2)
+    assert.ok(deckHeight(720, { w: 1024, h: 768 }) > deckHeight(720, { w: 2048, h: 1152 }))
+  })
+})
+
+describe('flipping slides', () => {
+  const card = deckCard('d', { x: 0, y: 0 }, 'Deck', deck(3))
+
+  test('shows the slide picked, and nothing changes for the one already shown', () => {
+    const doc = docWith(card)
+    const flipped = flipDeck(doc, 'd', 2)
+    assert.equal(shownSlide(flipped.cards[0].deck), 2)
+    assert.equal(flipDeck(flipped, 'd', 2), flipped)
+    assert.equal(flipDeck(doc, 'd', 9), doc)
+    assert.equal(flipDeck(doc, 'nope', 1), doc)
+  })
+
+  test('takes the arrow keys: back on left and up, on for right and down', () => {
+    const doc = docWith(card)
+    assert.equal(shownSlide(deckStep(doc, 'd', 'right').cards[0].deck), 1)
+    assert.equal(shownSlide(deckStep(doc, 'd', 'down').cards[0].deck), 1)
+    const last = flipDeck(doc, 'd', 2)
+    assert.equal(shownSlide(deckStep(last, 'd', 'left').cards[0].deck), 1)
+    assert.equal(shownSlide(deckStep(last, 'd', 'up').cards[0].deck), 1)
+    assert.equal(deckStep(doc, 'd', 'up'), null)
+    assert.equal(deckStep(last, 'd', 'right'), null)
+  })
+
+  test('steps one slide at a time and stops at the ends', () => {
+    const doc = docWith(card)
+    const next = stepDeck(doc, 'd', 1)
+    assert.equal(shownSlide(next.cards[0].deck), 1)
+    assert.equal(stepDeck(doc, 'd', -1), null)
+    assert.equal(stepDeck(flipDeck(doc, 'd', 2), 'd', 1), null)
+    assert.equal(stepDeck(doc, 'nope', 1), null)
+    const folded = docWith({ ...card, collapsed: { w: card.w, h: card.h }, w: 56, h: 56 })
+    assert.equal(stepDeck(folded, 'd', 1), null)
+  })
+})
+
+describe('slide notes', () => {
+  const doc = docWith(deckCard('d', { x: 0, y: 0 }, 'Deck', deck(2)))
+
+  test('are kept per slide, and cleared when emptied', () => {
+    const noted = setSlideNotes(doc, 'd', 1, 'Point **two**')
+    assert.equal(noted.cards[0].deck.slides[1].notes, 'Point **two**')
+    assert.equal(noted.cards[0].deck.slides[0].notes, undefined)
+    assert.equal(setSlideNotes(noted, 'd', 1, 'Point **two**'), noted)
+    assert.equal('notes' in setSlideNotes(noted, 'd', 1, '  \n').cards[0].deck.slides[1], false)
+    assert.equal(setSlideNotes(doc, 'd', 5, 'x'), doc)
+  })
+})
+
+describe('deck pictures', () => {
+  test('are named for copies, every slide', () => {
+    const card = deckCard('d', { x: 0, y: 0 }, 'Deck', deck(2))
+    assert.deepEqual(deckImageIds(card), [id(0), id(1)])
+    assert.deepEqual(deckImageIds({ id: 'n', x: 0, y: 0, w: 1, text: '' }), [])
+  })
+
+  test('show the full slide only once it is drawn larger than its preview', () => {
+    const card = deckCard('d', { x: 0, y: 0 }, 'Deck', deck(1))
+    assert.equal(slidesNeedFull(card, 0.25, 2), false)
+    assert.equal(slidesNeedFull(card, 1, 2), true)
+  })
+
+  test('come from PDF files', () => {
+    assert.equal(isDeckFile({ type: 'application/pdf', name: 'a.pdf' }), true)
+    assert.equal(isDeckFile({ type: '', name: 'Slides.PDF' }), true)
+    assert.equal(isDeckFile({ type: 'image/png', name: 'a.png' }), false)
+  })
+})
+
+describe('what Rust answers when a file opens', () => {
+  test('becomes a deck with the slides it kept', () => {
+    const reply = { status: 'opened', slides: [slide(1, { lines: [[0, 0, 1, 0.1, 'Hi']] })], total: 4 }
+    assert.deepEqual(deckFromReply(reply), { deck: { slides: [slide(1, { lines: [[0, 0, 1, 0.1, 'Hi']] })], total: 4 } })
+  })
+
+  test('says why when the rest of the file stopped short', () => {
+    const reply = { status: 'opened', slides: [slide(1)], total: 1, stopped: 'The rest took too long to open.' }
+    assert.deepEqual(deckFromReply(reply), { deck: { slides: [slide(1)] }, stopped: 'The rest took too long to open.' })
+    assert.equal(deckFromReply({ ...reply, stopped: 42 }).stopped, undefined)
+  })
+
+  test('says why when it did not open', () => {
+    assert.throws(() => deckFromReply({ status: 'locked' }), /locked/)
+    assert.throws(() => deckFromReply({ status: 'unreadable' }), /could not open/)
+    assert.throws(() => deckFromReply({ status: 'opened', slides: [] }), /could not open/)
+    assert.throws(() => deckFromReply(null), /could not open/)
+  })
+})
