@@ -40,7 +40,7 @@ export function continueTask(text: string, caret: number): Edit | null {
   const end = next === -1 ? text.length : next
   const line = text.slice(start, end)
   const task = TASK_LINE.exec(line)
-  if (!task || caret - start < task[0].length) return null
+  if (!task || caret - start < task[0].length || inCode(text.slice(0, start))) return null
   if (line.slice(task[0].length).trim() === '') return { from: start, to: end, insert: '' }
   const [, indent, bullet, number, dot] = task
   const marker = bullet ?? `${Number(number) + 1}${dot}`
