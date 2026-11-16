@@ -251,6 +251,30 @@ impl Storage for SqliteStorage {
         canvases::set_opened(&conn, workspace_id, id)
     }
 
+    fn canvas_agent_log(
+        &self,
+        workspace_id: wis_core::WorkspaceId,
+        id: wis_core::CanvasId,
+    ) -> StorageResult<Option<String>> {
+        let conn = self.conn.lock().expect("storage mutex poisoned");
+        canvases::agent_log(&conn, workspace_id, id)
+    }
+
+    fn set_canvas_agent_log(
+        &self,
+        workspace_id: wis_core::WorkspaceId,
+        id: wis_core::CanvasId,
+        log: Option<&str>,
+    ) -> StorageResult<bool> {
+        let conn = self.conn.lock().expect("storage mutex poisoned");
+        canvases::set_agent_log(&conn, workspace_id, id, log)
+    }
+
+    fn prune_canvas_agent_logs(&self) -> StorageResult<usize> {
+        let conn = self.conn.lock().expect("storage mutex poisoned");
+        canvases::prune_agent_logs(&conn)
+    }
+
     fn import_history(
         &self,
         workspace_id: wis_core::WorkspaceId,

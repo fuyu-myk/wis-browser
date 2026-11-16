@@ -1,14 +1,18 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 import { AiMarkdown } from '@/features/ai/components/AiMarkdown'
 import { thinkDurationLabel } from '@/features/ai/lib/ai'
 import { plainLine } from '@/features/canvas/lib/canvasAgent'
+import { sessionLabels, type LogEntry } from '@/features/canvas/lib/canvasAgentLog'
 import { cx } from '@/lib/cx'
 import { ChevronDownIcon } from '@/lib/icons'
 import { isWebUrl } from '@/lib/url'
 
 import { CanvasPrompt } from '@/features/canvas/components/CanvasPrompt'
-import { useCanvasAgent, type AgentOptions, type CanvasAgent, type LogEntry } from '@/features/canvas/hooks/useCanvasAgent'
+import { useCanvasAgent, type AgentOptions, type CanvasAgent } from '@/features/canvas/hooks/useCanvasAgent'
+
+/** How long Clear waits for its second click. */
+const DISARM_MS = 4000
 
 function openLink(href: string) {
   if (isWebUrl(href)) window.open(href, '_blank', 'noopener,noreferrer')
@@ -90,17 +94,37 @@ function AgentPill({ agent }: { agent: CanvasAgent }) {
 
 function AgentLog({ agent }: { agent: CanvasAgent }) {
   const end = useRef<HTMLDivElement>(null)
+  const [clearing, setClearing] = useState(false)
+  const sessions = sessionLabels(agent.log, Date.now())
+  const armed = clearing && agent.activity === 'idle'
+  useEffect(() => {
+    if (!clearing) return
+    const timer = window.setTimeout(() => setClearing(false), DISARM_MS)
+    return () => window.clearTimeout(timer)
+  }, [clearing])
   useLayoutEffect(() => {
     end.current?.scrollIntoView({ block: 'end' })
   }, [agent.log])
   return (
     <div className="canvas-agent-log" role="log" aria-live="polite">
       {agent.log.map((entry) => (
-        <LogRow key={entry.id} entry={entry} />
+        <Fragment key={entry.id}>
+          {sessions.has(entry.id) && <p className="canvas-agent-session">{sessions.get(entry.id)}</p>}
+          <LogRow entry={entry} />
+        </Fragment>
       ))}
       <div ref={end} className="canvas-agent-foot">
-        <button type="button" disabled={agent.activity !== 'idle'} onClick={agent.clear}>
-          Clear
+        <button
+          type="button"
+          className={cx({ 'is-danger': armed })}
+          disabled={agent.activity !== 'idle'}
+          onBlur={() => setClearing(false)}
+          onClick={() => {
+            if (armed) agent.clear()
+            setClearing(!armed)
+          }}
+        >
+          {armed ? 'Clear history?' : 'Clear'}
         </button>
       </div>
     </div>

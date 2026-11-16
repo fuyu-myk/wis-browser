@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObjec
 import type { WireMessage } from '@/features/ai/lib/ai'
 import type { CanvasDoc } from '@/features/canvas/lib/canvas'
 import { estimateHeight, runTurn, type AgentContext, type AgentReport, type TurnResult } from '@/features/canvas/lib/canvasAgent'
+import { readKeptLog, writeKeptLog, type LogEntry, type NewEntry } from '@/features/canvas/lib/canvasAgentLog'
 import type { AttachDeps, Attachment } from '@/features/canvas/lib/canvasAttach'
 import type { CanvasAiStatus, CanvasChannel, CanvasModels } from '@/features/canvas/lib/canvasChannel'
 import type { MicEvent } from '@/features/canvas/lib/canvasDictation'
@@ -14,15 +15,6 @@ const MAX_HISTORY = 20
 const stoppedRead = (): never => {
   throw new Error('Stopped')
 }
-
-export type LogEntry =
-  | { id: number; kind: 'user'; text: string; files: readonly string[] }
-  | { id: number; kind: 'reply'; text: string }
-  | { id: number; kind: 'step'; text: string; details: readonly string[] }
-  | { id: number; kind: 'error'; text: string }
-  | { id: number; kind: 'think'; text: string; ms: number | null; live: boolean }
-
-type NewEntry = LogEntry extends infer E ? (E extends LogEntry ? Omit<E, 'id'> : never) : never
 
 interface LogEdits {
   add: (entry: NewEntry) => number
@@ -92,13 +84,14 @@ export interface Dictation {
 
 export interface AgentOptions {
   channel: CanvasChannel
+  canvas: string
   docRef: MutableRefObject<CanvasDoc | null>
   surface: MutableRefObject<SurfaceHandle | null>
   /** Applies an agent change; `first` opens the turn's undo step. */
   apply: (doc: CanvasDoc, first: boolean) => void
 }
 
-export function useCanvasAgent({ channel, docRef, surface, apply }: AgentOptions): CanvasAgent {
+export function useCanvasAgent({ channel, canvas, docRef, surface, apply }: AgentOptions): CanvasAgent {
   const [status, setStatus] = useState<CanvasAiStatus | null>(null)
   const [activity, setActivity] = useState<AgentActivity>('idle')
   const [log, setLog] = useState<LogEntry[]>([])
@@ -108,6 +101,10 @@ export function useCanvasAgent({ channel, docRef, surface, apply }: AgentOptions
   const stopped = useRef(false)
   const halt = useRef<() => void>(() => undefined)
   const alive = useRef(true)
+  const [loaded, setLoaded] = useState(false)
+  const written = useRef<string | null>(null)
+  const wiped = useRef(false)
+  const promptOut = useRef(false)
   const mic = useMemo<Dictation>(
     () => ({ start: channel.aiMicStart, stop: channel.aiMicStop, listen: channel.onMic }),
     [channel],
@@ -129,6 +126,34 @@ export function useCanvasAgent({ channel, docRef, surface, apply }: AgentOptions
     }
   }, [channel, refresh])
 
+  useEffect(() => {
+    let live = true
+    channel.loadAgentLog(canvas).then(
+      (raw) => {
+        const kept = readKeptLog(raw)
+        if (!live || !kept) return
+        const restored = wiped.current ? [] : kept.entries.map((e) => ({ ...e, id: nextId.current++ }) as LogEntry)
+        written.current = raw
+        setLog((current) => [...restored, ...current])
+        if (!wiped.current) history.current = [...kept.history, ...history.current].slice(-MAX_HISTORY)
+        setLoaded(true)
+      },
+      () => undefined,
+    )
+    return () => {
+      live = false
+    }
+  }, [channel, canvas])
+
+  useEffect(() => {
+    if (!loaded || (activity !== 'idle' && !promptOut.current)) return
+    promptOut.current = false
+    const text = writeKeptLog(log, history.current)
+    if (text === written.current) return
+    written.current = text
+    void channel.saveAgentLog(canvas, text).catch(() => null)
+  }, [channel, canvas, loaded, activity, log])
+
   const add = (entry: NewEntry) => {
     const id = nextId.current++
     setLog((current) => [...current, { ...entry, id } as LogEntry])
@@ -147,7 +172,8 @@ export function useCanvasAgent({ channel, docRef, surface, apply }: AgentOptions
     if (text === '' || activity !== 'idle' || !doc) return
     stopped.current = false
     setActivity('thinking')
-    add({ kind: 'user', text, files: files.map((f) => f.name) })
+    add({ kind: 'user', text, files: files.map((f) => f.name), at: Date.now() })
+    promptOut.current = true
     const writer = logWriter(edits)
     let changed = false
     const context = (): AgentContext => {
@@ -228,6 +254,7 @@ export function useCanvasAgent({ channel, docRef, surface, apply }: AgentOptions
 
   const clear = () => {
     if (activity !== 'idle') return
+    wiped.current = true
     history.current = []
     setLog([])
   }

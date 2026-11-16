@@ -20,6 +20,9 @@ pub struct CanvasTab {
 const MAX_PENDING: usize = 64;
 const MAX_PRIVATE_CANVASES: usize = 200;
 const MAX_PRIVATE_BYTES: usize = 32 * 1024 * 1024;
+/// The most one canvas's agent history may take (`MAX_AGENT_LOG_BYTES` in canvasAgentLog.ts).
+pub const MAX_AGENT_LOG_BYTES: usize = 2 * 1024 * 1024;
+const MAX_PRIVATE_AGENT_BYTES: usize = 16 * 1024 * 1024;
 pub const RELEASED: &str = "That workspace is no longer open.";
 
 #[derive(Debug, Default)]
@@ -29,6 +32,8 @@ pub struct CanvasMemory {
     opened: HashMap<WorkspaceId, CanvasId>,
     /// Workspaces removed this session; ids are never reused.
     released: HashSet<WorkspaceId>,
+    /// Private workspaces' agent histories.
+    agent_logs: HashMap<(WorkspaceId, CanvasId), String>,
 }
 
 fn persistence(err: impl std::fmt::Display) -> WisError {
@@ -205,6 +210,7 @@ impl CanvasMemory {
         if tab.private {
             self.private_canvas(tab, id)?;
             self.private.remove(&id);
+            self.agent_logs.remove(&(tab.workspace, id));
             return Ok(());
         }
         if !storage
@@ -243,7 +249,76 @@ impl CanvasMemory {
             .retain(|_, canvas| canvas.workspace_id != workspace);
         self.pending.retain(|(owner, _), _| *owner != workspace);
         self.opened.remove(&workspace);
+        self.agent_logs.retain(|(owner, _), _| *owner != workspace);
         self.released.insert(workspace);
+    }
+
+    /// A canvas's agent history; a private workspace's stays in memory.
+    pub fn agent_log(
+        &self,
+        storage: &dyn Storage,
+        tab: CanvasTab,
+        id: CanvasId,
+    ) -> WisResult<Option<String>> {
+        if !tab.private {
+            return storage
+                .canvas_agent_log(tab.workspace, id)
+                .map_err(persistence);
+        }
+        let owned = self
+            .private
+            .get(&id)
+            .is_some_and(|canvas| canvas.workspace_id == tab.workspace);
+        if !owned {
+            return Err(not_found());
+        }
+        Ok(self.agent_logs.get(&(tab.workspace, id)).cloned())
+    }
+
+    /// Keeps the history, or drops it for `None`. Written through.
+    pub fn save_agent_log(
+        &mut self,
+        storage: &dyn Storage,
+        tab: CanvasTab,
+        id: CanvasId,
+        log: Option<String>,
+    ) -> WisResult<()> {
+        self.check_open(tab.workspace)?;
+        if log
+            .as_ref()
+            .is_some_and(|log| log.len() > MAX_AGENT_LOG_BYTES)
+        {
+            return Err(WisError::InvalidInput {
+                message: "that agent history is too long to keep".into(),
+            });
+        }
+        if !tab.private {
+            let kept = storage
+                .set_canvas_agent_log(tab.workspace, id, log.as_deref())
+                .map_err(persistence)?;
+            return if kept { Ok(()) } else { Err(not_found()) };
+        }
+
+        self.private_canvas(tab, id)?;
+        let key = (tab.workspace, id);
+        let Some(log) = log else {
+            self.agent_logs.remove(&key);
+            return Ok(());
+        };
+        let others: usize = self
+            .agent_logs
+            .iter()
+            .filter(|(other, _)| **other != key)
+            .map(|(_, kept)| kept.len())
+            .sum();
+        if others + log.len() > MAX_PRIVATE_AGENT_BYTES {
+            return Err(WisError::InvalidInput {
+                message: "private agent histories are full; this one was not kept".into(),
+            });
+        }
+
+        self.agent_logs.insert(key, log);
+        Ok(())
     }
 
     /// Refuses a workspace removed while work for it was on its way.
@@ -333,6 +408,13 @@ mod tests {
             private: false,
         };
         (storage, CanvasMemory::default(), tab)
+    }
+
+    fn refusal<T: std::fmt::Debug>(result: WisResult<T>) -> String {
+        match result {
+            Err(WisError::InvalidInput { message }) => message,
+            other => panic!("expected a refusal, got {other:?}"),
+        }
     }
 
     fn closed(workspace: WorkspaceId, url: &str) -> wis_storage::ClosedTabRecord {
@@ -582,6 +664,91 @@ mod tests {
             memory.check_open(other.workspace).unwrap();
             memory.create(&storage, other, None, 4).unwrap();
         }
+    }
+
+    #[test]
+    fn an_agent_history_is_kept_per_canvas_and_never_on_disk_when_private() {
+        for private in [false, true] {
+            let (storage, mut memory, mut tab) = setup();
+            tab.private = private;
+            let canvas = memory.create(&storage, tab, None, 1).unwrap();
+            let keep = |memory: &mut CanvasMemory, tab, log: Option<&str>| {
+                memory.save_agent_log(&storage, tab, canvas.id, log.map(str::to_owned))
+            };
+            assert_eq!(memory.agent_log(&storage, tab, canvas.id).unwrap(), None);
+
+            keep(&mut memory, tab, Some("log")).unwrap();
+            assert_eq!(
+                memory
+                    .agent_log(&storage, tab, canvas.id)
+                    .unwrap()
+                    .as_deref(),
+                Some("log")
+            );
+            let on_disk = storage.canvas_agent_log(tab.workspace, canvas.id).unwrap();
+            assert_eq!(on_disk.is_some(), !private);
+
+            let stranger = CanvasTab {
+                workspace: WorkspaceId::new(),
+                private,
+            };
+            assert_eq!(
+                refusal(keep(&mut memory, stranger, Some("x"))),
+                "that canvas no longer exists"
+            );
+            let seen = memory.agent_log(&storage, stranger, canvas.id);
+            assert!(!matches!(seen, Ok(Some(_))), "never across workspaces");
+            let long = "x".repeat(MAX_AGENT_LOG_BYTES + 1);
+            assert_eq!(
+                refusal(keep(&mut memory, tab, Some(&long))),
+                "that agent history is too long to keep"
+            );
+
+            keep(&mut memory, tab, None).unwrap();
+            assert_eq!(memory.agent_log(&storage, tab, canvas.id).unwrap(), None);
+
+            keep(&mut memory, tab, Some("again")).unwrap();
+            memory.delete(&storage, tab, canvas.id).unwrap();
+            assert!(storage
+                .canvas_agent_log(tab.workspace, canvas.id)
+                .unwrap()
+                .is_none());
+            assert!(memory.agent_logs.is_empty(), "goes with its canvas");
+
+            let next = memory.create(&storage, tab, None, 2).unwrap();
+            memory
+                .save_agent_log(&storage, tab, next.id, Some("kept".into()))
+                .unwrap();
+            memory.release_workspace(tab.workspace);
+            assert!(memory.agent_logs.is_empty(), "goes with its workspace");
+            let refused = memory.save_agent_log(&storage, tab, next.id, Some("late".into()));
+            assert_eq!(refusal(refused), RELEASED);
+        }
+    }
+
+    #[test]
+    fn private_agent_histories_share_one_byte_budget() {
+        let (storage, mut memory, mut tab) = setup();
+        tab.private = true;
+        let full = "x".repeat(MAX_AGENT_LOG_BYTES);
+        let fits = MAX_PRIVATE_AGENT_BYTES / MAX_AGENT_LOG_BYTES;
+        let mut last = None;
+        for at in 0..fits {
+            let canvas = memory.create(&storage, tab, None, at as i64).unwrap();
+            memory
+                .save_agent_log(&storage, tab, canvas.id, Some(full.clone()))
+                .unwrap();
+            last = Some(canvas.id);
+        }
+        let over = memory.create(&storage, tab, None, 99).unwrap();
+        assert_eq!(
+            refusal(memory.save_agent_log(&storage, tab, over.id, Some("x".into()))),
+            "private agent histories are full; this one was not kept"
+        );
+        let again = last.expect("at least one fits");
+        memory
+            .save_agent_log(&storage, tab, again, Some(full))
+            .expect("a canvas replacing its own history counts it once");
     }
 
     #[test]

@@ -100,23 +100,93 @@ pub fn save_docs(conn: &mut Connection, docs: &[CanvasDocUpdate]) -> StorageResu
 
 /// True when the canvas existed in that workspace.
 pub fn delete(conn: &Connection, workspace_id: WorkspaceId, id: CanvasId) -> StorageResult<bool> {
-    let changed = conn.execute(
+    let tx = conn.unchecked_transaction()?;
+    let changed = tx.execute(
         "DELETE FROM canvases WHERE id = ?1 AND workspace_id = ?2",
         params![key(id.as_uuid()), key(workspace_id.as_uuid())],
     )?;
+    tx.execute(
+        "DELETE FROM meta WHERE key = ?1",
+        params![agent_key(workspace_id, id)],
+    )?;
+    tx.commit()?;
     Ok(changed > 0)
 }
 
 pub fn delete_workspace(conn: &Connection, workspace_id: WorkspaceId) -> StorageResult<()> {
-    conn.execute(
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
         "DELETE FROM canvases WHERE workspace_id = ?1",
         params![key(workspace_id.as_uuid())],
     )?;
-    conn.execute(
+    tx.execute(
         "DELETE FROM meta WHERE key = ?1",
         params![opened_key(workspace_id)],
     )?;
+    tx.execute(
+        "DELETE FROM meta WHERE substr(key, 1, length(?1)) = ?1",
+        params![agent_prefix(workspace_id)],
+    )?;
+    tx.commit()?;
     Ok(())
+}
+
+/// Drops histories whose canvas is gone; returns how many.
+pub fn prune_agent_logs(conn: &Connection) -> StorageResult<usize> {
+    Ok(conn.execute(
+        "DELETE FROM meta WHERE substr(key, 1, length(?1)) = ?1
+         AND NOT EXISTS (
+             SELECT 1 FROM canvases c WHERE ?1 || c.workspace_id || ':' || c.id = meta.key
+         )",
+        params![AGENT_PREFIX],
+    )?)
+}
+
+/// A canvas's agent history, kept in `meta` under its workspace.
+pub fn agent_log(
+    conn: &Connection,
+    workspace_id: WorkspaceId,
+    id: CanvasId,
+) -> StorageResult<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT value FROM meta WHERE key = ?1",
+            params![agent_key(workspace_id, id)],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+/// Keeps the history, or drops it for `None`; false when the canvas is not
+/// in that workspace.
+pub fn set_agent_log(
+    conn: &Connection,
+    workspace_id: WorkspaceId,
+    id: CanvasId,
+    log: Option<&str>,
+) -> StorageResult<bool> {
+    let entry = agent_key(workspace_id, id);
+    let Some(log) = log else {
+        conn.execute("DELETE FROM meta WHERE key = ?1", params![entry])?;
+        return Ok(true);
+    };
+    let changed = conn.execute(
+        "INSERT INTO meta (key, value)
+         SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM canvases WHERE id = ?3 AND workspace_id = ?4)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        params![entry, log, key(id.as_uuid()), key(workspace_id.as_uuid())],
+    )?;
+    Ok(changed > 0)
+}
+
+const AGENT_PREFIX: &str = "canvas_agent:";
+
+fn agent_prefix(workspace_id: WorkspaceId) -> String {
+    format!("{AGENT_PREFIX}{}:", workspace_id.as_uuid())
+}
+
+fn agent_key(workspace_id: WorkspaceId, id: CanvasId) -> String {
+    format!("{}{}", agent_prefix(workspace_id), id.as_uuid())
 }
 
 /// The canvas opened last in the workspace, kept in `meta`; an unreadable
@@ -283,6 +353,84 @@ mod tests {
         delete_workspace(&conn, ws).unwrap();
         assert_eq!(opened(&conn, ws).unwrap(), None);
         assert_eq!(opened(&conn, other).unwrap(), Some(b));
+    }
+
+    #[test]
+    fn an_agent_history_stays_with_its_canvas_and_goes_with_it() {
+        let conn = conn();
+        let (ws, other) = (WorkspaceId::new(), WorkspaceId::new());
+        let (a, b, c) = (
+            canvas(ws, "A", 1),
+            canvas(ws, "B", 1),
+            canvas(other, "C", 1),
+        );
+        for record in [&a, &b, &c] {
+            insert(&conn, record).unwrap();
+        }
+        assert_eq!(agent_log(&conn, ws, a.id).unwrap(), None);
+
+        assert!(set_agent_log(&conn, ws, a.id, Some("one")).unwrap());
+        assert!(set_agent_log(&conn, ws, a.id, Some("two")).unwrap());
+        assert!(set_agent_log(&conn, ws, b.id, Some("b")).unwrap());
+        assert!(set_agent_log(&conn, other, c.id, Some("c")).unwrap());
+        assert_eq!(agent_log(&conn, ws, a.id).unwrap().as_deref(), Some("two"));
+        assert_eq!(
+            agent_log(&conn, other, a.id).unwrap(),
+            None,
+            "never across workspaces"
+        );
+        assert!(!set_agent_log(&conn, other, a.id, Some("x")).unwrap());
+        assert!(!set_agent_log(&conn, ws, CanvasId::new(), Some("x")).unwrap());
+
+        set_agent_log(&conn, ws, b.id, None).unwrap();
+        assert_eq!(agent_log(&conn, ws, b.id).unwrap(), None);
+
+        delete(&conn, ws, a.id).unwrap();
+        assert_eq!(
+            agent_log(&conn, ws, a.id).unwrap(),
+            None,
+            "deleted with its canvas"
+        );
+
+        set_agent_log(&conn, ws, b.id, Some("b")).unwrap();
+        delete_workspace(&conn, ws).unwrap();
+        assert_eq!(
+            agent_log(&conn, ws, b.id).unwrap(),
+            None,
+            "deleted with its workspace"
+        );
+        assert_eq!(agent_log(&conn, other, c.id).unwrap().as_deref(), Some("c"));
+    }
+
+    #[test]
+    fn histories_whose_canvas_is_gone_are_swept() {
+        let conn = conn();
+        let ws = WorkspaceId::new();
+        let (kept, gone) = (canvas(ws, "Kept", 1), canvas(ws, "Gone", 1));
+        insert(&conn, &kept).unwrap();
+        insert(&conn, &gone).unwrap();
+        set_agent_log(&conn, ws, kept.id, Some("kept")).unwrap();
+        set_agent_log(&conn, ws, gone.id, Some("gone")).unwrap();
+        // As an older build deletes: the canvas row only.
+        conn.execute(
+            "DELETE FROM canvases WHERE id = ?1",
+            params![key(gone.id.as_uuid())],
+        )
+        .unwrap();
+        set_opened(&conn, ws, kept.id).unwrap();
+
+        assert_eq!(prune_agent_logs(&conn).unwrap(), 1);
+        assert_eq!(
+            agent_log(&conn, ws, kept.id).unwrap().as_deref(),
+            Some("kept")
+        );
+        assert_eq!(agent_log(&conn, ws, gone.id).unwrap(), None);
+        assert_eq!(
+            opened(&conn, ws).unwrap(),
+            Some(kept.id),
+            "other meta stays"
+        );
+        assert_eq!(prune_agent_logs(&conn).unwrap(), 0);
     }
 
     #[test]

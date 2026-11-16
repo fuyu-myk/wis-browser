@@ -148,6 +148,26 @@ pub trait Storage: Send + Sync {
 
     fn set_opened_canvas(&self, workspace_id: WorkspaceId, id: CanvasId) -> StorageResult<()>;
 
+    /// A canvas's agent history, as its page wrote it.
+    fn canvas_agent_log(
+        &self,
+        workspace_id: WorkspaceId,
+        id: CanvasId,
+    ) -> StorageResult<Option<String>>;
+
+    /// Keeps a canvas's agent history, or drops it for `None` (always `true`);
+    /// `false` when the canvas is not in that workspace. Deleting the canvas
+    /// drops it too.
+    fn set_canvas_agent_log(
+        &self,
+        workspace_id: WorkspaceId,
+        id: CanvasId,
+        log: Option<&str>,
+    ) -> StorageResult<bool>;
+
+    /// Drops agent histories whose canvas is gone; returns how many.
+    fn prune_canvas_agent_logs(&self) -> StorageResult<usize>;
+
     // -- site usage (see `crate::usage`) ------------------------------------
 
     /// Add active seconds; credits for the same workspace, day, hour and site sum.

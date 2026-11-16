@@ -65,6 +65,10 @@ export interface CanvasChannel {
   aiWebFetch: (url: string) => Promise<AiFetchResponse>
   /** Text from a PDF or word processor file, given as base64. */
   aiReadDocument: (kind: DocumentKind, data: string, maxChars: number) => Promise<DocumentOutcome>
+  /** The canvas's agent history as last kept, or null. */
+  loadAgentLog: (canvas: string) => Promise<string | null>
+  /** Keeps the canvas's agent history, or drops it for null. */
+  saveAgentLog: (canvas: string, log: string | null) => Promise<null>
   /** Stores an image, and its preview when given, both as base64; resolves to its id. */
   putImage: (data: string, preview?: string) => Promise<string>
   /** The images a copy holds, which a paste in another workspace may take. */
@@ -191,6 +195,9 @@ export function createCanvasChannel(post: ((text: string) => void) | null): Canv
         if (typeof id !== 'string' || !IMAGE_ID.test(id)) throw new Error('Wis could not keep that image.')
         return id
       }),
+    loadAgentLog: (canvas) =>
+      request<unknown>({ op: 'loadAgentLog', canvas }).then((value) => (typeof value === 'string' ? value : null)),
+    saveAgentLog: (canvas, log) => request({ op: 'saveAgentLog', canvas, log }),
     offerImages: (ids) => request({ op: 'offerImages', ids }),
     takeImages: (ids) => request({ op: 'takeImages', ids }),
     aiMicStart: () => request({ op: 'aiMicStart' }),

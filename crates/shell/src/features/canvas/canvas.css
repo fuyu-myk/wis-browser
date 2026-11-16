@@ -1744,6 +1744,24 @@ body,
   font: 12px var(--font-sans);
   cursor: pointer;
 }
+.canvas-agent-foot button.is-danger {
+  color: var(--danger);
+}
+.canvas-agent-session {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 4px;
+  color: var(--text-muted);
+  font: 500 11px var(--font-sans);
+  white-space: nowrap;
+}
+.canvas-agent-session::before,
+.canvas-agent-session::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--border);
+}
 .canvas-agent-foot button:disabled {
   cursor: default;
   opacity: 0.5;

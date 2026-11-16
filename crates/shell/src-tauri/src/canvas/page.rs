@@ -418,6 +418,11 @@ pub fn start(app: AppHandle) {
             images::prune(launched, &known, |workspace| {
                 images_named(storage, workspace)
             });
+            match storage.prune_canvas_agent_logs() {
+                Ok(0) => {}
+                Ok(count) => log::info!("dropped {count} agent histories of deleted canvases"),
+                Err(err) => log::warn!("dropping agent histories of deleted canvases: {err}"),
+            }
         });
     }
 
@@ -613,6 +618,15 @@ enum Request<'a> {
     TakeImages {
         ids: Vec<String>,
     },
+    LoadAgentLog {
+        canvas: CanvasId,
+    },
+    /// Keeps the canvas's agent history, or drops it for `null`.
+    SaveAgentLog {
+        canvas: CanvasId,
+        #[serde(deserialize_with = "Option::deserialize")]
+        log: Option<String>,
+    },
     /// An item handed to this tab for a canvas it no longer shows.
     Keep {
         canvas: CanvasId,
@@ -709,6 +723,11 @@ fn run(storage: &dyn Storage, label: &str, request: Request<'_>, now: i64) -> Wi
                 Ok(false) => {}
                 Err(err) => log::warn!("forgetting a deleted canvas's closed tabs: {err}"),
             }
+            Value::Null
+        }
+        Request::LoadAgentLog { canvas } => json!(memory.agent_log(storage, tab, canvas)?),
+        Request::SaveAgentLog { canvas, log } => {
+            memory.save_agent_log(storage, tab, canvas, log)?;
             Value::Null
         }
         Request::Keep { canvas, item } => {
@@ -1640,6 +1659,34 @@ mod tests {
         crate::canvas::inbox::forgotten(&label);
         TABS.lock().unwrap().remove(&label);
         MEMORY.lock().unwrap().release_workspace(tab.workspace);
+    }
+
+    #[test]
+    fn a_canvas_keeps_its_agent_history_over_the_channel() {
+        let storage = SqliteStorage::open_in_memory().unwrap();
+        let label = format!("tab-test-{}", uuid::Uuid::new_v4());
+        let tab = CanvasTab {
+            workspace: wis_core::WorkspaceId::new(),
+            private: false,
+        };
+        register(&label, tab);
+        let send = |message: Value| -> Value {
+            serde_json::from_str(&handle(&storage, &label, &message.to_string(), 1)).unwrap()
+        };
+        let canvas = send(json!({"id": 1, "op": "create"}))["value"]["id"].clone();
+        let load = json!({"id": 2, "op": "loadAgentLog", "canvas": canvas});
+        assert_eq!(send(load.clone())["value"], Value::Null);
+        let log = r#"{"version":1,"entries":[]}"#;
+        let saved = send(json!({"id": 3, "op": "saveAgentLog", "canvas": canvas, "log": log}));
+        assert_eq!(saved["ok"], true);
+        assert_eq!(send(load.clone())["value"], log);
+        let missing = send(json!({"id": 4, "op": "saveAgentLog", "canvas": canvas}));
+        assert_eq!(missing["ok"], false, "a save without its log is refused");
+        assert_eq!(send(load.clone())["value"], log);
+        let dropped = send(json!({"id": 5, "op": "saveAgentLog", "canvas": canvas, "log": null}));
+        assert_eq!(dropped["ok"], true);
+        assert_eq!(send(load)["value"], Value::Null);
+        TABS.lock().unwrap().remove(&label);
     }
 
     /// Offers nothing, since every paste reads the one offer (see `images`).
