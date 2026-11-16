@@ -71,3 +71,40 @@ describe('adding a card to a map', () => {
     assert.deepEqual(mind.withMindCard(map, card, null).edges, [])
   })
 })
+
+describe('moving the selection with the arrow keys', () => {
+  const map = doc(
+    [note('root', 0, 100), note('a', 280, 0), note('b', 280, 100), note('c', 280, 200), note('loose', 600, 100)],
+    [edge('root', 'a'), edge('root', 'b'), edge('root', 'c')],
+  )
+  const step = (from, way, on = map) => mind.stepTo(on, from, way, heightOf)
+
+  test('left goes to the parent, wherever it sits', () => {
+    assert.equal(step('b', 'left'), 'root')
+    const moved = { ...map, cards: map.cards.map((c) => (c.id === 'root' ? { ...c, x: 900 } : c)) }
+    assert.equal(step('b', 'left', moved), 'root')
+  })
+
+  test('right goes to the child most level with the card', () => {
+    assert.equal(step('root', 'right'), 'b')
+  })
+
+  test('up and down go to the sibling above and below', () => {
+    assert.equal(step('b', 'up'), 'a')
+    assert.equal(step('b', 'down'), 'c')
+  })
+
+  test('with no link that way, the nearest card that way', () => {
+    assert.equal(step('b', 'right'), 'loose')
+    assert.equal(step('loose', 'left'), 'b')
+    const column = doc([note('top', 0, 0), note('mid', 0, 80), note('far', 0, 400), note('aside', 300, 160)])
+    assert.equal(step('mid', 'down', column), 'far')
+    assert.equal(step('mid', 'up', column), 'top')
+  })
+
+  test('nothing that way, or an unknown card, goes nowhere', () => {
+    assert.equal(step('c', 'down'), null)
+    assert.equal(step('a', 'up'), null)
+    assert.equal(step('gone', 'left'), null)
+  })
+})

@@ -1,4 +1,4 @@
-/** Mind-map keys: a card's parent and children by its arrows, and where a new child or sibling goes. */
+/** Mind-map keys: a card's parent and children by its arrows, where a new child or sibling goes, and where the arrow keys move the selection. */
 
 import { addCard, addEdge, CARD_WIDTH, type CanvasCard, type CanvasDoc } from '@/features/canvas/lib/canvas'
 
@@ -53,6 +53,62 @@ export function siblingSpot(doc: CanvasDoc, id: string, heightOf: HeightOf): Poi
   const card = doc.cards.find((c) => c.id === id)
   if (!card) return { x: 0, y: 0 }
   return clearBelow(doc, { x: card.x, y: card.y + heightOf(card) + SIBLING_GAP }, heightOf)
+}
+
+/** Which way an arrow key moves the selection. */
+export type Way = 'left' | 'right' | 'up' | 'down'
+
+const middleOf = (card: CanvasCard, heightOf: HeightOf): Point => ({ x: card.x + card.w / 2, y: card.y + heightOf(card) / 2 })
+
+/** The child most level with `card`. */
+function levelChild(doc: CanvasDoc, card: CanvasCard, heightOf: HeightOf): string | null {
+  const y = middleOf(card, heightOf).y
+  let best: string | null = null
+  let gap = Infinity
+  for (const kid of childrenOf(doc, card.id)) {
+    const off = Math.abs(middleOf(kid, heightOf).y - y)
+    if (off < gap) [best, gap] = [kid.id, off]
+  }
+  return best
+}
+
+/** The sibling before (-1) or after (1) `id` under its parent. */
+function siblingOf(doc: CanvasDoc, id: string, by: 1 | -1): string | null {
+  const parent = parentOf(doc, id)
+  if (!parent) return null
+  const kids = childrenOf(doc, parent)
+  return kids[kids.findIndex((k) => k.id === id) + by]?.id ?? null
+}
+
+/** The card nearest `card` that way, within 45 degrees of straight on; a straighter card beats a nearer one. */
+function nearestThatWay(doc: CanvasDoc, card: CanvasCard, way: Way, heightOf: HeightOf): string | null {
+  const from = middleOf(card, heightOf)
+  let best: string | null = null
+  let score = Infinity
+  for (const other of doc.cards) {
+    if (other.id === card.id) continue
+    const to = middleOf(other, heightOf)
+    const [dx, dy] = [to.x - from.x, to.y - from.y]
+    const ahead = way === 'left' ? -dx : way === 'right' ? dx : way === 'up' ? -dy : dy
+    const aside = Math.abs(way === 'left' || way === 'right' ? dy : dx)
+    if (ahead <= 0 || aside > ahead || ahead + 2 * aside >= score) continue
+    best = other.id
+    score = ahead + 2 * aside
+  }
+  return best
+}
+
+/** Where an arrow key takes the selection: left to the parent, right to a child, up or down to a sibling, else to the nearest card that way. */
+export function stepTo(doc: CanvasDoc, id: string, way: Way, heightOf: HeightOf): string | null {
+  const card = doc.cards.find((c) => c.id === id)
+  if (!card) return null
+  const linked =
+    way === 'left'
+      ? parentOf(doc, id)
+      : way === 'right'
+        ? levelChild(doc, card, heightOf)
+        : siblingOf(doc, id, way === 'up' ? -1 : 1)
+  return linked ?? nearestThatWay(doc, card, way, heightOf)
 }
 
 /** The card added and, given a parent, joined to it. */

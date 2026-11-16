@@ -1,13 +1,14 @@
 /**
  * New cards from the keyboard. A double-click or a mind-map key opens a
  * draft, which becomes a card, joined to its parent, once it has text; Tab
- * opens a child of a card, Enter or Cmd+Enter a sibling.
+ * opens a child of a card, Enter or Cmd+Enter a sibling. The arrow keys move
+ * the selection along the map.
  */
 
 import { useRef, useState } from 'react'
 
 import { CARD_WIDTH, removeCard, updateCard, type Box, type CanvasCard, type CanvasDoc } from '@/features/canvas/lib/canvas'
-import { childSpot, parentOf, siblingSpot, withMindCard, type Next } from '@/features/canvas/lib/canvasMindMap'
+import { childSpot, parentOf, siblingSpot, stepTo, withMindCard, type Next, type Way } from '@/features/canvas/lib/canvasMindMap'
 
 export interface Draft {
   card: CanvasCard
@@ -42,6 +43,16 @@ export function useMindMap(host: MindHost) {
     open: (card: CanvasCard) => setDraft({ card, parent: null }),
     /** Tab or Enter on a selected card. */
     branch: (from: string, way: Next) => openFrom(latest.current.doc(), from, way),
+    /** An arrow key on a selected card. */
+    step(from: string, way: Way) {
+      const { doc, select, heightOf, reveal } = latest.current
+      const current = doc()
+      const id = stepTo(current, from, way, heightOf)
+      const card = current.cards.find((c) => c.id === id)
+      if (!card) return
+      select(new Set([card.id]))
+      reveal({ x: card.x, y: card.y, w: card.w, h: heightOf(card) })
+    },
     /** The draft's text is in; `then` opens the next card from it. */
     commit(text: string, then?: Next) {
       const current = draft

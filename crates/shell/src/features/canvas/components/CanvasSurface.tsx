@@ -397,6 +397,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
 
   const refit = useCardFit(doc, cardEls, sizing, onFit)
 
+  const onlySelected = () => (selectedRef.current.size === 1 ? [...selectedRef.current][0] : undefined)
   useCanvasKeys({
     selecting: () => selectedRef.current.size > 0,
     picking: () => pickedRef.current !== null,
@@ -413,10 +414,14 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     canDuplicate: () => copying.canDuplicate(),
     find: () => finding.show(),
     branch(way) {
-      const [only] = selectedRef.current
-      if (selectedRef.current.size !== 1 || only === undefined) return false
-      mind.branch(only, way)
-      return true
+      const id = onlySelected()
+      if (id !== undefined) mind.branch(id, way)
+      return id !== undefined
+    },
+    step(way) {
+      const id = onlySelected()
+      if (id !== undefined) mind.step(id, way)
+      return id !== undefined
     },
     selectAll: () => select(new Set(docRef.current.cards.map((c) => c.id))),
     undo: () => props.current.onUndo(),
