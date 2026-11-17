@@ -10,7 +10,8 @@ use serde::Serialize;
 use super::layers::{MAX_LAYERS as MAX_TARGETS, MAX_STEPS};
 use super::notes::part;
 use super::pptx::{
-    self, find_place, inherited, place_of, placeholder, tree, Node, Placed, Presentation,
+    self, find_place, inherited, place_of, placeholder, top_shapes, tree, Node, Placed,
+    Presentation,
 };
 
 /// Effects one slide's builds are read for.
@@ -237,11 +238,8 @@ fn shapes_of(
     inherited: &[Placed],
     size: [f64; 2],
 ) -> HashMap<String, (Option<[f64; 4]>, Vec<String>)> {
-    let Some(tree) = root.first(&|n| n.name == "spTree") else {
-        return HashMap::new();
-    };
-    tree.kids
-        .iter()
+    top_shapes(root)
+        .into_iter()
         .filter(|kid| {
             matches!(
                 kid.name.as_str(),
@@ -618,6 +616,21 @@ mod tests {
             Some(Some([0.1, 0.1, 0.5, 0.2]))
         );
         assert_eq!(slide_builds(&file(&["rId1", "rId1"])), None);
+    }
+
+    #[test]
+    fn a_part_in_a_compatibility_wrapper_is_found_by_its_fallback() {
+        let wrapped = format!(
+            r#"<mc:AlternateContent xmlns:mc="mc"><mc:Choice Requires="a14">{}</mc:Choice><mc:Fallback>{}</mc:Fallback></mc:AlternateContent>"#,
+            shape(3, "Eq", BOX, None, &["x"]),
+            shape(3, "Eq", BOX, None, &["x"]),
+        );
+        let xml = slide(
+            &[wrapped],
+            &[group(true, &[effect("entr", "clickEffect", &[(3, None)])])],
+        );
+        let build = slide_build(&xml, &[], SIZE).expect("a build");
+        assert_eq!(build.targets[0].at, Some([0.1, 0.1, 0.5, 0.2]));
     }
 
     #[test]

@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use super::notes::part;
 use super::pptx::{
-    self, find_place, from_layouts, inherited, place_of, placeholder, tree, Node, Placed,
-    Presentation,
+    self, find_place, from_layouts, inherited, place_of, placeholder, top_shapes, tree, Node,
+    Placed, Presentation,
 };
 
 /// Stretched fills one slide may list.
@@ -53,11 +53,8 @@ pub(super) fn stretched_fills(bytes: &[u8]) -> Option<Fills> {
 
 /// The places of a part's top-level shapes filled with a stretched picture.
 fn stretched(root: &Node, inherited: &[Placed], size: [f64; 2]) -> Vec<[f64; 4]> {
-    let Some(tree) = root.first(&|n| n.name == "spTree") else {
-        return Vec::new();
-    };
-    tree.kids
-        .iter()
+    top_shapes(root)
+        .into_iter()
         .filter(|shape| shape.name == "sp")
         .filter(|shape| {
             let fill = shape.kid("spPr").and_then(|props| props.kid("blipFill"));
@@ -130,6 +127,27 @@ mod tests {
             vec![[0.2, 0.3, 0.4, 0.5]]
         );
         assert_eq!(stretched(&root, &[], SIZE), Vec::<[f64; 4]>::new());
+    }
+
+    #[test]
+    fn a_wrapped_shape_counts_as_the_fallback_quick_look_draws() {
+        let wrapped = format!(
+            r#"<mc:AlternateContent xmlns:mc="mc"><mc:Choice Requires="a14">{}</mc:Choice><mc:Fallback>{}</mc:Fallback></mc:AlternateContent>"#,
+            filled(5, SOLID, BOX, None),
+            filled(5, STRETCH, Some([0, 0, 914_400, 685_800]), None),
+        );
+        assert_eq!(
+            stretched(&part(&[wrapped]), &[], SIZE),
+            vec![[0.0, 0.0, 0.1, 0.1]]
+        );
+        let choice_only = format!(
+            r#"<mc:AlternateContent xmlns:mc="mc"><mc:Choice Requires="p14">{}</mc:Choice></mc:AlternateContent>"#,
+            filled(6, STRETCH, BOX, None),
+        );
+        assert_eq!(
+            stretched(&part(&[choice_only]), &[], SIZE),
+            vec![[0.1, 0.1, 0.5, 0.2]]
+        );
     }
 
     #[test]
