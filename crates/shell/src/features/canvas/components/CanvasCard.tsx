@@ -4,6 +4,7 @@ import { AiMarkdown } from '@/features/ai/components/AiMarkdown'
 import { type CanvasCard, type CardImage } from '@/features/canvas/lib/canvas'
 import { titleOf } from '@/features/canvas/lib/canvasAgent'
 import { shownSlide } from '@/features/canvas/lib/canvasDeck'
+import { addQuote } from '@/features/canvas/lib/deckQuote'
 import { imageSrc } from '@/features/canvas/lib/canvasImages'
 import type { Next } from '@/features/canvas/lib/canvasMindMap'
 import { isDrawn } from '@/features/canvas/lib/canvasShapes'
@@ -40,6 +41,8 @@ export interface CardHandlers {
 interface CardProps {
   card: CanvasCard
   selected: boolean
+  /** Whether a deck is the only card selected, so its slide's text can be quoted. */
+  alone: boolean
   editing: boolean
   live: boolean
   paused: boolean
@@ -103,7 +106,7 @@ function onBlockScrollbar(e: ReactPointerEvent<HTMLElement>): boolean {
   )
 }
 
-export const Card = memo(function Card({ card, selected, editing, live, paused, sharp, handlers }: CardProps) {
+export const Card = memo(function Card({ card, selected, alone, editing, live, paused, sharp, handlers }: CardProps) {
   const html = card.kind === 'html'
   const image = card.image
   const still = !editing && !live
@@ -124,6 +127,16 @@ export const Card = memo(function Card({ card, selected, editing, live, paused, 
   const at = deck ? shownSlide(deck) : 0
   const flip = useCallback((slide: number) => handlers.flip(id, slide), [handlers, id])
   const tick = useCallback((line: number) => handlers.notes(id, at, (notes) => toggleTask(notes, line)), [handlers, id, at])
+  const [quoted, setQuoted] = useState(false)
+  if (quoted && !editing) setQuoted(false)
+  const quote = useCallback(
+    (text: string) => {
+      handlers.notes(id, at, (notes) => addQuote(notes, text))
+      setQuoted(true)
+      handlers.edit(id)
+    },
+    [handlers, id, at],
+  )
   return (
     <div
       className={cx('canvas-card', {
@@ -169,10 +182,16 @@ export const Card = memo(function Card({ card, selected, editing, live, paused, 
           sharp={sharp}
           editor={
             editing ? (
-              <CardEditor text={deck.slides[at].notes ?? ''} label="Slide notes" onDone={(text) => handlers.notes(id, at, () => text)} />
+              <CardEditor
+                text={`${deck.slides[at].notes ?? ''}${quoted ? '\n\n' : ''}`}
+                label="Slide notes"
+                onDone={(text) => handlers.notes(id, at, () => text)}
+              />
             ) : undefined
           }
+          quotable={selected && alone && still}
           onFlip={flip}
+          onQuote={quote}
           onCheck={tick}
           onOpenLink={openLink}
         />

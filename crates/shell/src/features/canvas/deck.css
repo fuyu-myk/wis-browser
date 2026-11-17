@@ -102,14 +102,84 @@
   place-items: center;
   min-height: 0;
   overflow: hidden;
+  container-type: size;
+}
+.canvas-deck-frame {
+  position: relative;
+  display: grid;
+  width: min(100cqw, 100cqh * var(--ratio));
+  aspect-ratio: var(--ratio);
+  font-size: min(100cqh, 100cqw / var(--ratio));
 }
 .canvas-deck-picture {
   display: block;
-  max-width: 100%;
-  max-height: 100%;
+  width: 100%;
+  height: 100%;
   border-radius: 6px;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
   pointer-events: none;
+}
+
+.canvas-deck-text {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  overflow: hidden;
+  pointer-events: none;
+}
+.canvas-deck-text.is-selecting {
+  pointer-events: auto;
+  cursor: text;
+}
+.canvas-deck-line {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+}
+.canvas-deck-text.is-on .canvas-deck-line {
+  pointer-events: auto;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.canvas-deck-line::selection {
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+  color: transparent;
+}
+.canvas-viewport.is-panning .canvas-deck-text,
+.canvas-viewport.is-panning .canvas-deck-line {
+  pointer-events: none;
+}
+.canvas-deck-quote {
+  position: absolute;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--accent);
+  border-radius: 7px;
+  background: var(--card-bg);
+  box-shadow: var(--card-shadow);
+  color: var(--accent);
+  font: 600 12px var(--font-sans);
+  cursor: pointer;
+}
+.canvas-deck-quote[data-side='beside'] {
+  margin-left: 8px;
+  transform: translateY(-50%);
+}
+.canvas-deck-quote[data-side='below'] {
+  margin-top: 6px;
+}
+.canvas-deck-quote[data-side='above'] {
+  margin-top: -6px;
+  transform: translateY(-100%);
+}
+.canvas-deck-quote:hover {
+  background: var(--accent);
+  color: var(--card-bg);
+}
+.canvas-deck-quote:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .canvas-deck-notes {

@@ -8,6 +8,14 @@ export const typing = (target: EventTarget | null): boolean =>
 export const slideButton = (target: EventTarget | null): boolean =>
   target instanceof Element && target.closest('.canvas-deck-thumb') !== null
 
+/** Whether text is selected on a deck's slide, which Delete and Backspace leave alone. */
+export function slideTextSelected(): boolean {
+  const selection = window.getSelection()
+  const node = selection && !selection.isCollapsed ? selection.anchorNode : null
+  const el = node instanceof Element ? node : node?.parentElement
+  return el?.closest('.canvas-deck-text') != null
+}
+
 /** Whether Enter, Tab and the arrow keys belong to a focused control. */
 export const control = (target: EventTarget | null): boolean =>
   target instanceof Element &&

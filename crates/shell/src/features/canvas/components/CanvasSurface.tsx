@@ -723,6 +723,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
               key={card.id}
               card={card}
               selected={selected.has(card.id)}
+              alone={card.deck !== undefined && selected.size === 1}
               editing={editing === card.id}
               live={live === card.id}
               paused={paused(card)}

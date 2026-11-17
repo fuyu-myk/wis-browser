@@ -308,10 +308,17 @@ fn a_powerpoint_deck_comes_out_as_pictures_lines_and_notes() {
         assert!(noted > 0);
     }
     if let Some(dir) = std::env::var_os("WIS_DECK_DUMP") {
+        let dir = std::path::Path::new(&dir);
         for (i, page) in pages.iter().enumerate() {
+            std::fs::write(dir.join(format!("pptx-{i:02}.jpg")), jpeg(page, "full")).unwrap();
             std::fs::write(
-                std::path::Path::new(&dir).join(format!("pptx-{i:02}.jpg")),
-                jpeg(page, "full"),
+                dir.join(format!("pptx-{i:02}.small.jpg")),
+                jpeg(page, "small"),
+            )
+            .unwrap();
+            std::fs::write(
+                dir.join(format!("pptx-{i:02}.json")),
+                page["lines"].to_string(),
             )
             .unwrap();
         }

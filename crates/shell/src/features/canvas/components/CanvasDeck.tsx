@@ -1,8 +1,11 @@
-import { memo, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { memo, useCallback, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 
 import { AiMarkdown } from '@/features/ai/components/AiMarkdown'
 import { shownSlide, type CardDeck, type DeckSlide } from '@/features/canvas/lib/canvasDeck'
 import { imageSrc } from '@/features/canvas/lib/canvasImages'
+
+import { SlideText } from '@/features/canvas/components/SlideText'
 
 interface DeckViewProps {
   name: string
@@ -11,7 +14,10 @@ interface DeckViewProps {
   sharp: boolean
   /** The notes editor, while the card is being edited. */
   editor?: ReactNode
+  /** Whether the slide's text can be selected and quoted. */
+  quotable: boolean
   onFlip: (at: number) => void
+  onQuote: (text: string) => void
   onCheck: (line: number) => void
   onOpenLink: (href: string) => void
 }
@@ -52,7 +58,7 @@ const Thumb = memo(function Thumb({ slide, at, shown, onFlip }: { slide: DeckSli
 })
 
 /** A deck card's face: its name, the slide list, the slide shown and that slide's notes. */
-export function DeckView({ name, deck, sharp, editor, onFlip, onCheck, onOpenLink }: DeckViewProps) {
+export function DeckView({ name, deck, sharp, editor, quotable, onFlip, onQuote, onCheck, onOpenLink }: DeckViewProps) {
   const at = shownSlide(deck)
   const slide = deck.slides[at]
   const list = useRef<HTMLOListElement>(null)
@@ -60,6 +66,14 @@ export function DeckView({ name, deck, sharp, editor, onFlip, onCheck, onOpenLin
     const row = list.current?.children[at]
     if (list.current && row instanceof HTMLElement) reveal(list.current, row)
   }, [at])
+  const notes = useRef<HTMLDivElement>(null)
+  const quote = useCallback(
+    (text: string) => {
+      flushSync(() => onQuote(text))
+      if (notes.current) notes.current.scrollTop = notes.current.scrollHeight
+    },
+    [onQuote],
+  )
   return (
     <div className="canvas-deck">
       <div className="canvas-deck-head">
@@ -74,15 +88,18 @@ export function DeckView({ name, deck, sharp, editor, onFlip, onCheck, onOpenLin
         ))}
       </ol>
       <div className="canvas-deck-slide">
-        <img
-          className="canvas-deck-picture"
-          src={imageSrc(slide.image, sharp)}
-          alt={`Slide ${at + 1} of ${deck.slides.length}`}
-          draggable={false}
-          decoding="async"
-        />
+        <div className="canvas-deck-frame" style={{ '--ratio': slide.image.w / slide.image.h } as CSSProperties}>
+          <img
+            className="canvas-deck-picture"
+            src={imageSrc(slide.image, sharp)}
+            alt={`Slide ${at + 1} of ${deck.slides.length}`}
+            draggable={false}
+            decoding="async"
+          />
+          <SlideText key={at} slide={slide} on={quotable} onQuote={quote} />
+        </div>
       </div>
-      <div className="canvas-deck-notes" role="region" aria-label="Slide notes">
+      <div ref={notes} className="canvas-deck-notes" role="region" aria-label="Slide notes">
         {editor ??
           (slide.notes ? (
             <AiMarkdown text={slide.notes} onOpenLink={onOpenLink} onCheck={onCheck} />

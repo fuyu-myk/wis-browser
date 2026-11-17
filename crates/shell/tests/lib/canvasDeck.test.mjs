@@ -146,6 +146,12 @@ describe('slide notes', () => {
     assert.equal('notes' in setSlideNotes(noted, 'd', 1, '  \n').cards[0].deck.slides[1], false)
     assert.equal(setSlideNotes(doc, 'd', 5, 'x'), doc)
   })
+
+  test('drop trailing blank lines, which alone change nothing', () => {
+    const noted = setSlideNotes(doc, 'd', 1, '> Quoted\n\nSaid  \n\n')
+    assert.equal(noted.cards[0].deck.slides[1].notes, '> Quoted\n\nSaid')
+    assert.equal(setSlideNotes(noted, 'd', 1, '> Quoted\n\nSaid\n\n'), noted)
+  })
 })
 
 describe('deck pictures', () => {

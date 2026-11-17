@@ -89,8 +89,8 @@ export function setSlideNotes(doc: CanvasDoc, id: string, slide: number, notes: 
   return withDeck(doc, id, (deck) => {
     const current = deck.slides[slide]
     if (!current) return deck
-    const kept = notes.trim() === '' ? undefined : capNotes(notes)
-    if (kept === current.notes) return deck
+    const kept = notes.trim() === '' ? undefined : capNotes(notes.trimEnd())
+    if (kept === current.notes?.trimEnd()) return deck
     const next: DeckSlide = { ...current }
     if (kept === undefined) delete next.notes
     else next.notes = kept

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 
-import { control, slideButton, typing } from '@/features/canvas/components/dom'
+import { control, slideButton, slideTextSelected, typing } from '@/features/canvas/components/dom'
 import type { Way } from '@/features/canvas/lib/canvasMindMap'
 
 const WAYS = new Map<string, Way>([
@@ -62,7 +62,7 @@ export function useCanvasKeys(actions: CanvasKeyActions): void {
         }
       } else if (e.key === 'Escape') {
         act.clear()
-      } else if (erase && (act.picking() || act.selecting())) {
+      } else if (erase && (act.picking() || act.selecting()) && !slideTextSelected()) {
         e.preventDefault()
         act.remove()
       } else if (mod && e.code === 'KeyG' && act.selecting()) {
