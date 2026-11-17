@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 
-import { control, slideButton, slideTextSelected, typing } from '@/features/canvas/components/dom'
+import { control, presenting, slideButton, slideTextSelected, typing } from '@/features/canvas/components/dom'
 import type { Way } from '@/features/canvas/lib/canvasMindMap'
 
 const WAYS = new Map<string, Way>([
@@ -36,7 +36,7 @@ export interface CanvasKeyActions {
   redo: () => void
 }
 
-/** The canvas's keyboard shortcuts, which act unless a field has focus. */
+/** The canvas's keyboard shortcuts, which act unless a field has focus or a deck is being presented. */
 export function useCanvasKeys(actions: CanvasKeyActions): void {
   const latest = useRef(actions)
   latest.current = actions
@@ -44,6 +44,7 @@ export function useCanvasKeys(actions: CanvasKeyActions): void {
   useEffect(() => {
     let held = false
     const onKeyDown = (e: KeyboardEvent) => {
+      if (presenting()) return
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
         e.preventDefault()
         latest.current.find()

@@ -21,8 +21,10 @@ import { readInbox } from '@/features/canvas/lib/canvasSent'
 import { CanvasAgentHost } from '@/features/canvas/components/CanvasAgent'
 import { CanvasSurface, type SurfaceHandle } from '@/features/canvas/components/CanvasSurface'
 import { CanvasSwitcher } from '@/features/canvas/components/CanvasSwitcher'
+import { DeckShowLayer } from '@/features/canvas/components/DeckShow'
 import { useCanvasDecks } from '@/features/canvas/hooks/useCanvasDecks'
 import { useCanvasImages } from '@/features/canvas/hooks/useCanvasImages'
+import { DeckPresenter, useDeckShow } from '@/features/canvas/hooks/useDeckShow'
 import { useSentItems, type Arrived } from '@/features/canvas/hooks/useSentItems'
 
 const SAVE_DELAY_MS = 500
@@ -212,6 +214,7 @@ export function CanvasApp({ channel }: { channel: CanvasChannel }) {
   )
   const ready = state.kind === 'ready' ? state : null
   useSentItems(channel, ready?.id ?? null, ready?.doc ?? null, docRef, onChange, onFit, surface, arrived)
+  const deckShow = useDeckShow(docRef, surface, onFit)
   const onUndo = useCallback(() => step(undo), [step])
   const onRedo = useCallback(() => step(redo), [step])
 
@@ -301,45 +304,50 @@ export function CanvasApp({ channel }: { channel: CanvasChannel }) {
   const shownNotice = notice ?? saver.notice
   return (
     <div className="canvas-root">
-      <CanvasSurface
-        key={state.id}
-        doc={state.doc}
-        onChange={onChange}
-        onView={onView}
-        onFit={onFit}
-        onUndo={onUndo}
-        onRedo={onRedo}
-        onImages={addFiles}
-        clipImages={channel}
-        pulse={pulse}
-        handle={surface}
-      />
-      <CanvasAgentHost
-        key={`agent-${state.id}`}
-        channel={channel}
-        canvas={state.id}
-        docRef={docRef}
-        surface={surface}
-        apply={agentApply}
-      />
-      <CanvasSwitcher
-        name={state.name}
-        currentId={state.id}
-        canvases={state.canvases}
-        onList={refreshList}
-        onOpen={open}
-        onCreate={create}
-        onRename={rename}
-        onDelete={remove}
-      />
-      {shownNotice !== null && (
-        <p className="canvas-notice" role="status">
-          {shownNotice}
+      <div className="canvas-under">
+        <DeckPresenter.Provider value={deckShow.presenter}>
+          <CanvasSurface
+            key={state.id}
+            doc={state.doc}
+            onChange={onChange}
+            onView={onView}
+            onFit={onFit}
+            onUndo={onUndo}
+            onRedo={onRedo}
+            onImages={addFiles}
+            clipImages={channel}
+            pulse={pulse}
+            handle={surface}
+          />
+        </DeckPresenter.Provider>
+        <CanvasAgentHost
+          key={`agent-${state.id}`}
+          channel={channel}
+          canvas={state.id}
+          docRef={docRef}
+          surface={surface}
+          apply={agentApply}
+        />
+        <CanvasSwitcher
+          name={state.name}
+          currentId={state.id}
+          canvases={state.canvases}
+          onList={refreshList}
+          onOpen={open}
+          onCreate={create}
+          onRename={rename}
+          onDelete={remove}
+        />
+        {shownNotice !== null && (
+          <p className="canvas-notice" role="status">
+            {shownNotice}
+          </p>
+        )}
+        <p className="canvas-sr-only" role="status">
+          {spoken}
         </p>
-      )}
-      <p className="canvas-sr-only" role="status">
-        {spoken}
-      </p>
+      </div>
+      <DeckShowLayer doc={state.doc} show={deckShow} />
     </div>
   )
 }

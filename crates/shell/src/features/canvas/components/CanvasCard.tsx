@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { memo, useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 
 import { AiMarkdown } from '@/features/ai/components/AiMarkdown'
 import { type CanvasCard, type CardImage } from '@/features/canvas/lib/canvas'
@@ -17,6 +17,7 @@ import { DeckView } from '@/features/canvas/components/CanvasDeck'
 import { HtmlFrame, HtmlPaused } from '@/features/canvas/components/CanvasHtml'
 import { ShapeOutline, ShapeText, useShapeHeight } from '@/features/canvas/components/NoteShape'
 import { transformOf } from '@/features/canvas/components/dom'
+import { DeckPresenter } from '@/features/canvas/hooks/useDeckShow'
 
 export type Side = 'top' | 'right' | 'bottom' | 'left'
 
@@ -127,6 +128,7 @@ export const Card = memo(function Card({ card, selected, alone, editing, live, p
   const at = deck ? shownSlide(deck) : 0
   const flip = useCallback((slide: number) => handlers.flip(id, slide), [handlers, id])
   const tick = useCallback((line: number) => handlers.notes(id, at, (notes) => toggleTask(notes, line)), [handlers, id, at])
+  const presenter = useContext(DeckPresenter)
   const [quoted, setQuoted] = useState(false)
   if (quoted && !editing) setQuoted(false)
   const quote = useCallback(
@@ -194,6 +196,8 @@ export const Card = memo(function Card({ card, selected, alone, editing, live, p
           onQuote={quote}
           onCheck={tick}
           onOpenLink={openLink}
+          onPresent={presenter ? () => presenter.present(id) : undefined}
+          onMenu={presenter ? (at) => presenter.menu(id, at) : undefined}
         />
       ) : editing ? (
         <CardEditor

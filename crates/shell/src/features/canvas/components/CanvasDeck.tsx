@@ -1,4 +1,4 @@
-import { memo, useCallback, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react'
+import { memo, useCallback, useLayoutEffect, useRef, type CSSProperties, type ReactNode, type SyntheticEvent } from 'react'
 import { flushSync } from 'react-dom'
 
 import { AiMarkdown } from '@/features/ai/components/AiMarkdown'
@@ -20,7 +20,11 @@ interface DeckViewProps {
   onQuote: (text: string) => void
   onCheck: (line: number) => void
   onOpenLink: (href: string) => void
+  onPresent?: () => void
+  onMenu?: (at: { x: number; y: number }) => void
 }
+
+const stop = (e: SyntheticEvent) => e.stopPropagation()
 
 /** Scrolls the slide list just enough to show `row`, by layout so the canvas zoom does not skew it. */
 function reveal(list: HTMLElement, row: HTMLElement) {
@@ -58,7 +62,7 @@ const Thumb = memo(function Thumb({ slide, at, shown, onFlip }: { slide: DeckSli
 })
 
 /** A deck card's face: its name, the slide list, the slide shown and that slide's notes. */
-export function DeckView({ name, deck, sharp, editor, quotable, onFlip, onQuote, onCheck, onOpenLink }: DeckViewProps) {
+export function DeckView({ name, deck, sharp, editor, quotable, onFlip, onQuote, onCheck, onOpenLink, onPresent, onMenu }: DeckViewProps) {
   const at = shownSlide(deck)
   const slide = deck.slides[at]
   const list = useRef<HTMLOListElement>(null)
@@ -81,6 +85,40 @@ export function DeckView({ name, deck, sharp, editor, quotable, onFlip, onQuote,
         <span className="canvas-deck-count" aria-live="polite">
           {at + 1} / {deck.slides.length}
         </span>
+        {onPresent && onMenu && (
+          <span className="canvas-deck-play">
+            <button
+              type="button"
+              className="canvas-deck-present"
+              aria-label="Present"
+              title="Present"
+              onPointerDown={stop}
+              onDoubleClick={stop}
+              onClick={onPresent}
+            >
+              <svg viewBox="0 0 16 16" aria-hidden>
+                <path d="M5 3.2v9.6L12.6 8z" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              className="canvas-deck-more"
+              aria-label="More ways to present"
+              aria-haspopup="menu"
+              title="More ways to present"
+              onPointerDown={stop}
+              onDoubleClick={stop}
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect()
+                onMenu({ x: r.left, y: r.bottom + 4 })
+              }}
+            >
+              <svg viewBox="0 0 16 16" aria-hidden>
+                <path d="M4.5 6.5L8 10l3.5-3.5" />
+              </svg>
+            </button>
+          </span>
+        )}
       </div>
       <ol ref={list} className="canvas-deck-list" aria-label="Slides">
         {deck.slides.map((s, i) => (
