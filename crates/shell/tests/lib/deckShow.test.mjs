@@ -5,7 +5,7 @@ import { describe, test } from 'node:test'
 
 import { emptyDoc } from '../../src/features/canvas/lib/canvas.ts'
 import { deckCard } from '../../src/features/canvas/lib/canvasDeck.ts'
-import { showKey, showStep, soleDeck } from '../../src/features/canvas/lib/deckShow.ts'
+import { partShown, showKey, showMove, soleDeck } from '../../src/features/canvas/lib/deckShow.ts'
 
 const press = (key, mods = {}) => ({ key, metaKey: false, ctrlKey: false, altKey: false, ...mods })
 const id = (n) => String(n).padStart(32, 'a')
@@ -34,20 +34,43 @@ describe('keys while presenting', () => {
   })
 })
 
-describe('stepping through slides', () => {
-  test('stops at either end', () => {
-    assert.equal(showStep(0, 3, 'next'), 1)
-    assert.equal(showStep(2, 3, 'next'), 2)
-    assert.equal(showStep(1, 3, 'back'), 0)
-    assert.equal(showStep(0, 3, 'back'), 0)
-    assert.equal(showStep(1, 3, 'first'), 0)
-    assert.equal(showStep(0, 3, 'last'), 2)
+describe('moving through slides and their builds', () => {
+  const part = (from, until) => ({ image: { id: id(9), w: 10, h: 10 }, at: [0, 0, 1, 1], from, ...(until ? { until } : {}) })
+  const plain = (n) => ({ image: { id: id(n), w: 1600, h: 900 } })
+  const built = (n, steps) => ({ ...plain(n), build: { steps, base: { id: id(8), w: 1600, h: 900 }, layers: [part(1)] } })
+  const slides = [plain(0), built(1, 2), plain(2)]
+  const walk = (place, moves) => moves.reduce((p, move) => showMove(slides, p, move), place)
+
+  test('next plays each build before the next slide, and stops at the end', () => {
+    const seen = []
+    let place = { at: 0, step: 0 }
+    for (let i = 0; i < 6; i++) {
+      place = showMove(slides, place, 'next')
+      seen.push(`${place.at}.${place.step}`)
+    }
+    assert.deepEqual(seen, ['1.0', '1.1', '1.2', '2.0', '2.0', '2.0'])
+  })
+
+  test('back undoes a build, then shows the slide before complete', () => {
+    assert.deepEqual(walk({ at: 1, step: 2 }, ['back']), { at: 1, step: 1 })
+    assert.deepEqual(walk({ at: 2, step: 0 }, ['back']), { at: 1, step: 2 })
+    assert.deepEqual(walk({ at: 1, step: 0 }, ['back', 'back']), { at: 0, step: 0 })
+  })
+
+  test('Home starts the deck and End shows its last slide complete', () => {
+    const ended = [plain(0), built(1, 3)]
+    assert.deepEqual(showMove(ended, { at: 0, step: 0 }, 'last'), { at: 1, step: 3 })
+    assert.deepEqual(showMove(ended, { at: 1, step: 2 }, 'first'), { at: 0, step: 0 })
   })
 
   test('keeps within a deck that shrank', () => {
-    assert.equal(showStep(7, 3, 'next'), 2)
-    assert.equal(showStep(7, 3, 'back'), 2)
-    assert.equal(showStep(0, 0, 'last'), 0)
+    assert.deepEqual(showMove(slides, { at: 7, step: 5 }, 'next'), { at: 2, step: 0 })
+    assert.deepEqual(showMove(slides, { at: 1, step: 9 }, 'next'), { at: 2, step: 0 })
+  })
+
+  test('a part shows from its click until the click it leaves at', () => {
+    assert.deepEqual([0, 1, 2, 3].map((step) => partShown(part(1, 3), step)), [false, true, true, false])
+    assert.deepEqual([0, 5].map((step) => partShown(part(0), step)), [true, true])
   })
 })
 

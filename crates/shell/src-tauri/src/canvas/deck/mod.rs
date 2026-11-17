@@ -3,7 +3,14 @@
 //! to the canvas image store and the page gets back their ids and the text.
 
 #[cfg(target_os = "macos")]
+mod builds;
+#[cfg(target_os = "macos")]
+mod fills;
+mod layers;
+#[cfg(target_os = "macos")]
 mod notes;
+#[cfg(target_os = "macos")]
+mod pptx;
 mod render;
 mod slides;
 
@@ -39,8 +46,12 @@ const TIME_LIMIT: Duration = Duration::from_secs(120);
 /// The largest pictures a 2048 px slide and its preview come to as JPEGs.
 const MAX_FULL_BYTES: usize = 8 * 1024 * 1024;
 const MAX_SMALL_BYTES: usize = 1024 * 1024;
-/// The longest line the renderer may write: two pictures and the text.
-const MAX_EMITTED: u64 = ((MAX_FULL_BYTES + MAX_SMALL_BYTES).div_ceil(3) * 4 + 256 * 1024) as u64;
+/// What the line buffer keeps between lines.
+const LINE_KEPT: usize = 4 * 1024 * 1024;
+/// The longest line the renderer may write: two pictures, a slide's builds and the text.
+const MAX_EMITTED: u64 = ((MAX_FULL_BYTES + MAX_SMALL_BYTES + layers::MAX_BUILD_BYTES).div_ceil(3)
+    * 4
+    + 256 * 1024) as u64;
 const MAX_TOTAL: usize = 100_000;
 const MAX_STORED: usize = 256 * 1024 * 1024;
 /// The renderer's memory before it is stopped.
@@ -88,6 +99,8 @@ pub struct Slide {
     pub lines: Vec<Line>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub build: Option<layers::Build>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -186,16 +199,19 @@ pub async fn open(
     rendered(keeper(tab, label.to_owned()), kind, bytes).await
 }
 
-/// Keeps a slide's pictures for the tab's workspace while the tab is still
-/// open, for private workspaces.
-type Keeper = Arc<dyn Fn(ImageBytes, ImageBytes) -> WisResult<String> + Send + Sync>;
+/// Keeps a slide's pictures, with a preview when it has one, for the tab's
+/// workspace while the tab is still open, for private workspaces.
+type Keeper = Arc<dyn Fn(ImageBytes, Option<ImageBytes>) -> WisResult<String> + Send + Sync>;
 
 fn keeper(tab: CanvasTab, label: String) -> Keeper {
     Arc::new(move |full, small| {
         if crate::canvas::page::tab_for(&label) != Some(tab) {
             return Err(refused("The canvas closed."));
         }
-        images::put_pair(tab, full, small)
+        match small {
+            Some(small) => images::put_pair(tab, full, small),
+            None => images::put_bytes(tab, full),
+        }
     })
 }
 
@@ -403,6 +419,7 @@ where
     let mut budget = Budget::default();
     loop {
         line.clear();
+        line.shrink_to(LINE_KEPT);
         reader.get_mut().set_limit(MAX_EMITTED);
         let read = reader.read_until(b'\n', &mut line).await;
         if read.map_or(true, |n| n == 0) || line.last() != Some(&b'\n') {
@@ -411,7 +428,7 @@ where
 
         let emitted = serde_json::from_slice::<Emitted>(&line)
             .map_err(|_| Stop::Broken("it wrote a line it never writes"))?;
-        let (w, h, full, small, lines, notes) = match emitted {
+        let (w, h, full, small, lines, notes, build) = match emitted {
             Emitted::Page {
                 w,
                 h,
@@ -419,7 +436,8 @@ where
                 small,
                 lines,
                 notes,
-            } => (w, h, full, small, lines, notes),
+                build,
+            } => (w, h, full, small, lines, notes, build),
             Emitted::End { total } => return Ok(Ending::End(total)),
             Emitted::Locked => return Ok(Ending::Locked),
             Emitted::Unreadable => return Ok(Ending::Unreadable),
@@ -437,16 +455,29 @@ where
         if !checked_sizes(&full, &small, w, h) {
             return Err(Stop::Broken("its pictures are not the size it said"));
         }
-        if !budget.take(full.bytes.len() + small.bytes.len()) {
+
+        let build = build
+            .map(|build| layers::checked(build, w, h))
+            .transpose()
+            .map_err(Stop::Broken)?
+            .flatten();
+        let pictures = full.bytes.len() + small.bytes.len();
+        let build = build.filter(|build| budget.fits(pictures + build.bytes()));
+        if !budget.take(pictures + build.as_ref().map_or(0, layers::Checked::bytes)) {
             return Err(Stop::Broken("its pictures passed the deck's limit"));
         }
 
         let keep = Arc::clone(&keep);
-        let id = tokio::task::spawn_blocking(move || keep(full, small))
-            .await
-            .map_err(|_| Stop::Broken("keeping a picture failed"))?
-            .map_err(Stop::Kept)?;
-        slides.push(slide(id, w, h, lines, notes));
+        let (id, build) = tokio::task::spawn_blocking(move || {
+            let id = keep(full, Some(small))?;
+            let build =
+                build.and_then(|build| layers::kept(build, w, h, |image| keep(image, None)).ok());
+            Ok((id, build))
+        })
+        .await
+        .map_err(|_| Stop::Broken("keeping a picture failed"))?
+        .map_err(Stop::Kept)?;
+        slides.push(slide(id, w, h, lines, notes, build));
     }
 }
 
@@ -490,7 +521,12 @@ fn footprint(_pid: u32) -> Option<u64> {
 struct Budget(usize);
 
 impl Budget {
-    /// Whether `bytes` more still fit in `MAX_STORED`.
+    /// Whether `bytes` more would fit in [`MAX_STORED`], taking nothing.
+    fn fits(&self, bytes: usize) -> bool {
+        self.0.saturating_add(bytes) <= MAX_STORED
+    }
+
+    /// Whether `bytes` more still fit in [`MAX_STORED`].
     fn take(&mut self, bytes: usize) -> bool {
         self.0 = self.0.saturating_add(bytes);
         self.0 <= MAX_STORED
@@ -556,7 +592,14 @@ fn kept_notes(text: String) -> Option<String> {
 }
 
 /// The renderers read untrusted files, so their text is tidied again.
-fn slide(id: String, w: u32, h: u32, lines: Vec<Line>, notes: Option<String>) -> Slide {
+fn slide(
+    id: String,
+    w: u32,
+    h: u32,
+    lines: Vec<Line>,
+    notes: Option<String>,
+    build: Option<layers::Build>,
+) -> Slide {
     let placed = lines
         .into_iter()
         .map(|(x, y, w, h, text)| ([x, y, w, h], text));
@@ -564,6 +607,7 @@ fn slide(id: String, w: u32, h: u32, lines: Vec<Line>, notes: Option<String>) ->
         image: SlideImage { id, w, h },
         lines: render::keep_lines(placed),
         notes: notes.and_then(kept_notes),
+        build,
     }
 }
 
@@ -595,6 +639,7 @@ mod tests {
             small: b64(&sized(400, 225)),
             lines: vec![(0.1, 0.1, 0.5, 0.05, "Title".into())],
             notes: Some("Say \u{0}hello".into()),
+            build: None,
         };
         serde_json::to_string(&page).unwrap() + "\n"
     }
@@ -705,12 +750,13 @@ mod tests {
                 (0.1, 0.1, 0.1, 0.1, "\n".into()),
             ],
             Some(format!("  Say\u{7}  {}  ", "n".repeat(MAX_NOTE_CHARS))),
+            None,
         );
         assert_eq!(made.lines.len(), 1);
         let notes = made.notes.unwrap();
         assert!(notes.starts_with("Say  n") && notes.chars().count() <= MAX_NOTE_CHARS);
         assert_eq!(
-            slide("d".repeat(32), 2, 1, vec![], Some(" \n ".into())).notes,
+            slide("d".repeat(32), 2, 1, vec![], Some(" \n ".into()), None).notes,
             None
         );
         assert_eq!((made.lines[0].0, made.lines[0].2), (0.0, 1.0));
@@ -753,6 +799,65 @@ mod tests {
         assert_eq!(outcome(none, ended).unwrap(), Outcome::Unreadable);
     }
 
+    fn built_line(from: usize) -> String {
+        let mut png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
+        png.extend(200u32.to_be_bytes());
+        png.extend(100u32.to_be_bytes());
+        let mut page: Emitted = serde_json::from_str(page_line(2048, 1152).trim()).unwrap();
+        if let Emitted::Page { build, .. } = &mut page {
+            *build = Some(layers::PageBuild {
+                steps: 1,
+                base: b64(&sized(2048, 1152)),
+                layers: vec![layers::PageLayer {
+                    png: b64(&png),
+                    at: [0.1, 0.1, 0.5, 0.2],
+                    from,
+                    until: None,
+                }],
+            });
+        }
+        serde_json::to_string(&page).unwrap() + "\n"
+    }
+
+    #[tokio::test]
+    async fn a_slide_s_builds_are_kept_with_it() {
+        let (slides, ended) = read(built_line(1) + &end_line(1), counting(usize::MAX)).await;
+        assert!(matches!(ended, Ok(Ending::End(1))));
+        let build = slides[0].build.as_ref().expect("a build");
+        assert_eq!(slides[0].image.id, format!("{:032x}", 0));
+        assert_eq!(
+            build.base,
+            SlideImage {
+                id: format!("{:032x}", 1),
+                w: 2048,
+                h: 1152
+            }
+        );
+        assert_eq!(
+            build.layers[0].image,
+            SlideImage {
+                id: format!("{:032x}", 2),
+                w: 200,
+                h: 100
+            }
+        );
+        assert_eq!(
+            (build.steps, build.layers[0].from, build.layers[0].at),
+            (1, 1, [0.1, 0.1, 0.5, 0.2])
+        );
+
+        let (slides, ended) = read(built_line(5) + &end_line(1), counting(usize::MAX)).await;
+        assert!(slides.is_empty() && matches!(ended, Err(Stop::Broken(_))));
+    }
+
+    #[tokio::test]
+    async fn a_build_that_cannot_be_kept_leaves_its_slide() {
+        let (slides, ended) = read(built_line(1) + &end_line(1), counting(1)).await;
+        assert!(matches!(ended, Ok(Ending::End(1))), "{ended:?}");
+        assert_eq!(slides.len(), 1);
+        assert_eq!(slides[0].build, None);
+    }
+
     #[tokio::test]
     async fn a_renderer_that_lies_is_stopped() {
         let wrong_size = page_line(2048, 1152).replace(r#""h":1152"#, r#""h":1000"#);
@@ -766,6 +871,7 @@ mod tests {
             small: b64(PNG),
             lines: vec![],
             notes: None,
+            build: None,
         })
         .unwrap()
             + "\n";
@@ -809,7 +915,7 @@ mod tests {
         );
         assert!(outcome(vec![], Err(Stop::Slow)).is_err());
         assert!(outcome(vec![], Err(Stop::Memory)).is_err());
-        let kept = vec![slide("c".repeat(32), 2, 1, vec![], None)];
+        let kept = vec![slide("c".repeat(32), 2, 1, vec![], None, None)];
         assert!(matches!(
             outcome(kept, Err(Stop::Slow)).unwrap(),
             Outcome::Opened {
@@ -818,7 +924,7 @@ mod tests {
                 ..
             }
         ));
-        let huge = vec![slide("c".repeat(32), 2, 1, vec![], None)];
+        let huge = vec![slide("c".repeat(32), 2, 1, vec![], None, None)];
         assert!(matches!(
             outcome(huge, Ok(Ending::End(usize::MAX))).unwrap(),
             Outcome::Opened {
@@ -851,6 +957,7 @@ mod tests {
                 1,
                 vec![(0.5, 0.5, 0.1, 0.1, "Hi".into())],
                 Some("Say hi".into()),
+                None,
             )],
             total: 3,
             stopped: None,

@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom'
 
 import type { CanvasDoc } from '@/features/canvas/lib/canvas'
 import { flipDeck, shownSlide } from '@/features/canvas/lib/canvasDeck'
-import { showKey, soleDeck } from '@/features/canvas/lib/deckShow'
+import { showKey, soleDeck, type ShowPlace } from '@/features/canvas/lib/deckShow'
 
 import type { SurfaceHandle } from '@/features/canvas/components/CanvasSurface'
 import { typing } from '@/features/canvas/components/dom'
@@ -23,9 +23,8 @@ export const DeckPresenter = createContext<Presenter | null>(null)
 
 const REOPEN_MS = 400
 
-export interface Showing {
+export interface Showing extends ShowPlace {
   id: string
-  at: number
   full: boolean
 }
 
@@ -33,7 +32,7 @@ export interface DeckShowState {
   showing: Showing | null
   menu: { id: string; x: number; y: number } | null
   presenter: Presenter
-  move: (at: number) => void
+  move: (place: ShowPlace) => void
   leave: () => void
   closeMenu: () => void
 }
@@ -58,7 +57,7 @@ export function useDeckShow(
         if (!deck || deck.slides.length === 0) return
         flushSync(() => {
           setMenu(null)
-          setShowing({ id, at: start ? 0 : shownSlide(deck), full })
+          setShowing({ id, at: start ? 0 : shownSlide(deck), step: 0, full })
         })
       },
       menu(id, at) {
@@ -82,7 +81,7 @@ export function useDeckShow(
     return () => window.removeEventListener('keydown', onKey)
   }, [docRef, surface, presenter])
 
-  const move = useCallback((at: number) => setShowing((s) => s && { ...s, at }), [])
+  const move = useCallback((place: ShowPlace) => setShowing((s) => s && { ...s, ...place }), [])
   const leave = useCallback(() => {
     if (showing) onFit((doc) => flipDeck(doc, showing.id, showing.at))
     setShowing(null)

@@ -307,6 +307,31 @@ fn a_powerpoint_deck_comes_out_as_pictures_lines_and_notes() {
     if std::env::var_os("WIS_SLIDES_NOTES").is_some_and(|set| !set.is_empty()) {
         assert!(noted > 0);
     }
+    let built: Vec<(usize, &Value)> = pages
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| Some((i, p.get("build")?)))
+        .collect();
+    for (i, build) in &built {
+        let parts: Vec<String> = build["layers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| {
+                format!(
+                    "{} {}..{} {}",
+                    l["at"],
+                    l["from"],
+                    l["until"],
+                    base64_len(&l["png"])
+                )
+            })
+            .collect();
+        println!("slide {}: {} steps, parts {parts:?}", i + 1, build["steps"]);
+    }
+    if let Some(want) = std::env::var_os("WIS_SLIDES_BUILDS") {
+        assert_eq!(built.len().to_string(), want.to_string_lossy());
+    }
     if let Some(dir) = std::env::var_os("WIS_DECK_DUMP") {
         let dir = std::path::Path::new(&dir);
         for (i, page) in pages.iter().enumerate() {
@@ -321,6 +346,39 @@ fn a_powerpoint_deck_comes_out_as_pictures_lines_and_notes() {
                 page["lines"].to_string(),
             )
             .unwrap();
+            if let Some(build) = page.get("build") {
+                std::fs::write(
+                    dir.join(format!("pptx-{i:02}.base.jpg")),
+                    decode(&build["base"]),
+                )
+                .unwrap();
+                for (n, layer) in build["layers"].as_array().unwrap().iter().enumerate() {
+                    std::fs::write(
+                        dir.join(format!("pptx-{i:02}.part{n}.png")),
+                        decode(&layer["png"]),
+                    )
+                    .unwrap();
+                }
+                std::fs::write(dir.join(format!("pptx-{i:02}.build.json")), {
+                    let mut kept = build.clone();
+                    kept["base"] = Value::Null;
+                    for layer in kept["layers"].as_array_mut().unwrap() {
+                        layer["png"] = Value::Null;
+                    }
+                    kept.to_string()
+                })
+                .unwrap();
+            }
         }
     }
+}
+
+fn decode(value: &Value) -> Vec<u8> {
+    base64::engine::general_purpose::STANDARD
+        .decode(value.as_str().unwrap())
+        .unwrap()
+}
+
+fn base64_len(value: &Value) -> usize {
+    decode(value).len()
 }

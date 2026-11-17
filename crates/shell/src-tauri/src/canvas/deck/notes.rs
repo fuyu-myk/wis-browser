@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use super::{kept_notes, MAX_SLIDES};
 
 /// Slides a presentation may list; longer lists are not read for notes.
-const MAX_ORDER: usize = 1000;
+pub(super) const MAX_ORDER: usize = 1000;
 /// Characters of notes a whole deck keeps.
 const MAX_DECK_NOTES: usize = 2 * 1024 * 1024;
 
@@ -61,9 +61,9 @@ pub(super) fn speaker_notes(bytes: &[u8]) -> Option<Notes> {
 const MAX_PART: u64 = 4 * 1024 * 1024;
 const NOTES_LINK: &str = "/notesSlide";
 
-type Archive<'a> = zip::ZipArchive<std::io::Cursor<&'a [u8]>>;
+pub(super) type Archive<'a> = zip::ZipArchive<std::io::Cursor<&'a [u8]>>;
 
-fn part(file: &mut Archive, name: &str) -> Option<String> {
+pub(super) fn part(file: &mut Archive, name: &str) -> Option<String> {
     use std::io::Read;
 
     let entry = file.by_name(name).ok()?;
@@ -76,7 +76,7 @@ fn part(file: &mut Archive, name: &str) -> Option<String> {
 }
 
 /// `target` from a part in `dir` (ending in `/`), as a name in the archive.
-fn resolve(dir: &str, target: &str) -> String {
+pub(super) fn resolve(dir: &str, target: &str) -> String {
     let joined = match target.strip_prefix('/') {
         Some(absolute) => absolute.to_owned(),
         None => format!("{dir}{target}"),
@@ -94,12 +94,12 @@ fn resolve(dir: &str, target: &str) -> String {
     parts.join("/")
 }
 
-fn dir_of(name: &str) -> &str {
+pub(super) fn dir_of(name: &str) -> &str {
     name.rfind('/').map_or("", |at| &name[..=at])
 }
 
 /// The value of the attribute named `name` (local name), with or without a prefix as asked.
-fn attribute(
+pub(super) fn attribute(
     element: &quick_xml::events::BytesStart,
     name: &str,
     prefixed: bool,
@@ -114,7 +114,7 @@ fn attribute(
         .map(|value| value.into_owned())
 }
 
-fn starts(xml: &str) -> impl Iterator<Item = quick_xml::events::Event<'_>> {
+pub(super) fn starts(xml: &str) -> impl Iterator<Item = quick_xml::events::Event<'_>> {
     let mut reader = quick_xml::Reader::from_str(xml);
     std::iter::from_fn(move || match reader.read_event() {
         Ok(quick_xml::events::Event::Eof) | Err(_) => None,
@@ -122,7 +122,7 @@ fn starts(xml: &str) -> impl Iterator<Item = quick_xml::events::Event<'_>> {
     })
 }
 
-fn slide_order(xml: &str) -> Vec<String> {
+pub(super) fn slide_order(xml: &str) -> Vec<String> {
     use quick_xml::events::Event;
 
     starts(xml)
@@ -162,7 +162,7 @@ fn relationships(xml: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-fn hidden(slide: &str) -> bool {
+pub(super) fn hidden(slide: &str) -> bool {
     use quick_xml::events::Event;
 
     starts(slide)

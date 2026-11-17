@@ -98,7 +98,11 @@ export function setSlideNotes(doc: CanvasDoc, id: string, slide: number, notes: 
   })
 }
 
-export const deckImageIds = (card: CanvasCard): string[] => card.deck?.slides.map((s) => s.image.id) ?? []
+export const deckImageIds = (card: CanvasCard): string[] =>
+  card.deck?.slides.flatMap((s) => [
+    s.image.id,
+    ...(s.build ? [s.build.base.id, ...s.build.layers.map((layer) => layer.image.id)] : []),
+  ]) ?? []
 
 /** Whether the shown slide is drawn with more pixels than its preview holds. */
 export const slidesNeedFull = (card: CanvasCard, zoom: number, pixelRatio: number): boolean =>

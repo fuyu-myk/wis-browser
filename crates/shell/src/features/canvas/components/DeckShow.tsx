@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 
 import type { CanvasDoc } from '@/features/canvas/lib/canvas'
 import type { CardDeck } from '@/features/canvas/lib/canvasDeck'
 import { imageSrc } from '@/features/canvas/lib/canvasImages'
-import { showKey, showStep } from '@/features/canvas/lib/deckShow'
+import { partShown, showKey, showMove, stepsOf, type ShowMove, type ShowPlace } from '@/features/canvas/lib/deckShow'
 import { cx } from '@/lib/cx'
 
 import { CanvasMenu } from '@/features/canvas/components/CanvasMenu'
@@ -18,13 +18,14 @@ interface DeckShowProps {
   name: string
   deck: CardDeck
   at: number
+  step: number
   full: boolean
-  onAt: (at: number) => void
+  onMove: (place: ShowPlace) => void
   onLeave: () => void
 }
 
-/** A deck presented over the whole canvas, or the whole screen, one slide at a time. */
-function DeckShow({ name, deck, at, full: opensFull, onAt, onLeave }: DeckShowProps) {
+/** A deck presented over the whole canvas, or the whole screen, a slide and a build at a time. */
+function DeckShow({ name, deck, at, step, full: opensFull, onMove, onLeave }: DeckShowProps) {
   const root = useRef<HTMLDivElement>(null)
   const [full, setFull] = useState(false)
   /** Whether full screen was asked for. */
@@ -37,8 +38,9 @@ function DeckShow({ name, deck, at, full: opensFull, onAt, onLeave }: DeckShowPr
   const total = deck.slides.length
   const shown = Math.min(at, total - 1)
   const slide = deck.slides[shown]
-  const latest = useRef({ shown, total, onAt, onLeave })
-  latest.current = { shown, total, onAt, onLeave }
+  const played = Math.min(step, stepsOf(slide))
+  const latest = useRef({ deck, shown, played, onMove, onLeave })
+  latest.current = { deck, shown, played, onMove, onLeave }
 
   const toggle = useCallback(() => {
     const el = root.current
@@ -64,9 +66,9 @@ function DeckShow({ name, deck, at, full: opensFull, onAt, onLeave }: DeckShowPr
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
     latest.current.onLeave()
   }, [])
-  const go = useCallback((move: Parameters<typeof showStep>[2]) => {
-    const { shown, total, onAt } = latest.current
-    onAt(showStep(shown, total, move))
+  const go = useCallback((move: ShowMove) => {
+    const { deck, shown, played, onMove } = latest.current
+    onMove(showMove(deck.slides, { at: shown, step: played }, move))
   }, [])
   const wake = useCallback(() => {
     setAwake(true)
@@ -126,10 +128,22 @@ function DeckShow({ name, deck, at, full: opensFull, onAt, onLeave }: DeckShowPr
   }, [wake, leave, toggle, go])
 
   useEffect(() => {
+    for (const part of root.current?.querySelectorAll<HTMLImageElement>('.canvas-show-part') ?? []) {
+      part.decode().catch(() => {})
+    }
     for (const near of [deck.slides[shown + 1], deck.slides[shown - 1]]) {
-      if (near) new Image().src = imageSrc(near.image, true)
+      const pictures = near?.build ? [near.build.base, ...near.build.layers.map((l) => l.image)] : near ? [near.image] : []
+      for (const picture of pictures) {
+        const image = new Image()
+        image.src = imageSrc(picture, true)
+        if (near?.build) image.decode().catch(() => {})
+      }
     }
   }, [deck, shown])
+
+  const atStart = shown === 0 && played === 0
+  const atEnd = shown === total - 1 && played === stepsOf(slide)
+  const label = `Slide ${shown + 1} of ${total}`
 
   return (
     <div
@@ -142,14 +156,34 @@ function DeckShow({ name, deck, at, full: opensFull, onAt, onLeave }: DeckShowPr
       onPointerMove={wake}
       onContextMenu={(e) => e.preventDefault()}
     >
-      <img className="canvas-show-picture" src={imageSrc(slide.image, false)} alt="" draggable={false} />
-      <img
-        key={shown}
-        className="canvas-show-picture"
-        src={imageSrc(slide.image, true)}
-        alt={`Slide ${shown + 1} of ${total}`}
-        draggable={false}
-      />
+      <div className="canvas-show-frame" style={{ '--ratio': slide.image.w / slide.image.h } as CSSProperties}>
+        {slide.build ? (
+          <Fragment key={shown}>
+            <img className="canvas-show-picture" src={imageSrc(slide.build.base, true)} alt={label} draggable={false} />
+            {slide.build.layers.map((layer, i) => (
+              <img
+                key={i}
+                className={cx('canvas-show-part', { 'is-hidden': !partShown(layer, played) })}
+                style={{
+                  left: `${layer.at[0] * 100}%`,
+                  top: `${layer.at[1] * 100}%`,
+                  width: `${layer.at[2] * 100}%`,
+                  height: `${layer.at[3] * 100}%`,
+                }}
+                src={imageSrc(layer.image, true)}
+                alt=""
+                decoding="sync"
+                draggable={false}
+              />
+            ))}
+          </Fragment>
+        ) : (
+          <>
+            <img className="canvas-show-picture" src={imageSrc(slide.image, false)} alt="" draggable={false} />
+            <img key={shown} className="canvas-show-picture" src={imageSrc(slide.image, true)} alt={label} draggable={false} />
+          </>
+        )}
+      </div>
       <div
         className="canvas-show-bar"
         onPointerEnter={() => {
@@ -160,15 +194,20 @@ function DeckShow({ name, deck, at, full: opensFull, onAt, onLeave }: DeckShowPr
           wake()
         }}
       >
-        <button type="button" aria-label="Previous slide" disabled={shown === 0} onClick={() => go('back')}>
+        <button type="button" aria-label="Previous slide" disabled={atStart} onClick={() => go('back')}>
           <svg viewBox="0 0 16 16" aria-hidden>
             <path d="M10 3.5L5.5 8l4.5 4.5" />
           </svg>
         </button>
         <span className="canvas-show-count" aria-live="polite">
           {shown + 1} / {total}
+          {slide.build && slide.build.steps > 0 && (
+            <span className="canvas-sr-only">
+              , step {played} of {slide.build.steps}
+            </span>
+          )}
         </span>
-        <button type="button" aria-label="Next slide" disabled={shown === total - 1} onClick={() => go('next')}>
+        <button type="button" aria-label="Next slide" disabled={atEnd} onClick={() => go('next')}>
           <svg viewBox="0 0 16 16" aria-hidden>
             <path d="M6 3.5L10.5 8 6 12.5" />
           </svg>
@@ -209,8 +248,9 @@ export function DeckShowLayer({ doc, show }: { doc: CanvasDoc; show: DeckShowSta
         name={card.text || 'Deck'}
         deck={deck}
         at={showing.at}
+        step={showing.step}
         full={showing.full}
-        onAt={show.move}
+        onMove={show.move}
         onLeave={show.leave}
       />
     )

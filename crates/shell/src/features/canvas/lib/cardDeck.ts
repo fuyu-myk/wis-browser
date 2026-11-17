@@ -5,10 +5,30 @@ import { readImage, type CardImage } from '@/features/canvas/lib/cardImage'
 /** A line of a slide's text: left, top, width and height as fractions of the slide, then the text. */
 export type SlideLine = [number, number, number, number, string]
 
+/** A part of a slide that comes or goes at a click, drawn alone over a clear ground. */
+export interface SlideLayer {
+  image: CardImage
+  /** Left, top, width and height as fractions of the slide. */
+  at: [number, number, number, number]
+  /** The click it appears at; 0 is on arriving at the slide. */
+  from: number
+  /** The click it leaves at. */
+  until?: number
+}
+
+/** A slide's builds: the slide without its animated parts, and those parts. */
+export interface SlideBuild {
+  /** Clicks before the slide is complete. */
+  steps: number
+  base: CardImage
+  layers: SlideLayer[]
+}
+
 export interface DeckSlide {
   image: CardImage
   lines?: SlideLine[]
   notes?: string
+  build?: SlideBuild
 }
 
 export interface CardDeck {
@@ -23,6 +43,8 @@ export const MAX_SLIDES = 120
 export const MAX_NOTES = 10_000
 const MAX_LINES = 60
 const MAX_LINE_CHARS = 240
+const MAX_STEPS = 60
+const MAX_LAYERS = 40
 
 /** The deck card's parts as deck.css lays them out. */
 export const DECK_WIDTH = 720
@@ -48,6 +70,31 @@ function readLine(raw: unknown): SlideLine | null {
   return [unit(x), unit(y), unit(w), unit(h), text.slice(0, MAX_LINE_CHARS)]
 }
 
+const isStep = (n: unknown, steps: number): n is number =>
+  typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= steps
+
+function readLayer(raw: unknown, steps: number): SlideLayer | null {
+  if (!isRecord(raw) || !Array.isArray(raw.at) || raw.at.length !== 4 || !isStep(raw.from, steps)) return null
+  const image = readImage(raw.image)
+  const [x, y, w, h] = raw.at as unknown[]
+  if (!image || ![x, y, w, h].every((n) => finite(n) && n >= 0 && n <= 1)) return null
+  const at: SlideLayer['at'] = [x as number, y as number, w as number, h as number]
+  if (at[2] <= 0 || at[3] <= 0 || at[0] + at[2] > 1.001 || at[1] + at[3] > 1.001) return null
+  const { from, until } = raw
+  if (until !== undefined && !(isStep(until, steps) && until > from)) return null
+  return until === undefined ? { image, at, from } : { image, at, from, until }
+}
+
+/** A build whole, or none: its base lacks every part, so one part lost would leave the slide incomplete. */
+function readBuild(raw: unknown): SlideBuild | null {
+  if (!isRecord(raw) || !isStep(raw.steps, MAX_STEPS) || !Array.isArray(raw.layers)) return null
+  if (raw.layers.length === 0 || raw.layers.length > MAX_LAYERS) return null
+  const base = readImage(raw.base)
+  const steps = raw.steps
+  const layers = raw.layers.map((layer) => readLayer(layer, steps))
+  return base && layers.every((layer) => layer !== null) ? { steps, base, layers: layers as SlideLayer[] } : null
+}
+
 function readSlide(raw: unknown): DeckSlide | null {
   if (!isRecord(raw)) return null
   const image = readImage(raw.image)
@@ -58,6 +105,8 @@ function readSlide(raw: unknown): DeckSlide | null {
     if (lines.length > 0) slide.lines = lines
   }
   if (typeof raw.notes === 'string' && raw.notes.trim() !== '') slide.notes = capNotes(raw.notes)
+  const build = readBuild(raw.build)
+  if (build) slide.build = build
   return slide
 }
 

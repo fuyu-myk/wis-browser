@@ -28,6 +28,8 @@ pub(super) enum Emitted {
         lines: Vec<Line>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         notes: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        build: Option<super::layers::PageBuild>,
     },
     End {
         total: usize,
@@ -362,6 +364,7 @@ mod native {
             small: encode(&small),
             lines: lines(page, bounds, rotation as i64),
             notes: None,
+            build: None,
         })
     }
 
@@ -655,6 +658,7 @@ mod tests {
             small: "Zg==".into(),
             lines: vec![(0.5, 0.25, 0.1, 0.05, "Hi".into())],
             notes: None,
+            build: None,
         };
         let text = serde_json::to_string(&page).unwrap();
         assert_eq!(

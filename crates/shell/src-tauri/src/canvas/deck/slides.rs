@@ -57,9 +57,11 @@ fn child(folder: &std::path::Path) -> i32 {
     }
 
     let notes = super::notes::speaker_notes(&bytes);
+    let builds = super::builds::slide_builds(&bytes);
+    let fills = super::fills::stretched_fills(&bytes);
     drop(bytes);
 
-    let mut delivery = native::Delivery::new(notes);
+    let mut delivery = native::Delivery::new(notes, builds, fills);
     let rendered = native::render(&file, folder, MAX_SLIDES, &mut delivery);
     let ended = match rendered {
         Some(0) => super::render::Emitted::End {
@@ -84,6 +86,9 @@ mod native {
 
     use base64::Engine;
 
+    use super::super::builds::{renumbered, Builds, SlideBuild};
+    use super::super::fills::Fills;
+    use super::super::layers::{PageBuild, PageLayer};
     use super::super::notes::Notes;
     use super::super::render::{keep_lines, Emitted};
 
@@ -98,6 +103,9 @@ mod native {
         *const u8,
         usize,
         *const c_char,
+        *const u8,
+        usize,
+        *const c_char,
     ) -> bool;
 
     extern "C" {
@@ -105,6 +113,7 @@ mod native {
             file: *const c_char,
             work: *const c_char,
             max: usize,
+            builds: *const c_char,
             sink: Sink,
             context: *mut c_void,
         ) -> i32;
@@ -245,6 +254,8 @@ mod native {
     /// Quick Look agree on how many slides there are.
     pub struct Delivery {
         notes: Option<Notes>,
+        builds: Option<Builds>,
+        fills: Option<Fills>,
         sent: usize,
         /// Slides the file shows, past those drawn.
         shown: usize,
@@ -252,9 +263,11 @@ mod native {
     }
 
     impl Delivery {
-        pub fn new(notes: Option<Notes>) -> Self {
+        pub fn new(notes: Option<Notes>, builds: Option<Builds>, fills: Option<Fills>) -> Self {
             Self {
                 notes,
+                builds,
+                fills,
                 sent: 0,
                 shown: 0,
                 failed: false,
@@ -269,6 +282,28 @@ mod native {
             self.failed
         }
 
+        /// What the renderer takes from the file: the parts to find on each
+        /// slide, and where shapes are filled with a stretched picture.
+        /// `shown` lets it check that it drew the slides the file lists.
+        fn plan(&self) -> String {
+            let shown = self
+                .builds
+                .as_ref()
+                .map(|b| b.shown)
+                .or(self.fills.as_ref().map(|f| f.shown));
+            let Some(shown) = shown else {
+                return "null".to_owned();
+            };
+            let slides: Vec<_> = self
+                .builds
+                .iter()
+                .flat_map(|b| b.slides.iter())
+                .map(|b| b.as_ref().map(|b| &b.targets))
+                .collect();
+            let stretch = self.fills.as_ref().map_or(&[][..], |f| &f.slides[..]);
+            serde_json::json!({ "shown": shown, "slides": slides, "stretch": stretch }).to_string()
+        }
+
         fn page(&mut self, at: usize, count: usize, picture: Picture) -> Emitted {
             self.shown = count;
             let notes = self
@@ -277,6 +312,12 @@ mod native {
                 .filter(|notes| notes.shown == count)
                 .and_then(|notes| notes.notes.get_mut(at)?.take());
             let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+            let build = self
+                .builds
+                .as_ref()
+                .filter(|builds| builds.shown == count)
+                .and_then(|builds| builds.slides.get(at)?.as_ref())
+                .and_then(|build| composed(build, picture.base?, picture.layers?));
             Emitted::Page {
                 w: picture.w,
                 h: picture.h,
@@ -284,6 +325,7 @@ mod native {
                 small: encode(picture.small),
                 lines: lines(picture.lines),
                 notes,
+                build,
             }
         }
 
@@ -307,6 +349,60 @@ mod native {
         full: &'a [u8],
         small: &'a [u8],
         lines: &'a str,
+        /// The slide drawn without its animated parts, when it has some.
+        base: Option<&'a [u8]>,
+        /// The parts the renderer found and drew, as JSON.
+        layers: Option<&'a str>,
+    }
+
+    /// A part the renderer drew: which target, where, and its PNG.
+    #[derive(serde::Deserialize)]
+    struct Drawn {
+        target: usize,
+        at: [f64; 4],
+        png: String,
+    }
+
+    /// The slide's build from the parts the renderer found; the clicks of
+    /// parts it could not find are left out.
+    ///
+    /// The base lacks every part drawn, so the build goes whole or not at
+    /// all, within what the parent keeps of a slide.
+    fn composed(build: &SlideBuild, base: &[u8], layers: &str) -> Option<PageBuild> {
+        use super::super::layers::MAX_BUILD_BYTES;
+        use super::super::MAX_FULL_BYTES;
+
+        let drawn: Vec<Drawn> = serde_json::from_str(layers).ok()?;
+        let mut total = base.len();
+        let found: Vec<(Drawn, (usize, Option<usize>))> = drawn
+            .into_iter()
+            .map(|d| {
+                let target = build.targets.get(d.target)?;
+                let bytes = d.png.len().div_ceil(4) * 3;
+                total = total.saturating_add(bytes);
+                (bytes <= MAX_FULL_BYTES).then_some((d, (target.from, target.until)))
+            })
+            .collect::<Option<_>>()?;
+        if found.is_empty() || base.len() > MAX_FULL_BYTES || total > MAX_BUILD_BYTES {
+            return None;
+        }
+
+        let times: Vec<_> = found.iter().map(|(_, time)| *time).collect();
+        let (steps, times) = renumbered(&times);
+        Some(PageBuild {
+            steps,
+            base: base64::engine::general_purpose::STANDARD.encode(base),
+            layers: found
+                .into_iter()
+                .zip(times)
+                .map(|((d, _), (from, until))| PageLayer {
+                    png: d.png,
+                    at: d.at,
+                    from,
+                    until,
+                })
+                .collect(),
+        })
     }
 
     /// The renderer's lines, `[x, y, w, h, text]` as fractions, kept as the
@@ -333,6 +429,9 @@ mod native {
         small: *const u8,
         small_length: usize,
         lines: *const c_char,
+        base: *const u8,
+        base_length: usize,
+        layers: *const c_char,
     ) -> bool {
         if context.is_null() || full.is_null() || small.is_null() || lines.is_null() {
             return false;
@@ -349,6 +448,11 @@ mod native {
                     full: std::slice::from_raw_parts(full, full_length),
                     small: std::slice::from_raw_parts(small, small_length),
                     lines: CStr::from_ptr(lines).to_str().unwrap_or("[]"),
+                    base: (!base.is_null() && base_length > 0)
+                        .then(|| std::slice::from_raw_parts(base, base_length)),
+                    layers: (!layers.is_null())
+                        .then(|| CStr::from_ptr(layers).to_str().ok())
+                        .flatten(),
                 },
             )
         };
@@ -371,13 +475,16 @@ mod native {
         }
         let file = CString::new(file.as_os_str().as_bytes()).ok()?;
         let work = CString::new(work.as_os_str().as_bytes()).ok()?;
-        // SAFETY: both paths are NUL-terminated and outlive the call, which
-        // returns only once the renderer is done with `delivery`.
+        let builds = CString::new(delivery.plan()).ok()?;
+        // SAFETY: the paths and the parts to find are NUL-terminated and
+        // outlive the call, which returns only once the renderer is done
+        // with `delivery`.
         Some(unsafe {
             wis_slides_render(
                 file.as_ptr(),
                 work.as_ptr(),
                 max,
+                builds.as_ptr(),
                 deliver,
                 std::ptr::from_mut(delivery).cast(),
             )
@@ -396,12 +503,14 @@ mod native {
                 full: b"f",
                 small: b"s",
                 lines: r#"[[0.1, 0.2, 0.3, 0.04, "Hello"], [1, "bad"], "junk"]"#,
+                base: None,
+                layers: None,
             };
             let notes = Some(Notes {
                 shown: 2,
                 notes: vec![Some("First".to_owned()), None],
             });
-            let mut delivery = Delivery::new(notes);
+            let mut delivery = Delivery::new(notes, None, None);
             let Emitted::Page { notes, lines, .. } = delivery.page(0, 2, picture()) else {
                 panic!("a page");
             };
@@ -412,6 +521,96 @@ mod native {
             };
             assert_eq!(notes, None);
             assert_eq!(delivery.total(), 3);
+        }
+
+        #[test]
+        fn a_build_keeps_the_parts_found_and_closes_up_the_clicks() {
+            use super::super::super::builds::Target;
+
+            let target = |from, until| Target {
+                shape: "3".into(),
+                at: None,
+                text: vec![],
+                paras: None,
+                fill: false,
+                from,
+                until,
+            };
+            let build = SlideBuild {
+                steps: 3,
+                targets: vec![target(1, None), target(2, None), target(0, Some(3))],
+            };
+            let layers = r#"[{"target":0,"at":[0.1,0.1,0.2,0.2],"png":"cA=="},
+                {"target":2,"at":[0,0,1,1],"png":"cQ=="}]"#;
+            let made = composed(&build, b"base", layers).expect("a build");
+            assert_eq!(made.steps, 2);
+            let times: Vec<_> = made.layers.iter().map(|l| (l.from, l.until)).collect();
+            assert_eq!(times, vec![(1, None), (0, Some(2))]);
+            assert_eq!(made.layers[1].png, "cQ==");
+            assert_eq!(composed(&build, b"base", "[]"), None);
+            assert_eq!(composed(&build, b"base", "nope"), None);
+            let unknown = r#"[{"target":9,"at":[0,0,1,1],"png":"cg=="}]"#;
+            assert_eq!(
+                composed(&build, b"base", unknown),
+                None,
+                "the base lacks a part no layer shows"
+            );
+        }
+
+        #[test]
+        fn a_build_past_the_slide_s_limits_is_left_out_whole() {
+            use super::super::super::builds::Target;
+            use super::super::super::layers::MAX_BUILD_BYTES;
+            use super::super::super::MAX_FULL_BYTES;
+
+            let target = Target {
+                shape: "3".into(),
+                at: None,
+                text: vec![],
+                paras: None,
+                fill: false,
+                from: 1,
+                until: None,
+            };
+            let build = SlideBuild {
+                steps: 1,
+                targets: vec![target.clone(), target],
+            };
+            let png =
+                |bytes: usize| base64::engine::general_purpose::STANDARD.encode(vec![0u8; bytes]);
+            let layers = |a: usize, b: usize| {
+                format!(
+                    r#"[{{"target":0,"at":[0,0,1,1],"png":"{}"}},{{"target":1,"at":[0,0,1,1],"png":"{}"}}]"#,
+                    png(a),
+                    png(b)
+                )
+            };
+            assert!(composed(&build, b"base", &layers(1000, 1000)).is_some());
+            assert_eq!(
+                composed(&build, b"base", &layers(MAX_FULL_BYTES + 3, 10)),
+                None
+            );
+            let half = MAX_BUILD_BYTES / 2;
+            assert_eq!(composed(&build, b"base", &layers(half, half)), None);
+            assert_eq!(
+                composed(&build, &vec![0u8; MAX_FULL_BYTES + 1], &layers(10, 10)),
+                None
+            );
+        }
+
+        #[test]
+        fn the_renderer_gets_the_stretched_fills_with_or_without_builds() {
+            let fills = Fills {
+                shown: 2,
+                slides: vec![vec![[0.1, 0.1, 0.5, 0.2]], vec![]],
+            };
+            let plan: serde_json::Value =
+                serde_json::from_str(&Delivery::new(None, None, Some(fills)).plan()).unwrap();
+            assert_eq!(
+                plan,
+                serde_json::json!({ "shown": 2, "slides": [], "stretch": [[[0.1, 0.1, 0.5, 0.2]], []] })
+            );
+            assert_eq!(Delivery::new(None, None, None).plan(), "null");
         }
 
         fn places(home: &str) -> Places {

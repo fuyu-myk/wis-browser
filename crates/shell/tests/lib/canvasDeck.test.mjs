@@ -89,6 +89,46 @@ describe('reading a stored deck', () => {
   })
 })
 
+describe('a slide’s builds', () => {
+  const part = (n, at, from, until) => ({ image: { id: id(n), w: 400, h: 200 }, at, from, ...(until ? { until } : {}) })
+  const built = (build) => readDeck({ slides: [slide(0, { build })] })?.slides[0].build
+
+  test('keep the slide without its parts, each part’s place and its clicks', () => {
+    const build = { steps: 2, base: { id: id(7), w: 2048, h: 1152 }, layers: [part(8, [0.1, 0.1, 0.5, 0.2], 1), part(9, [0, 0, 1, 1], 0, 2)] }
+    assert.deepEqual(built(build), build)
+  })
+
+  test('are dropped whole when a part is out of place or time, so the slide shows complete', () => {
+    const base = { id: id(7), w: 2048, h: 1152 }
+    const good = part(8, [0.1, 0.1, 0.5, 0.2], 1)
+    for (const bad of [
+      part(9, [0.9, 0, 0.5, 1], 1),
+      part(10, [0, 0, 1, 1], 3),
+      part(11, [0, 0, 1, 1], 1, 1),
+      part(12, [0, 0, 1, 1], 1.5),
+      part(13, [0, 0, 1, 1], -1),
+      { at: [0, 0, 1, 1], from: 1 },
+    ]) {
+      assert.equal(built({ steps: 2, base, layers: [good, bad] }), undefined, JSON.stringify(bad))
+    }
+    assert.equal(built({ steps: 2, base: { id: 'x' }, layers: [good] }), undefined)
+    assert.equal(built({ steps: 99, base, layers: [good] }), undefined)
+    assert.equal(built({ steps: 2, base, layers: Array.from({ length: 41 }, () => good) }), undefined)
+    assert.equal(built({ steps: 2, base, layers: [] }), undefined)
+  })
+
+  test('let a part stay until the end of the slide', () => {
+    const base = { id: id(7), w: 2048, h: 1152 }
+    assert.equal(built({ steps: 2, base, layers: [part(8, [0, 0, 1, 1], 0, 2)] }).layers[0].until, 2)
+  })
+
+  test('name their pictures for copies', () => {
+    const build = { steps: 1, base: { id: id(7), w: 2048, h: 1152 }, layers: [part(8, [0.1, 0.1, 0.5, 0.2], 1)] }
+    const card = deckCard('d', { x: 0, y: 0 }, 'Deck', { slides: [slide(0, { build }), slide(1)] })
+    assert.deepEqual(deckImageIds(card), [id(0), id(7), id(8), id(1)])
+  })
+})
+
 describe('a new deck card', () => {
   test('is sized so the first slide shows whole above its notes', () => {
     const card = deckCard('d', { x: 100, y: 100 }, 'Deck', deck(3))
