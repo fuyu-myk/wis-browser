@@ -742,6 +742,8 @@ pub async fn create_tab_webview(
         })?;
 
     crate::chrome::pane_container::wrap(&child);
+    let ground = crate::canvas::page::ground_of(&label_ident);
+    crate::chrome::pane_container::set_ground(&child, ground.bottom, ground.radius);
 
     #[cfg(target_os = "linux")]
     if private {

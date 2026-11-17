@@ -11,7 +11,10 @@
 
 #[cfg(target_os = "macos")]
 mod imp {
-    use objc2::runtime::{AnyObject, Bool};
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    use objc2::runtime::{AnyClass, AnyObject, Bool};
     use objc2::{class, msg_send};
 
     #[repr(C)]
@@ -72,6 +75,28 @@ mod imp {
         }
     }
 
+    /// A `CGColorRef`, typed so its sends can be checked.
+    #[repr(transparent)]
+    #[derive(Clone, Copy)]
+    pub struct CGColor(*const std::ffi::c_void);
+
+    unsafe impl objc2::Encode for CGColor {
+        const ENCODING: objc2::Encoding =
+            objc2::Encoding::Pointer(&objc2::Encoding::Struct("CGColor", &[]));
+    }
+
+    /// `CACornerMask` pairs: the min-Y corner.
+    const MIN_Y_CORNERS: usize = 1 | 2;
+    /// `CACornerMask` pairs: the max-Y corner.
+    const MAX_Y_CORNERS: usize = 4 | 8;
+
+    thread_local! {
+        /// How far each tab's canvas reaches below its pane, and the pane's
+        /// corner radius, by webview, which outlasts its container. Main
+        /// thread only.
+        static GROUNDS: RefCell<HashMap<usize, (f64, f64)>> = RefCell::new(HashMap::new());
+    }
+
     /// The radius last asked for.
     static RADIUS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -100,15 +125,23 @@ mod imp {
     /// A interaction on a container with no content falls through to whatever
     /// is underneath. A hidden tab's container still covers its pane rect, and
     /// a bare `NSView` still answers a hit test, so it would otherwise swallow
-    /// presses meant for the rendered chrome page.
+    /// presses meant for the rendered chrome page. WebKit's fullscreen
+    /// placeholder, standing in for the webview, still takes its click, which
+    /// leaves fullscreen.
     unsafe extern "C" fn hit_test(
         this: &AnyObject,
         _cmd: objc2::runtime::Sel,
         point: NSPoint,
     ) -> *mut AnyObject {
-        let webview = webview_in(this as *const AnyObject as *mut AnyObject);
+        let container = this as *const AnyObject as *mut AnyObject;
+        let webview = webview_in(container);
         if webview.is_null() {
-            return std::ptr::null_mut();
+            let hit: *mut AnyObject = msg_send![super(this, class!(NSView)), hitTest: point];
+            return if hit == container {
+                std::ptr::null_mut()
+            } else {
+                hit
+            };
         }
 
         let hidden: Bool = msg_send![webview, isHidden];
@@ -117,6 +150,98 @@ mod imp {
         }
 
         msg_send![super(this, class!(NSView)), hitTest: point]
+    }
+
+    /// Element fullscreen puts WebKit's placeholder where the webview was, at
+    /// its frame. It is masked back to the pane.
+    unsafe extern "C" fn did_add_subview(
+        this: &AnyObject,
+        _cmd: objc2::runtime::Sel,
+        view: *mut AnyObject,
+    ) {
+        let _: () = msg_send![super(this, class!(NSView)), didAddSubview: view];
+        if !is_placeholder(view) {
+            return;
+        }
+
+        let wk = webview_in(this as *const AnyObject as *mut AnyObject);
+        let ground = GROUNDS
+            .try_with(|grounds| grounds.borrow().get(&(wk as usize)).copied())
+            .ok()
+            .flatten();
+        match ground {
+            Some((bottom, radius)) if shows_canvas(wk) => stop_at_pane(view, bottom, radius),
+            _ => {
+                let layer: *mut AnyObject = msg_send![view, layer];
+                let _: () = msg_send![layer, setMask: std::ptr::null_mut::<AnyObject>()];
+            }
+        }
+    }
+
+    unsafe fn is_placeholder(view: *mut AnyObject) -> bool {
+        let Some(class) = AnyClass::get("WebCoreFullScreenPlaceholderView") else {
+            return false;
+        };
+        let is: Bool = msg_send![view, isKindOfClass: class];
+        is.as_bool()
+    }
+
+    unsafe fn shows_canvas(wk: *mut AnyObject) -> bool {
+        if wk.is_null() {
+            return false;
+        }
+        let url: *mut AnyObject = msg_send![wk, URL];
+        if url.is_null() {
+            return false;
+        }
+        let scheme: *mut AnyObject = msg_send![url, scheme];
+        if scheme.is_null() {
+            return false;
+        }
+        let text: *const std::os::raw::c_char = msg_send![scheme, UTF8String];
+        !text.is_null()
+            && std::ffi::CStr::from_ptr(text).to_bytes() == crate::canvas::page::SCHEME.as_bytes()
+    }
+
+    /// Mask `view` to all but its bottom `bottom` points, rounding the corners
+    /// that leaves like the pane's.
+    unsafe fn stop_at_pane(view: *mut AnyObject, bottom: f64, radius: f64) {
+        let layer: *mut AnyObject = msg_send![view, layer];
+        if layer.is_null() {
+            return;
+        }
+        let mask: *mut AnyObject = msg_send![class!(CALayer), layer];
+        if mask.is_null() {
+            return;
+        }
+
+        let bounds: NSRect = msg_send![view, bounds];
+        let flipped: Bool = msg_send![view, isFlipped];
+        let (y, corners) = if flipped.as_bool() {
+            (bounds.origin.y, MAX_Y_CORNERS)
+        } else {
+            (bounds.origin.y + bottom, MIN_Y_CORNERS)
+        };
+        let height = (bounds.size.height - bottom).max(0.0);
+        let black: *mut AnyObject = msg_send![class!(NSColor), blackColor];
+        let color: CGColor = msg_send![black, CGColor];
+
+        let _: () = msg_send![mask, setFrame: rect(bounds.origin.x, y, bounds.size.width, height)];
+        let _: () = msg_send![mask, setBackgroundColor: color];
+        let _: () = msg_send![mask, setCornerRadius: radius];
+        let _: () = msg_send![mask, setMaskedCorners: corners];
+        let _: () = msg_send![layer, setMask: mask];
+    }
+
+    /// Remember how far `wk`'s canvas reaches below its pane.
+    pub fn set_ground(wk: *mut AnyObject, bottom: f64, radius: f64) {
+        GROUNDS.with_borrow_mut(|grounds| {
+            if bottom > 0.0 {
+                grounds.insert(wk as usize, (bottom, radius));
+            } else {
+                grounds.remove(&(wk as usize));
+            }
+        });
     }
 
     /// An `NSView` subclass, so a container can be told apart from the content
@@ -133,6 +258,10 @@ mod imp {
                     builder.add_method(
                         objc2::sel!(hitTest:),
                         hit_test as unsafe extern "C" fn(_, _, _) -> _,
+                    );
+                    builder.add_method(
+                        objc2::sel!(didAddSubview:),
+                        did_add_subview as unsafe extern "C" fn(_, _, _),
                     );
                 }
                 builder.register();
@@ -384,5 +513,83 @@ pub fn set_corner_radius<R: tauri::Runtime>(
     {
         let _ = (webview, radius);
         false
+    }
+}
+
+/// Record how far `webview`'s canvas reaches below its pane, so WebKit's
+/// fullscreen placeholder stays within the pane.
+pub fn set_ground<R: tauri::Runtime>(
+    webview: &tauri::webview::Webview<R>,
+    bottom: f64,
+    radius: f64,
+) {
+    #[cfg(target_os = "macos")]
+    if let Err(err) = webview.with_webview(move |w| {
+        imp::set_ground(w.inner() as *mut objc2::runtime::AnyObject, bottom, radius);
+    }) {
+        log::warn!("pane ground: {err}");
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    let _ = (webview, bottom, radius);
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::imp::{CGColor, NSPoint, NSRect};
+
+    use objc2::runtime::{AnyClass, AnyObject, Bool};
+    use objc2::{class, sel};
+
+    type Obj = *mut AnyObject;
+
+    #[test]
+    fn every_send_matches_its_method() {
+        let view = class!(NSView);
+        view.verify_sel::<(NSPoint,), Obj>(sel!(hitTest:)).unwrap();
+        view.verify_sel::<(Obj,), ()>(sel!(didAddSubview:)).unwrap();
+        view.verify_sel::<(*const AnyClass,), Bool>(sel!(isKindOfClass:))
+            .unwrap();
+        view.verify_sel::<(), Obj>(sel!(layer)).unwrap();
+        view.verify_sel::<(), NSRect>(sel!(bounds)).unwrap();
+        view.verify_sel::<(), Bool>(sel!(isFlipped)).unwrap();
+
+        let layer = class!(CALayer);
+        layer
+            .metaclass()
+            .verify_sel::<(), Obj>(sel!(layer))
+            .unwrap();
+        layer.verify_sel::<(NSRect,), ()>(sel!(setFrame:)).unwrap();
+        layer
+            .verify_sel::<(CGColor,), ()>(sel!(setBackgroundColor:))
+            .unwrap();
+        layer
+            .verify_sel::<(f64,), ()>(sel!(setCornerRadius:))
+            .unwrap();
+        layer
+            .verify_sel::<(usize,), ()>(sel!(setMaskedCorners:))
+            .unwrap();
+        layer.verify_sel::<(Obj,), ()>(sel!(setMask:)).unwrap();
+
+        let color = class!(NSColor);
+        color
+            .metaclass()
+            .verify_sel::<(), Obj>(sel!(blackColor))
+            .unwrap();
+        color.verify_sel::<(), CGColor>(sel!(CGColor)).unwrap();
+
+        class!(WKWebView).verify_sel::<(), Obj>(sel!(URL)).unwrap();
+        class!(NSURL).verify_sel::<(), Obj>(sel!(scheme)).unwrap();
+        class!(NSString)
+            .verify_sel::<(), *const std::os::raw::c_char>(sel!(UTF8String))
+            .unwrap();
+    }
+
+    #[test]
+    fn webkit_still_names_its_fullscreen_placeholder() {
+        let _ = class!(WKWebView);
+        let placeholder = AnyClass::get("WebCoreFullScreenPlaceholderView")
+            .expect("WebKit's fullscreen placeholder class");
+        assert_eq!(placeholder.superclass().map(|c| c.name()), Some("NSView"));
     }
 }

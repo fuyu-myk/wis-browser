@@ -99,6 +99,7 @@ pub fn set_ground(app: &AppHandle, label: &str, bottom: f64, radius: f64) {
     let Some(webview) = app.get_webview(label) else {
         return;
     };
+    crate::chrome::pane_container::set_ground(&webview, ground.bottom, ground.radius);
     if !changed || !webview.url().is_ok_and(|url| is_canvas_url(&url)) {
         return;
     }
@@ -112,7 +113,7 @@ pub fn set_ground(app: &AppHandle, label: &str, bottom: f64, radius: f64) {
     }
 }
 
-fn ground_of(label: &str) -> Ground {
+pub(crate) fn ground_of(label: &str) -> Ground {
     GROUND
         .lock()
         .expect("canvas ground poisoned")
