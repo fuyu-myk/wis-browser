@@ -1487,7 +1487,9 @@ data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"tex
                 "update_cards",
                 "delete_cards",
                 "connect_cards",
-                "frame_cards"
+                "frame_cards",
+                "read_slides",
+                "edit_slide_notes"
             ]
         );
         let anthropic = chat_body(AiProvider::Anthropic, &req);

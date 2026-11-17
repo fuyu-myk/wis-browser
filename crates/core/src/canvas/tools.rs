@@ -38,7 +38,9 @@ pub fn definitions() -> Vec<Value> {
         ),
         tool(
             "read_cards",
-            "Return the full text of cards: Markdown for notes, the HTML source for HTML cards.",
+            "Return the full text of cards: Markdown for notes, the HTML source for HTML cards, \
+             and for a deck its name and its slides' text and notes, as many slides as fit \
+             (next_slide says where read_slides goes on).",
             json!({
                 "type": "object",
                 "properties": { "ids": ids("Card ids, at most 20.") },
@@ -163,6 +165,48 @@ pub fn definitions() -> Vec<Value> {
                 "required": ["ids", "title"]
             }),
         ),
+        tool(
+            "read_slides",
+            "Read slides of a deck: each slide's number, its text and its notes. A long deck \
+             comes in parts; next_slide says where to go on. A slide without text is a \
+             picture Wis cannot read.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "The deck card." },
+                    "from": { "type": "integer", "description": "The first slide, counting from 1." },
+                    "to": { "type": "integer", "description": "The last slide; the end of the deck if left out." }
+                },
+                "required": ["id"]
+            }),
+        ),
+        tool(
+            "edit_slide_notes",
+            "Write into the notes of a deck's slides, which hold Markdown. For each slide, \
+             notes replaces the notes (empty clears them), quote adds words copied exactly from \
+             the slide's text as a Markdown quote, and add appends Markdown, in that order. A \
+             quote the slide does not say is refused. The slides themselves cannot change.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "The deck card." },
+                    "slides": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "slide": { "type": "integer", "description": "The slide's number, counting from 1." },
+                                "notes": { "type": "string", "description": "New notes in place of the old." },
+                                "quote": { "type": "string", "description": "Words from the slide's text." },
+                                "add": { "type": "string", "description": "Markdown to add after the notes." }
+                            },
+                            "required": ["slide"]
+                        }
+                    }
+                },
+                "required": ["id", "slides"]
+            }),
+        ),
     ]
 }
 
@@ -200,5 +244,20 @@ mod tests {
         assert_eq!(link["label"]["type"], "string");
         assert_eq!(link["heads"]["enum"], json!(["end", "both", "none"]));
         assert_eq!(link["shape"]["enum"], json!(["curved", "straight"]));
+    }
+
+    #[test]
+    fn slides_are_read_and_their_notes_written_by_deck_and_number() {
+        let tools = definitions();
+        let read = &tool(&tools, "read_slides")["function"]["parameters"];
+        assert_eq!(read["required"], json!(["id"]));
+        assert_eq!(read["properties"]["from"]["type"], "integer");
+        let edit = &tool(&tools, "edit_slide_notes")["function"]["parameters"];
+        assert_eq!(edit["required"], json!(["id", "slides"]));
+        let slide = &edit["properties"]["slides"]["items"];
+        assert_eq!(slide["required"], json!(["slide"]));
+        for field in ["quote", "add", "notes"] {
+            assert_eq!(slide["properties"][field]["type"], "string", "{field}");
+        }
     }
 }
