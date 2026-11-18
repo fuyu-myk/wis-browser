@@ -3,7 +3,7 @@ import { memo, useCallback, useContext, useEffect, useRef, useState, type Keyboa
 import { AiMarkdown } from '@/features/ai/components/AiMarkdown'
 import { type CanvasCard, type CardImage } from '@/features/canvas/lib/canvas'
 import { titleOf } from '@/features/canvas/lib/canvasAgent'
-import { shownSlide } from '@/features/canvas/lib/canvasDeck'
+import { DeckUnit, shownSlide } from '@/features/canvas/lib/canvasDeck'
 import { addQuote } from '@/features/canvas/lib/deckQuote'
 import { imageSrc } from '@/features/canvas/lib/canvasImages'
 import type { Next } from '@/features/canvas/lib/canvasMindMap'
@@ -186,7 +186,7 @@ export const Card = memo(function Card({ card, selected, alone, editing, live, p
             editing ? (
               <CardEditor
                 text={`${deck.slides[at].notes ?? ''}${quoted ? '\n\n' : ''}`}
-                label="Slide notes"
+                label={`${DeckUnit(deck)} notes`}
                 onDone={(text) => handlers.notes(id, at, () => text)}
               />
             ) : undefined

@@ -1,11 +1,21 @@
 /**
- * Deck cards: a PDF or PowerPoint file opened as slides. Rust draws the pages and keeps their
+ * Deck cards: a PDF, PowerPoint or Word file opened as pages. Rust draws the pages and keeps their
  * pictures; the card holds their ids, each slide's text and notes, and which
  * slide it shows. Flipping is not an undo step; notes are.
  */
 
 import { MAX_CARD_HEIGHT, MAX_IMAGE_NAME, updateCard, type CanvasCard, type CanvasDoc } from '@/features/canvas/lib/canvas'
-import { capNotes, DECK_WIDTH, deckHeight, MIN_DECK_HEIGHT, readDeck, slideWidth, type CardDeck, type DeckSlide } from '@/features/canvas/lib/cardDeck'
+import {
+  capNotes,
+  DECK_WIDTH,
+  deckHeight,
+  MIN_DECK_HEIGHT,
+  readDeck,
+  slideWidth,
+  type CardDeck,
+  type DeckKind,
+  type DeckSlide,
+} from '@/features/canvas/lib/cardDeck'
 import type { Way } from '@/features/canvas/lib/canvasMindMap'
 
 export * from '@/features/canvas/lib/cardDeck'
@@ -15,14 +25,16 @@ export const SLIDE_PREVIEW_SIDE = 400
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n))
 
-export type DeckKind = 'pdf' | 'pptx'
-
 const PPTX = 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+const DOC = 'application/msword'
 
 /** The kind of deck a file opens as, if any. */
 export function deckKind(file: { type: string; name: string }): DeckKind | null {
   if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) return 'pdf'
   if (file.type === PPTX || /\.pptx$/i.test(file.name)) return 'pptx'
+  if (file.type === DOCX || /\.docx$/i.test(file.name)) return 'docx'
+  if (file.type === DOC || /\.doc$/i.test(file.name)) return 'doc'
   return null
 }
 
@@ -33,7 +45,7 @@ export function deckName(file: string): string {
   return name === '' ? 'Deck' : Array.from(name).slice(0, MAX_IMAGE_NAME).join('')
 }
 
-const UNREADABLE = 'Wis could not open that file as slides.'
+const UNREADABLE = 'Wis could not open that file.'
 
 export interface OpenedDeck {
   deck: CardDeck

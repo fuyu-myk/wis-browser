@@ -56,7 +56,11 @@ export function useImageInput(
     pick(at: Point) {
       const input = document.createElement('input')
       input.type = 'file'
-      input.accept = 'image/*,application/pdf,.pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation,.pptx'
+      input.accept = [
+        'image/*,application/pdf,.pdf',
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation,.pptx',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document,.docx,application/msword,.doc',
+      ].join(',')
       input.multiple = true
       picker.current = input
       input.addEventListener('change', () => latest.current.onImages([...(input.files ?? [])], at), { once: true })

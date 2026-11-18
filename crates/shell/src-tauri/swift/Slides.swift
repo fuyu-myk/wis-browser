@@ -4,6 +4,9 @@
 // and reports where its lines of text sit. Each slide goes to Rust through
 // the sink as two JPEGs and the lines as JSON. A slide with builds also
 // goes as a JPEG without its animated parts and each part as a PNG alone.
+//
+// A Word file goes the same way behind `--wis-render-document`, laid out in
+// pages first.
 
 import AppKit
 import Foundation
@@ -20,6 +23,8 @@ public typealias WisSlideSink = @convention(c) (
 ) -> Bool
 
 private let fullSide: CGFloat = 2048
+/// Two hundred inches in points.
+private let maxSide: CGFloat = 14400
 private let smallSide: CGFloat = 400
 
 /// Stand-in fonts for when the original is not available.
@@ -62,10 +67,28 @@ public func wisSlidesRender(
     let work = URL(fileURLWithPath: String(cString: work), isDirectory: true)
     let builds = builds.map { String(cString: $0) }
     let out = Sink(call: sink, context: context)
+    return waited { await render(file, work, max, builds, out) }
+}
+
+/// A Word file's pages, of the `width` and `height` in points its first
+/// section gives when Rust read them from the file, else 0.
+@_cdecl("wis_document_render")
+public func wisDocumentRender(
+    _ file: UnsafePointer<CChar>, _ work: UnsafePointer<CChar>, _ max: Int,
+    _ width: Double, _ height: Double, _ sink: WisSlideSink, _ context: UnsafeMutableRawPointer?
+) -> Int32 {
+    let file = URL(fileURLWithPath: String(cString: file))
+    let work = URL(fileURLWithPath: String(cString: work), isDirectory: true)
+    let out = Sink(call: sink, context: context)
+    return waited { await renderDocument(file, work, max, (width, height), out) }
+}
+
+/// Runs `job` on the main actor, turning the run loop until it is done.
+private func waited(_ job: @escaping @MainActor @Sendable () async -> Int32) -> Int32 {
     let done = Done()
     MainActor.assumeIsolated {
         NSApplication.shared.setActivationPolicy(.prohibited)
-        Task { @MainActor in done.code = await render(file, work, max, builds, out) }
+        Task { @MainActor in done.code = await job() }
     }
     while done.code == nil {
         autoreleasepool { _ = RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05)) }
@@ -96,26 +119,45 @@ private func render(_ file: URL, _ work: URL, _ max: Int, _ builds: String?, _ s
             layered = await view.layered(slide, targets, size: (pictures.width, pictures.height), until: buildsUntil)
             partsLeft -= layered?.count ?? 0
         }
-        let lines = (try? JSONSerialization.data(withJSONObject: slide.lines)) ?? Data("[]".utf8)
-        let more = pictures.full.withUnsafeBytes { full in
-            pictures.small.withUnsafeBytes { small in
-                (layered?.base ?? Data()).withUnsafeBytes { base in
-                    withOptionalCString(layered?.layers) { layers in
-                        (String(decoding: lines, as: UTF8.self)).withCString { text in
-                            sink.call(
-                                sink.context, at, slides.count, pictures.width, pictures.height,
-                                full.bindMemory(to: UInt8.self).baseAddress, full.count,
-                                small.bindMemory(to: UInt8.self).baseAddress, small.count, text,
-                                base.isEmpty ? nil : base.bindMemory(to: UInt8.self).baseAddress, base.count, layers)
-                        }
+        if !send(sink, at, slides.count, pictures, slide.lines, layered) { break }
+    }
+    view.close()
+    return 0
+}
+
+/// 0 when every page went to the sink (or it stopped them), 1 when Quick
+/// Look made nothing of the file, 2 when the web view failed.
+@MainActor
+private func renderDocument(_ file: URL, _ work: URL, _ max: Int, _ size: (Double, Double), _ sink: Sink) async -> Int32 {
+    guard let page = quickLook(file, work) else { return 1 }
+    guard let view = await Renderer.made(work), await view.load(page) else { return 2 }
+    guard let laid = await view.paginated(size, max: max), !laid.pages.isEmpty else { return 2 }
+    for (at, page) in laid.pages.enumerated() {
+        guard let pictures = await view.picture(page, show: PageScripts.showPage) else { return 2 }
+        if !send(sink, at, laid.count, pictures, page.lines, nil) { break }
+    }
+    view.close()
+    return 0
+}
+
+/// Hands one slide or page to Rust; `false` when it wants no more.
+private func send(_ sink: Sink, _ at: Int, _ count: Int, _ pictures: Pictures, _ lines: [[Any]], _ layered: Layered?) -> Bool {
+    let lines = (try? JSONSerialization.data(withJSONObject: lines)) ?? Data("[]".utf8)
+    return pictures.full.withUnsafeBytes { full in
+        pictures.small.withUnsafeBytes { small in
+            (layered?.base ?? Data()).withUnsafeBytes { base in
+                withOptionalCString(layered?.layers) { layers in
+                    (String(decoding: lines, as: UTF8.self)).withCString { text in
+                        sink.call(
+                            sink.context, at, count, pictures.width, pictures.height,
+                            full.bindMemory(to: UInt8.self).baseAddress, full.count,
+                            small.bindMemory(to: UInt8.self).baseAddress, small.count, text,
+                            base.isEmpty ? nil : base.bindMemory(to: UInt8.self).baseAddress, base.count, layers)
                     }
                 }
             }
         }
-        if !more { break }
     }
-    view.close()
-    return 0
 }
 
 private func withOptionalCString<T>(_ text: String?, _ body: (UnsafePointer<CChar>?) -> T) -> T {
@@ -293,21 +335,39 @@ final class Renderer {
     func measured() async -> [Measured]? {
         guard let text = try? await web.callAsyncJavaScript(PageScripts.measure, contentWorld: .defaultClient) as? String,
               let slides = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [[String: Any]] else { return nil }
-        let measured = slides.compactMap { slide -> Measured? in
-            guard let index = slide["index"] as? Int, let w = slide["w"] as? Double, let h = slide["h"] as? Double,
-                  w >= 1, h >= 1 else { return nil }
-            return Measured(index: index, width: w, height: h, lines: slide["lines"] as? [[Any]] ?? [])
-        }
+        return fitted(slides.compactMap(measuredOf))
+    }
+
+    /// A Word document laid out in pages: how many there are, and the first
+    /// `max` of them.
+    func paginated(_ size: (Double, Double), max: Int) async -> (count: Int, pages: [Measured])? {
+        let arguments: [String: Any] = ["pageWidth": size.0, "height": size.1, "max": max]
+        guard let text = try? await web.callAsyncJavaScript(PageScripts.pages, arguments: arguments, contentWorld: .defaultClient) as? String,
+              let laid = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+              let count = laid["count"] as? Int, let pages = laid["pages"] as? [[String: Any]] else { return nil }
+        return (count: count, pages: fitted(pages.compactMap(measuredOf)))
+    }
+
+    private func measuredOf(_ slide: [String: Any]) -> Measured? {
+        guard let index = slide["index"] as? Int, let w = slide["w"] as? Double, let h = slide["h"] as? Double,
+              w >= 1, h >= 1 else { return nil }
+        return Measured(index: index, width: w, height: h, lines: slide["lines"] as? [[Any]] ?? [])
+    }
+
+    /// Sizes the window to the largest of `measured`, which it gives back;
+    /// none when one is too large to draw.
+    private func fitted(_ measured: [Measured]) -> [Measured] {
         let wide = measured.map(\.width).max() ?? 1000
         let tall = measured.map(\.height).max() ?? 800
+        guard wide <= maxSide, tall <= maxSide else { return [] }
         let size = NSSize(width: wide + 40, height: tall + 40)
         window.setContentSize(size)
         web.frame = NSRect(origin: .zero, size: size)
         return measured
     }
 
-    func picture(_ slide: Measured) async -> Pictures? {
-        guard let box = try? await web.callAsyncJavaScript(PageScripts.show, arguments: ["at": slide.index], contentWorld: .defaultClient) as? [Double],
+    func picture(_ slide: Measured, show: String = PageScripts.show) async -> Pictures? {
+        guard let box = try? await web.callAsyncJavaScript(show, arguments: ["at": slide.index], contentWorld: .defaultClient) as? [Double],
               box.count == 4 else { return nil }
         try? await Task.sleep(nanoseconds: 60_000_000)
         let scale = fullSide / max(slide.width, slide.height)

@@ -76,6 +76,31 @@ fn requests_name_their_kind_and_lend_their_file() {
 }
 
 #[test]
+fn word_files_are_named_by_kind_and_told_by_their_first_bytes() {
+    for (kind, named) in [("docx", DeckKind::Docx), ("doc", DeckKind::Doc)] {
+        let text = format!(r#"{{"id":4,"op":"openDeck","kind":"{kind}","data":""}}"#);
+        assert_eq!(serde_json::from_str::<Envelope>(&text).unwrap().kind, named);
+    }
+    assert!(fits(DeckKind::Docx, b"PK\x03\x04 the rest"));
+    assert!(!fits(DeckKind::Docx, b"%PDF-1.7"));
+    assert!(fits(
+        DeckKind::Doc,
+        b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1 the rest"
+    ));
+    assert!(!fits(DeckKind::Doc, b"PK\x03\x04"));
+    assert!(!fits(DeckKind::Doc, b"\xD0\xCF"));
+}
+
+#[test]
+fn a_deck_keeps_text_only_up_to_its_budget() {
+    let line = |n: usize| (0.0, 0.0, 1.0, 0.1, "x".repeat(n));
+    let mut left = 10;
+    assert_eq!(within(vec![line(4), line(4), line(4)], &mut left).len(), 2);
+    assert_eq!(left, 0, "a line that does not fit ends the deck's text");
+    assert!(within(vec![line(1)], &mut left).is_empty());
+}
+
+#[test]
 fn a_jpeg_says_its_size_in_its_frame_header() {
     assert_eq!(jpeg_size(&sized(2048, 1152)), Some((2048, 1152)));
     let mut progressive = sized(400, 225);

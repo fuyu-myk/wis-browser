@@ -11,6 +11,7 @@ import {
   deckImageIds,
   deckKind,
   deckStep,
+  deckUnit,
   flipDeck,
   isDeckFile,
   MAX_NOTES,
@@ -294,6 +295,28 @@ describe('deck pictures', () => {
     assert.equal(deckKind({ type: pptx, name: 'talk' }), 'pptx')
     assert.equal(deckKind({ type: '', name: 'Talk.pptx' }), 'pptx')
     assert.equal(deckKind({ type: 'application/pdf', name: 'a.pdf' }), 'pdf')
+  })
+
+  test('remember what kind of file they came from, and call its parts pages or slides', () => {
+    for (const kind of ['pdf', 'pptx', 'docx', 'doc']) {
+      assert.equal(readDeck({ ...deck(1), kind })?.kind, kind)
+    }
+    assert.equal(readDeck({ ...deck(1), kind: 'exe' })?.kind, undefined)
+    assert.equal(deckUnit({ kind: 'pptx' }), 'slide')
+    assert.equal(deckUnit({ kind: 'pdf' }), 'page')
+    assert.equal(deckUnit({ kind: 'docx' }), 'page')
+    assert.equal(deckUnit({ kind: 'doc' }), 'page')
+    assert.equal(deckUnit({}), 'slide', 'a deck from before kinds were kept')
+  })
+
+  test('come from Word files, new and old', () => {
+    const docx = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    assert.equal(deckKind({ type: docx, name: 'notes' }), 'docx')
+    assert.equal(deckKind({ type: '', name: 'Notes.DOCX' }), 'docx')
+    assert.equal(deckKind({ type: 'application/msword', name: 'notes' }), 'doc')
+    assert.equal(deckKind({ type: '', name: 'old notes.doc' }), 'doc')
+    assert.equal(isDeckFile({ type: '', name: 'notes.docm' }), false)
+    assert.equal(isDeckFile({ type: 'text/plain', name: 'a.txt' }), false)
   })
 })
 

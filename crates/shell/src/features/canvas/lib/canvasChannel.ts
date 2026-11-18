@@ -72,7 +72,7 @@ export interface CanvasChannel {
   saveAgentLog: (canvas: string, log: string | null) => Promise<null>
   /** Stores an image, and its preview when given, both as base64; resolves to its id. */
   putImage: (data: string, preview?: string) => Promise<string>
-  /** Opens a PDF or PowerPoint file, given as base64, as slides whose pictures Rust keeps. */
+  /** Opens a PDF, PowerPoint or Word file, given as base64, as slides whose pictures Rust keeps. */
   openDeck: (kind: DeckKind, data: string) => Promise<unknown>
   /** The images a copy holds, which a paste in another workspace may take. */
   offerImages: (ids: string[]) => Promise<null>

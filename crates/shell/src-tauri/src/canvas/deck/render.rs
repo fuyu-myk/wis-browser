@@ -12,9 +12,17 @@ pub(super) const CHILD_FLAG: &str = "--wis-render-pages";
 const FULL_SIDE: f64 = super::FULL_SIDE as f64;
 #[cfg(any(target_os = "macos", test))]
 const SMALL_SIDE: f64 = super::SMALL_SIDE as f64;
-const MAX_LINES: usize = 60;
+const MAX_LINES: usize = 100;
 const MAX_LINE_CHARS: usize = 240;
-const MAX_SLIDE_CHARS: usize = 2000;
+const MIN_SLIDE_CHARS: usize = 2000;
+pub(super) const MAX_SLIDE_CHARS: usize = 6000;
+/// 120 slides of 2000 characters each.
+pub(super) const MAX_DECK_TEXT: usize = 240_000;
+
+/// Characters each slide keeps in a file of `slides`.
+pub(super) fn slide_chars(slides: usize) -> usize {
+    (MAX_DECK_TEXT / slides.clamp(1, super::MAX_SLIDES)).clamp(MIN_SLIDE_CHARS, MAX_SLIDE_CHARS)
+}
 
 /// What the renderer writes, one per line.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -85,8 +93,12 @@ fn tidy(text: &str) -> String {
         .join(" ")
 }
 
-/// The page's lines worth keeping: tidied, in order, within the caps.
-pub(super) fn keep_lines(raw: impl IntoIterator<Item = ([f64; 4], String)>) -> Vec<Line> {
+/// The page's lines worth keeping: tidied, in order, within the caps and
+/// `chars` characters in all.
+pub(super) fn keep_lines(
+    raw: impl IntoIterator<Item = ([f64; 4], String)>,
+    chars: usize,
+) -> Vec<Line> {
     let inside = |v: f64| {
         if v.is_finite() {
             round3(v.clamp(0.0, 1.0))
@@ -97,7 +109,7 @@ pub(super) fn keep_lines(raw: impl IntoIterator<Item = ([f64; 4], String)>) -> V
     let mut kept = Vec::new();
     let mut used = 0;
     for ([x, y, w, h], text) in raw {
-        let room = MAX_LINE_CHARS.min(MAX_SLIDE_CHARS - used);
+        let room = MAX_LINE_CHARS.min(chars.min(MAX_SLIDE_CHARS).saturating_sub(used));
         if kept.len() == MAX_LINES || room == 0 {
             break;
         }
@@ -164,7 +176,9 @@ mod native {
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
 
-    use super::{keep_lines, pixels, place, Emitted, Rect, FULL_SIDE, MAX_LINES, SMALL_SIDE};
+    use super::{
+        keep_lines, pixels, place, slide_chars, Emitted, Rect, FULL_SIDE, MAX_LINES, SMALL_SIDE,
+    };
     use crate::canvas::deck::{Line, MAX_SLIDES};
     use crate::canvas::document_text::string;
 
@@ -307,7 +321,7 @@ mod native {
                 let total: usize = msg_send![doc, pageCount];
                 let mut skipped = 0;
                 for at in 0..total.min(MAX_SLIDES) {
-                    let Some(page) = autoreleasepool(|_| slide(doc, at)) else {
+                    let Some(page) = autoreleasepool(|_| slide(doc, at, slide_chars(total))) else {
                         skipped += 1;
                         continue;
                     };
@@ -325,7 +339,7 @@ mod native {
 
     /// # Safety
     /// `doc` is a live, unlocked `PDFDocument`.
-    unsafe fn slide(doc: *mut AnyObject, at: usize) -> Option<Emitted> {
+    unsafe fn slide(doc: *mut AnyObject, at: usize, chars: usize) -> Option<Emitted> {
         let page: *mut AnyObject = msg_send![doc, pageAtIndex: at];
         if page.is_null() {
             return None;
@@ -364,7 +378,7 @@ mod native {
             h: ph,
             full: encode(&full),
             small: encode(&small),
-            lines: lines(page, bounds, rotation as i64),
+            lines: lines(page, bounds, rotation as i64, chars),
             notes: None,
             build: None,
             transition: None,
@@ -464,7 +478,12 @@ mod native {
 
     /// # Safety
     /// `page` is a live `PDFPage` and `bounds` its crop box.
-    unsafe fn lines(page: *mut AnyObject, bounds: CGRect, rotation: i64) -> Vec<Line> {
+    unsafe fn lines(
+        page: *mut AnyObject,
+        bounds: CGRect,
+        rotation: i64,
+        chars: usize,
+    ) -> Vec<Line> {
         let selection: *mut AnyObject = msg_send![page, selectionForRect: bounds];
         if selection.is_null() {
             return Vec::new();
@@ -477,14 +496,17 @@ mod native {
 
         let count: usize = msg_send![split, count];
         let shown = Rect::from(bounds);
-        keep_lines((0..count).take(MAX_LINES * 4).map(|i| {
-            let line: *mut AnyObject = msg_send![split, objectAtIndex: i];
-            let at: CGRect = msg_send![line, boundsForPage: page];
-            (
-                place(Rect::from(at), shown, rotation),
-                string(msg_send![line, string]),
-            )
-        }))
+        keep_lines(
+            (0..count).take(MAX_LINES * 4).map(|i| {
+                let line: *mut AnyObject = msg_send![split, objectAtIndex: i];
+                let at: CGRect = msg_send![line, boundsForPage: page];
+                (
+                    place(Rect::from(at), shown, rotation),
+                    string(msg_send![line, string]),
+                )
+            }),
+            chars,
+        )
     }
 
     #[cfg(test)]
@@ -625,30 +647,58 @@ mod tests {
     #[test]
     fn lines_are_tidied_and_capped() {
         let at = [0.1, 0.2, 0.3, 0.04];
-        let kept = keep_lines([
-            (at, "  Hello\u{0}   world\n".to_string()),
-            (at, "   ".to_string()),
-            (at, "x".repeat(MAX_LINE_CHARS + 50)),
-        ]);
+        let kept = keep_lines(
+            [
+                (at, "  Hello\u{0}   world\n".to_string()),
+                (at, "   ".to_string()),
+                (at, "x".repeat(MAX_LINE_CHARS + 50)),
+            ],
+            MAX_SLIDE_CHARS,
+        );
         assert_eq!(kept.len(), 2);
         assert_eq!(kept[0], (0.1, 0.2, 0.3, 0.04, "Hello world".to_string()));
         assert_eq!(kept[1].4.chars().count(), MAX_LINE_CHARS);
 
-        let many = keep_lines((0..MAX_LINES + 10).map(|i| (at, format!("line {i}"))));
+        let many = keep_lines(
+            (0..MAX_LINES + 10).map(|i| (at, format!("line {i}"))),
+            MAX_SLIDE_CHARS,
+        );
         assert_eq!(many.len(), MAX_LINES);
 
         let long = "y".repeat(MAX_LINE_CHARS);
-        let full = keep_lines((0..20).map(|_| (at, long.clone())));
+        let lines = || (0..MAX_SLIDE_CHARS / MAX_LINE_CHARS + 5).map(|_| (at, long.clone()));
+        let full = keep_lines(lines(), MAX_SLIDE_CHARS);
         let chars: usize = full.iter().map(|l| l.4.chars().count()).sum();
         assert!(chars <= MAX_SLIDE_CHARS);
         assert_eq!(full.len(), MAX_SLIDE_CHARS.div_ceil(MAX_LINE_CHARS));
+        let shared = keep_lines(lines(), 2000);
+        let chars: usize = shared.iter().map(|l| l.4.chars().count()).sum();
+        assert_eq!(chars, 2000);
+        assert_eq!(keep_lines(lines(), 100_000).len(), full.len());
+    }
+
+    #[test]
+    fn each_slide_keeps_an_even_share_of_the_deck_s_text() {
+        assert_eq!(slide_chars(0), MAX_SLIDE_CHARS);
+        assert_eq!(slide_chars(1), MAX_SLIDE_CHARS);
+        assert_eq!(slide_chars(40), MAX_SLIDE_CHARS);
+        assert_eq!(slide_chars(60), 4000);
+        assert_eq!(slide_chars(120), 2000);
+        assert_eq!(slide_chars(5000), 2000);
+        assert!(slide_chars(120) * 120 <= MAX_DECK_TEXT);
     }
 
     #[test]
     fn positions_keep_three_decimals_inside_the_page() {
-        let kept = keep_lines([([0.123_456, -0.2, 1.4, 0.05], "a".to_string())]);
+        let kept = keep_lines(
+            [([0.123_456, -0.2, 1.4, 0.05], "a".to_string())],
+            MAX_SLIDE_CHARS,
+        );
         assert_eq!(kept[0], (0.123, 0.0, 1.0, 0.05, "a".to_string()));
-        let odd = keep_lines([([f64::NAN, f64::INFINITY, 0.5, 0.5], "b".to_string())]);
+        let odd = keep_lines(
+            [([f64::NAN, f64::INFINITY, 0.5, 0.5], "b".to_string())],
+            MAX_SLIDE_CHARS,
+        );
         assert_eq!(odd[0], (0.0, 0.0, 0.5, 0.5, "b".to_string()));
     }
 

@@ -1,7 +1,8 @@
 //! The PowerPoint renderer: this binary started with `--wis-render-slides
 //! <folder>` reads a .pptx from stdin into that folder, takes its speaker
 //! notes, and has the Swift renderer (`swift/Slides.swift`) draw each slide
-//! through Quick Look and an offscreen web view.
+//! through Quick Look and an offscreen web view. Started with
+//! `--wis-render-document <folder>`, it draws the pages of a Word file.
 //!
 //! Lines go out as `render.rs`'s do. It cannot be confined like the PDF
 //! renderer, since Quick Look and WebKit work through services, and the
@@ -12,29 +13,32 @@
 use super::{MAX_BYTES, MAX_SLIDES, TIME_LIMIT};
 
 pub(super) const CHILD_FLAG: &str = "--wis-render-slides";
+pub(super) const DOCUMENT_FLAG: &str = "--wis-render-document";
 
-/// Runs this process as the PowerPoint renderer when it was started as one,
-/// and never returns then.
+/// Runs this process as the PowerPoint or Word renderer when it was started
+/// as one, and never returns then.
 pub fn serve_child() {
     let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() != Some(std::ffi::OsStr::new(CHILD_FLAG)) {
-        return;
-    }
+    let document = match args.next() {
+        Some(flag) if flag == CHILD_FLAG => false,
+        Some(flag) if flag == DOCUMENT_FLAG => true,
+        _ => return,
+    };
     let code = match args.next() {
-        Some(folder) => child(std::path::Path::new(&folder)),
+        Some(folder) => child(std::path::Path::new(&folder), document),
         None => 2,
     };
     std::process::exit(code);
 }
 
 #[cfg(not(target_os = "macos"))]
-fn child(_folder: &std::path::Path) -> i32 {
+fn child(_folder: &std::path::Path, _document: bool) -> i32 {
     let _ = (MAX_BYTES, MAX_SLIDES, TIME_LIMIT);
     2
 }
 
 #[cfg(target_os = "macos")]
-fn child(folder: &std::path::Path) -> i32 {
+fn child(folder: &std::path::Path, document: bool) -> i32 {
     use std::io::{Read, Write};
 
     use crate::canvas::document_text::{close_inherited, limit_cpu};
@@ -51,24 +55,20 @@ fn child(folder: &std::path::Path) -> i32 {
         return 2;
     }
 
-    let file = folder.join("deck.pptx");
-    if std::fs::write(&file, &bytes).is_err() || !native::confine(folder) {
+    let file = folder.join(native::file_name(document, &bytes));
+    if std::fs::write(&file, &bytes).is_err() || !super::confine::confine(folder) {
         return 3;
     }
 
-    let notes = super::notes::speaker_notes(&bytes);
-    let builds = super::builds::slide_builds(&bytes);
-    let fills = super::fills::stretched_fills(&bytes);
-    let diagrams = super::diagrams::slide_diagrams(&bytes);
-    let page = folder.join("page");
-    let made = std::fs::create_dir(&page).is_ok();
-    let mut put =
-        |name: &str, picture: &[u8]| made && std::fs::write(page.join(name), picture).is_ok();
-    let drawn = super::drawn::slide_shapes(&bytes, &mut put);
-    drop(bytes);
-
-    let mut delivery = native::Delivery::new(notes, builds, fills, diagrams, drawn);
-    let rendered = native::render(&file, folder, MAX_SLIDES, &mut delivery);
+    let (delivery, rendered) = if document {
+        let size = super::word::page_size(&bytes);
+        drop(bytes);
+        let mut delivery = native::Delivery::new(None, None, None, None, None);
+        let rendered = native::render_document(&file, folder, MAX_SLIDES, size, &mut delivery);
+        (delivery, rendered)
+    } else {
+        slides(&file, folder, bytes)
+    };
     let ended = match rendered {
         Some(0) => super::render::Emitted::End {
             total: delivery.total(),
@@ -81,6 +81,30 @@ fn child(folder: &std::path::Path) -> i32 {
         && out.flush().is_ok();
 
     i32::from(!sent || delivery.failed())
+}
+
+/// Draws a PowerPoint file's slides, including notes, builds,
+/// stretched fills, diagrams and shapes.
+#[cfg(target_os = "macos")]
+fn slides(
+    file: &std::path::Path,
+    folder: &std::path::Path,
+    bytes: Vec<u8>,
+) -> (native::Delivery, Option<i32>) {
+    let notes = super::notes::speaker_notes(&bytes);
+    let builds = super::builds::slide_builds(&bytes);
+    let fills = super::fills::stretched_fills(&bytes);
+    let diagrams = super::diagrams::slide_diagrams(&bytes);
+    let page = folder.join("page");
+    let made = std::fs::create_dir(&page).is_ok();
+    let mut put =
+        |name: &str, picture: &[u8]| made && std::fs::write(page.join(name), picture).is_ok();
+    let drawn = super::drawn::slide_shapes(&bytes, &mut put);
+    drop(bytes);
+
+    let mut delivery = native::Delivery::new(notes, builds, fills, diagrams, drawn);
+    let rendered = native::render(file, folder, MAX_SLIDES, &mut delivery);
+    (delivery, rendered)
 }
 
 #[cfg(target_os = "macos")]
@@ -98,7 +122,7 @@ mod native {
     use super::super::fills::Fills;
     use super::super::layers::{PageBuild, PageLayer};
     use super::super::notes::Notes;
-    use super::super::render::{keep_lines, Emitted};
+    use super::super::render::{keep_lines, slide_chars, Emitted};
 
     type Sink = extern "C" fn(
         *mut c_void,
@@ -125,137 +149,15 @@ mod native {
             sink: Sink,
             context: *mut c_void,
         ) -> i32;
-        fn sandbox_init(profile: *const c_char, flags: u64, errorbuf: *mut *mut c_char) -> i32;
-        fn sandbox_free_error(errorbuf: *mut c_char);
-    }
-
-    /// The services Quick Look and WebKit never need from this process.
-    /// (WebKit fails to load a page without `com.apple.nsurlsessiond`.)
-    const SHUT_SERVICES: &[&str] = &[
-        "com.apple.SecurityServer",
-        "com.apple.securityd.xpc",
-        "com.apple.pasteboard.1",
-        "com.apple.coreservices.appleevents",
-        "com.apple.coreservices.launchservicesd",
-        "com.apple.tccd",
-        "com.apple.tccd.system",
-    ];
-
-    /// The places the profile names, each a real path.
-    pub struct Places {
-        pub home: String,
-        /// This app's bundle, or the folder of a binary run outside one.
-        pub app: String,
-        pub work: String,
-        pub temp: String,
-        pub cache: String,
-    }
-
-    fn real(path: &Path) -> Option<String> {
-        let real = std::fs::canonicalize(path).ok()?;
-        real.to_str().map(str::to_owned)
-    }
-
-    /// The home folder, from the password database since the environment
-    /// was cleared.
-    fn home() -> Option<String> {
-        // SAFETY: getpwuid's record is read and copied at once, before any
-        // other call could reuse it; this process has one thread here.
-        let dir = unsafe {
-            let entry = libc::getpwuid(libc::getuid());
-            if entry.is_null() || (*entry).pw_dir.is_null() {
-                return None;
-            }
-            CStr::from_ptr((*entry).pw_dir).to_str().ok()?.to_owned()
-        };
-        real(Path::new(&dir))
-    }
-
-    /// The per-user folder `name` names (`_CS_DARWIN_USER_TEMP_DIR` and the like).
-    fn darwin_dir(name: libc::c_int) -> Option<String> {
-        let mut buf = vec![0u8; libc::PATH_MAX as usize];
-        // SAFETY: confstr writes at most `buf.len()` bytes, NUL-terminated.
-        let length = unsafe { libc::confstr(name, buf.as_mut_ptr().cast(), buf.len()) };
-        if length == 0 || length > buf.len() {
-            return None;
-        }
-        let dir = CStr::from_bytes_until_nul(&buf).ok()?.to_str().ok()?;
-        real(Path::new(dir))
-    }
-
-    /// This app's bundle (the `.app` folder), else the folder its binary is in.
-    fn app() -> Option<String> {
-        let exe = std::fs::canonicalize(std::env::current_exe().ok()?).ok()?;
-        let bundle = exe
-            .ancestors()
-            .find(|dir| dir.extension().is_some_and(|ext| ext == "app"));
-        real(bundle.or_else(|| exe.parent())?)
-    }
-
-    pub fn places(work: &Path) -> Option<Places> {
-        Some(Places {
-            home: home()?,
-            app: app()?,
-            work: real(work)?,
-            temp: darwin_dir(libc::_CS_DARWIN_USER_TEMP_DIR)?,
-            cache: darwin_dir(libc::_CS_DARWIN_USER_CACHE_DIR)?,
-        })
-    }
-
-    /// The profile: everything allowed but the network, starting programs,
-    /// the shut services, writing outside the working, temporary and cache
-    /// folders, and the home folder, bar its fonts, this app and the working
-    /// folder.
-    ///
-    /// Later rules win over earlier ones. WebKit's network process and
-    /// Quick Look's own are services this profile does not reach.
-    pub fn profile(places: &Places) -> Option<String> {
-        let Places {
-            home,
-            app,
-            work,
-            temp,
-            cache,
-        } = places;
-        if [home, app, work, temp, cache]
-            .iter()
-            .any(|path| path.is_empty() || path.contains(['"', '\\']))
-        {
-            return None;
-        }
-        let services: String = SHUT_SERVICES
-            .iter()
-            .map(|name| format!(" (global-name \"{name}\")"))
-            .collect();
-        Some(format!(
-            "(version 1)(allow default)(deny network*)(deny process-fork)(deny process-exec*)\
-             (deny file-write*)\
-             (allow file-write* (subpath \"{temp}\") (subpath \"{cache}\") (subpath \"/dev\"))\
-             (deny file-read* file-write* (subpath \"{home}\"))\
-             (allow file-read* (subpath \"{home}/Library/Fonts\") (subpath \"{app}\"))\
-             (allow file-read* file-write* (subpath \"{work}\"))\
-             (deny mach-lookup{services})"
-        ))
-    }
-
-    /// Confines this process; false when it could not be.
-    pub fn confine(work: &Path) -> bool {
-        let Some(profile) = places(work).as_ref().and_then(profile) else {
-            return false;
-        };
-        let Ok(profile) = CString::new(profile) else {
-            return false;
-        };
-        let mut error: *mut c_char = std::ptr::null_mut();
-        // SAFETY: the profile is NUL-terminated and outlives the call; the
-        // error buffer is freed with the matching call.
-        unsafe {
-            let code = sandbox_init(profile.as_ptr(), 0, &mut error);
-            if !error.is_null() {
-                sandbox_free_error(error);
-            }
-            code == 0
-        }
+        fn wis_document_render(
+            file: *const c_char,
+            work: *const c_char,
+            max: usize,
+            width: f64,
+            height: f64,
+            sink: Sink,
+            context: *mut c_void,
+        ) -> i32;
     }
 
     /// Where the slides go: stdout, each with its notes when the notes and
@@ -347,7 +249,7 @@ mod native {
                 h: picture.h,
                 full: encode(picture.full),
                 small: encode(picture.small),
-                lines: lines(picture.lines),
+                lines: lines(picture.lines, slide_chars(count)),
                 notes,
                 build,
                 transition,
@@ -434,15 +336,18 @@ mod native {
 
     /// The renderer's lines, `[x, y, w, h, text]` as fractions, kept as the
     /// PDF renderer keeps them; anything else is skipped.
-    fn lines(json: &str) -> Vec<super::super::Line> {
+    fn lines(json: &str, chars: usize) -> Vec<super::super::Line> {
         let raw: Vec<serde_json::Value> = serde_json::from_str(json).unwrap_or_default();
-        keep_lines(raw.iter().filter_map(|line| {
-            let [x, y, w, h, text] = line.as_array()?.as_slice() else {
-                return None;
-            };
-            let at = [x.as_f64()?, y.as_f64()?, w.as_f64()?, h.as_f64()?];
-            Some((at, text.as_str()?.to_owned()))
-        }))
+        keep_lines(
+            raw.iter().filter_map(|line| {
+                let [x, y, w, h, text] = line.as_array()?.as_slice() else {
+                    return None;
+                };
+                let at = [x.as_f64()?, y.as_f64()?, w.as_f64()?, h.as_f64()?];
+                Some((at, text.as_str()?.to_owned()))
+            }),
+            chars,
+        )
     }
 
     extern "C" fn deliver(
@@ -518,10 +423,60 @@ mod native {
         })
     }
 
+    pub fn file_name(document: bool, bytes: &[u8]) -> &'static str {
+        match (document, bytes.starts_with(b"PK\x03\x04")) {
+            (false, _) => "deck.pptx",
+            (true, true) => "document.docx",
+            (true, false) => "document.doc",
+        }
+    }
+
+    /// Draws the pages of a Word file, of the `[width, height]` in points
+    /// its first section gives when it gives one; `None` when called off the
+    /// main thread.
+    pub fn render_document(
+        file: &Path,
+        work: &Path,
+        max: usize,
+        size: Option<[f64; 2]>,
+        delivery: &mut Delivery,
+    ) -> Option<i32> {
+        // SAFETY: a plain query about the calling thread.
+        if unsafe { libc::pthread_main_np() } != 1 {
+            return None;
+        }
+        let file = CString::new(file.as_os_str().as_bytes()).ok()?;
+        let work = CString::new(work.as_os_str().as_bytes()).ok()?;
+        let [width, height] = size.unwrap_or([0.0, 0.0]);
+        // SAFETY: the paths are NUL-terminated and outlive the call, which
+        // returns only once the renderer is done with `delivery`.
+        Some(unsafe {
+            wis_document_render(
+                file.as_ptr(),
+                work.as_ptr(),
+                max,
+                width,
+                height,
+                deliver,
+                std::ptr::from_mut(delivery).cast(),
+            )
+        })
+    }
+
     #[cfg(test)]
     mod tests {
         use super::super::super::drawn::Element;
         use super::*;
+
+        #[test]
+        fn a_file_is_saved_under_the_name_quick_look_reads_it_by() {
+            assert_eq!(file_name(false, b"PK\x03\x04"), "deck.pptx");
+            assert_eq!(file_name(true, b"PK\x03\x04 the rest"), "document.docx");
+            assert_eq!(
+                file_name(true, b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"),
+                "document.doc"
+            );
+        }
 
         #[test]
         fn notes_go_with_their_slide_only_when_the_counts_agree() {
@@ -704,42 +659,6 @@ mod native {
                 plan["shapes"],
                 serde_json::json!([[{ "at": [0.1, 0.2, 0.3, 0.4] }]])
             );
-        }
-
-        fn places(home: &str) -> Places {
-            Places {
-                home: home.into(),
-                app: "/Applications/Wis.app".into(),
-                work: "/private/var/folders/x/T/wis-slides-1".into(),
-                temp: "/private/var/folders/x/T".into(),
-                cache: "/private/var/folders/x/C".into(),
-            }
-        }
-
-        #[test]
-        fn the_profile_names_its_places_and_refuses_odd_ones() {
-            let made = profile(&places("/Users/someone")).unwrap();
-            assert!(made.contains(r#"(deny file-read* file-write* (subpath "/Users/someone"))"#));
-            assert!(made.contains(
-                r#"(allow file-read* (subpath "/Users/someone/Library/Fonts") (subpath "/Applications/Wis.app"))"#
-            ));
-            assert!(made.contains(r#"(allow file-read* file-write* (subpath "/private/var/folders/x/T/wis-slides-1"))"#));
-            assert!(made.contains("(deny network*)") && made.contains("com.apple.SecurityServer"));
-            assert!(made.find("(deny file-write*)") < made.find("(allow file-write*"));
-            assert_eq!(profile(&places(r#"/Users/a"b"#)), None);
-            assert_eq!(profile(&places(r"/Users/a\b")), None);
-            assert_eq!(profile(&places("")), None);
-        }
-
-        #[test]
-        fn this_app_and_the_per_user_folders_are_found() {
-            let work = std::env::temp_dir();
-            let found = super::places(&work).unwrap();
-            assert!(
-                found.temp.starts_with("/private/var/folders/")
-                    && found.cache.starts_with("/private/var/folders/")
-            );
-            assert!(!found.app.is_empty() && !found.home.is_empty());
         }
     }
 }

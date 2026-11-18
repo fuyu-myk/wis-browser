@@ -46,8 +46,13 @@ export interface DeckSlide {
   transition?: SlideTransition
 }
 
+/** The kind of file a deck came from. */
+export type DeckKind = 'pdf' | 'pptx' | 'docx' | 'doc'
+
 export interface CardDeck {
   slides: DeckSlide[]
+  /** Unknown for decks kept before it was. */
+  kind?: DeckKind
   /** The slide shown. */
   at?: number
   /** Pages in the file when it had more than a deck keeps. */
@@ -56,7 +61,7 @@ export interface CardDeck {
 
 export const MAX_SLIDES = 120
 export const MAX_NOTES = 10_000
-const MAX_LINES = 60
+const MAX_LINES = 100
 const MAX_LINE_CHARS = 240
 const MAX_STEPS = 60
 const MAX_LAYERS = 40
@@ -172,6 +177,13 @@ function readSlide(raw: unknown): DeckSlide | null {
   return slide
 }
 
+const KINDS: ReadonlySet<unknown> = new Set<DeckKind>(['pdf', 'pptx', 'docx', 'doc'])
+
+export const deckUnit = (deck: Pick<CardDeck, 'kind'>): 'slide' | 'page' =>
+  deck.kind === undefined || deck.kind === 'pptx' ? 'slide' : 'page'
+
+export const DeckUnit = (deck: Pick<CardDeck, 'kind'>): 'Slide' | 'Page' => (deckUnit(deck) === 'page' ? 'Page' : 'Slide')
+
 export function readDeck(raw: unknown): CardDeck | null {
   if (!isRecord(raw) || !Array.isArray(raw.slides)) return null
   const slides: DeckSlide[] = []
@@ -182,6 +194,7 @@ export function readDeck(raw: unknown): CardDeck | null {
   }
   if (slides.length === 0) return null
   const deck: CardDeck = { slides }
+  if (KINDS.has(raw.kind)) deck.kind = raw.kind as DeckKind
   if (finite(raw.at)) deck.at = Math.min(slides.length - 1, Math.max(0, Math.round(raw.at)))
   if (finite(raw.total) && Number.isInteger(raw.total) && raw.total > slides.length) deck.total = raw.total
   return deck

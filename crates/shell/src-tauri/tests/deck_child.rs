@@ -240,15 +240,21 @@ fn a_broken_pdf_is_unreadable() {
 }
 
 #[test]
-fn a_powerpoint_deck_comes_out_as_pictures_lines_and_notes() {
+fn a_deck_comes_out_as_pictures_lines_and_notes() {
     let Some(deck) = std::env::var_os("WIS_SLIDES_LIVE") else {
         println!("slides: skipped (set WIS_SLIDES_LIVE to a .pptx to run)");
         return;
     };
     let work = std::env::temp_dir().join(format!("wis-slides-test-{}", std::process::id()));
     std::fs::create_dir(&work).unwrap();
+    let name = deck.to_string_lossy().to_lowercase();
+    let word = name.ends_with(".docx") || name.ends_with(".doc");
     let mut child = Command::new(env!("CARGO_BIN_EXE_wis-browser"))
-        .arg("--wis-render-slides")
+        .arg(if word {
+            "--wis-render-document"
+        } else {
+            "--wis-render-slides"
+        })
         .arg(&work)
         .env_clear()
         .current_dir("/")
@@ -277,7 +283,11 @@ fn a_powerpoint_deck_comes_out_as_pictures_lines_and_notes() {
     assert!(pages.len() <= 120 && total >= pages.len() as u64);
     for page in pages {
         let (w, h) = (page["w"].as_u64().unwrap(), page["h"].as_u64().unwrap());
-        assert_eq!(w.max(h), 2048);
+        if word {
+            assert!((2040..=2048).contains(&w.max(h)), "{w}x{h}");
+        } else {
+            assert_eq!(w.max(h), 2048);
+        }
         assert!(lightness(&jpeg(page, "full"), 0.5, 0.5) >= 0.0);
         jpeg(page, "small");
     }
@@ -395,4 +405,180 @@ fn decode(value: &Value) -> Vec<u8> {
 
 fn base64_len(value: &Value) -> usize {
     decode(value).len()
+}
+
+fn black_png(side: u32) -> Vec<u8> {
+    fn crc(bytes: &[u8]) -> u32 {
+        let mut crc = !0u32;
+        for &byte in bytes {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                crc = if crc & 1 == 1 {
+                    (crc >> 1) ^ 0xEDB8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+    let chunk = |kind: &[u8], data: &[u8]| {
+        let mut out = (data.len() as u32).to_be_bytes().to_vec();
+        let typed = [kind, data].concat();
+        out.extend(&typed);
+        out.extend(crc(&typed).to_be_bytes());
+        out
+    };
+    let mut header = side.to_be_bytes().to_vec();
+    header.extend(side.to_be_bytes());
+    header.extend([8, 0, 0, 0, 0]);
+    let rows: Vec<u8> = (0..side)
+        .flat_map(|_| std::iter::once(0).chain((0..side).map(|_| 0)))
+        .collect();
+    let mut zipped = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    zipped.write_all(&rows).unwrap();
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    png.extend(chunk(b"IHDR", &header));
+    png.extend(chunk(b"IDAT", &zipped.finish().unwrap()));
+    png.extend(chunk(b"IEND", &[]));
+    png
+}
+
+/// A Word file of `body`, with a black picture it can show as `rId5`.
+fn word_file(body: &str) -> Vec<u8> {
+    let document = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>{body}</w:body></w:document>"#
+    );
+    let parts = [
+        ("[Content_Types].xml", r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#.as_bytes().to_vec()),
+        ("_rels/.rels", r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#.as_bytes().to_vec()),
+        ("word/_rels/document.xml.rels", r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/></Relationships>"#.as_bytes().to_vec()),
+        ("word/media/image1.png", black_png(16)),
+        ("word/document.xml", document.into_bytes()),
+    ];
+    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, bytes) in parts {
+        out.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        out.write_all(&bytes).unwrap();
+    }
+    out.finish().unwrap().into_inner()
+}
+
+/// A paragraph of a black picture three inches square, then a page break.
+fn picture_then_break() -> String {
+    let side = 2_743_200;
+    format!(
+        r#"<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{side}" cy="{side}"/><wp:docPr id="1" name="Picture 1"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="0" name="image1.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rId5"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{side}" cy="{side}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r><w:r><w:br w:type="page"/></w:r></w:p>"#
+    )
+}
+
+fn paragraph(text: &str, break_before: bool, break_after: bool) -> String {
+    let br = |on: bool| {
+        if on {
+            r#"<w:r><w:br w:type="page"/></w:r>"#
+        } else {
+            ""
+        }
+    };
+    format!(
+        r#"<w:p>{}<w:r><w:t xml:space="preserve">{text}</w:t></w:r>{}</w:p>"#,
+        br(break_before),
+        br(break_after)
+    )
+}
+
+fn section(w: u32, h: u32) -> String {
+    format!(
+        r#"<w:sectPr><w:pgSz w:w="{w}" w:h="{h}"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#
+    )
+}
+
+fn document_pages(bytes: &[u8]) -> (Vec<Value>, Value) {
+    let work = std::env::temp_dir().join(format!(
+        "wis-slides-word-test-{}-{}",
+        std::process::id(),
+        bytes.len()
+    ));
+    std::fs::create_dir(&work).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_wis-browser"))
+        .arg("--wis-render-document")
+        .arg(&work)
+        .env_clear()
+        .current_dir("/")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start the renderer");
+    child.stdin.take().unwrap().write_all(bytes).unwrap();
+    let out = child.wait_with_output().unwrap();
+    std::fs::remove_dir_all(&work).unwrap();
+    let mut lines: Vec<Value> = String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let end = lines.pop().unwrap();
+    (lines, end)
+}
+
+fn first_line(page: &Value) -> String {
+    page["lines"][0][4].as_str().unwrap_or("").to_owned()
+}
+
+#[test]
+fn a_word_file_comes_out_in_pages_where_its_breaks_say() {
+    if std::env::var_os("WIS_DOCUMENTS_LIVE").is_none() {
+        println!("documents: skipped (set WIS_DOCUMENTS_LIVE to run)");
+        return;
+    }
+    let a4 = section(11906, 16838);
+    let breaks: String = (1..=4)
+        .map(|n| paragraph(&format!("Start of part {n}"), false, n < 4))
+        .collect();
+    let (pages, end) = document_pages(&word_file(&(breaks + &a4)));
+    assert_eq!(end, serde_json::json!({ "kind": "end", "total": 4 }));
+    let firsts: Vec<String> = pages.iter().map(first_line).collect();
+    assert_eq!(
+        firsts,
+        [
+            "Start of part 1",
+            "Start of part 2",
+            "Start of part 3",
+            "Start of part 4"
+        ]
+    );
+
+    let leading = paragraph("Before", false, false) + &paragraph("Chapter two", true, false) + &a4;
+    let (pages, _) = document_pages(&word_file(&leading));
+    let firsts: Vec<String> = pages.iter().map(first_line).collect();
+    assert_eq!(
+        firsts,
+        ["Before", "Chapter two"],
+        "a break before a paragraph takes it along"
+    );
+
+    let picture = picture_then_break() + &paragraph("After the picture", false, false) + &a4;
+    let (pages, _) = document_pages(&word_file(&picture));
+    assert_eq!(pages.len(), 2, "a picture before a break stays on its page");
+    assert!(lightness(&jpeg(&pages[0], "full"), 180.0 / 595.0, 180.0 / 842.0) < 0.3);
+    assert_eq!(first_line(&pages[1]), "After the picture");
+
+    let portrait_then_wide = format!(
+        "{}<w:p><w:pPr>{}</w:pPr></w:p>{}{}",
+        paragraph("Portrait", false, false),
+        section(12240, 15840),
+        paragraph("Wide", false, false),
+        section(15840, 12240)
+    );
+    let (pages, _) = document_pages(&word_file(&portrait_then_wide));
+    let (w, h) = (
+        pages[0]["w"].as_u64().unwrap(),
+        pages[0]["h"].as_u64().unwrap(),
+    );
+    assert!(
+        h > w,
+        "pages keep the first section's portrait shape: {w}x{h}"
+    );
 }

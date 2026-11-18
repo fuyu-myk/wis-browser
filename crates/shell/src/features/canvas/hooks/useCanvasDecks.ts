@@ -8,7 +8,7 @@ import { useCallback, useRef, type MutableRefObject } from 'react'
 
 import type { CanvasDoc } from '@/features/canvas/lib/canvas'
 import type { CanvasChannel } from '@/features/canvas/lib/canvasChannel'
-import { deckCard, deckFromReply, deckKind, deckName, isDeckFile } from '@/features/canvas/lib/canvasDeck'
+import { deckCard, deckFromReply, deckKind, deckName, deckUnit, isDeckFile } from '@/features/canvas/lib/canvasDeck'
 import { addCards } from '@/features/canvas/lib/canvasImages'
 import { useFlash } from '@/features/canvas/hooks/useFlash'
 
@@ -50,12 +50,13 @@ export function useCanvasDecks(
           setNotice((shown) => (shown === opening ? null : shown))
           return
         }
-        const card = deckCard(crypto.randomUUID(), { x: at.x + i * STAGGER, y: at.y + i * STAGGER }, name, deck)
+        const card = deckCard(crypto.randomUUID(), { x: at.x + i * STAGGER, y: at.y + i * STAGGER }, name, { ...deck, kind })
         onChange(addCards(doc, [card]))
         surface.current?.select([card.id])
         const kept = deck.slides.length
-        if (stopped) flash(`Opened ${kept} ${kept === 1 ? 'page' : 'pages'} of ${name}. ${stopped}`)
-        else flash(deck.total ? `Opened the first ${kept} of ${deck.total} pages of ${name}.` : `Opened ${name}.`)
+        const unit = deckUnit({ kind })
+        if (stopped) flash(`Opened ${kept} ${kept === 1 ? unit : `${unit}s`} of ${name}. ${stopped}`)
+        else flash(deck.total ? `Opened the first ${kept} of ${deck.total} ${unit}s of ${name}.` : `Opened ${name}.`)
       }
       const run = async () => {
         for (const [i, file] of decks.entries()) {

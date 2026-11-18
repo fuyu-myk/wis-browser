@@ -3,27 +3,11 @@
 // prototypes, since its elements' names could shadow `document`'s own.
 
 enum PageScripts {
-    /// Shrinks the text of boxes it overflows. A box whose overflow
-    /// shrinking cannot help keeps its size. Then each slide's box
-    /// and lines of text, as fractions.
-    static let measure = """
-const all = (sel, root = document) => Array.from((root === document ? Document : Element).prototype.querySelectorAll.call(root, sel))
+    /// The words of a text node gathered into the lines they sit on, in
+    /// the view's coordinates.
+    static let lineSpans = """
 const range = () => Document.prototype.createRange.call(document)
-const started = performance.now()
-for (const box of all('div.slide div[style*="position:absolute"]')) {
-  if (performance.now() - started > 3000) break
-  const over = () => box.scrollHeight - box.clientHeight
-  const start = over()
-  if (start <= 4) continue
-  const runs = all('p, span', box)
-  const sizes = runs.map((r) => parseFloat(getComputedStyle(r).fontSize))
-  const set = (k) => runs.forEach((r, i) => { r.style.fontSize = sizes[i] * k + 'px' })
-  let k = 1
-  while (over() > 4 && k > 0.55) { k -= 0.05; set(k) }
-  if (over() >= start) set(1)
-}
-await Promise.all(all('img').map((img) => img.decode().catch(() => {})))
-const pieces = (node, b) => {
+const lineSpans = (node) => {
   const out = []
   const piece = range()
   let at = 0
@@ -44,8 +28,32 @@ const pieces = (node, b) => {
     }
     at = end
   }
-  return out.slice(0, 240).map((p) => [(p.left - b.left) / b.width, (p.top - b.top) / b.height, (p.right - p.left) / b.width, (p.bottom - p.top) / b.height, p.text])
+  return out
 }
+
+"""
+
+    /// Shrinks the text of boxes it overflows. A box whose overflow
+    /// shrinking cannot help keeps its size. Then each slide's box
+    /// and lines of text, as fractions.
+    static let measure = lineSpans + """
+const all = (sel, root = document) => Array.from((root === document ? Document : Element).prototype.querySelectorAll.call(root, sel))
+const started = performance.now()
+for (const box of all('div.slide div[style*="position:absolute"]')) {
+  if (performance.now() - started > 3000) break
+  const over = () => box.scrollHeight - box.clientHeight
+  const start = over()
+  if (start <= 4) continue
+  const runs = all('p, span', box)
+  const sizes = runs.map((r) => parseFloat(getComputedStyle(r).fontSize))
+  const set = (k) => runs.forEach((r, i) => { r.style.fontSize = sizes[i] * k + 'px' })
+  let k = 1
+  while (over() > 4 && k > 0.55) { k -= 0.05; set(k) }
+  if (over() >= start) set(1)
+}
+await Promise.all(all('img').map((img) => img.decode().catch(() => {})))
+const pieces = (node, b) =>
+  lineSpans(node).slice(0, 240).map((p) => [(p.left - b.left) / b.width, (p.top - b.top) / b.height, (p.right - p.left) / b.width, (p.bottom - p.top) / b.height, p.text])
 return JSON.stringify(all('div.slide').map((slide, index) => {
   const b = slide.getBoundingClientRect()
   const lines = []
@@ -163,6 +171,94 @@ JSON.parse(fills).forEach((places, at) => {
   }
 })
 return done
+"""
+
+    /// Lays a Word document Quick Look made out in pages, one column each:
+    /// its margins are its section's padding, its pages `height` tall when
+    /// the file gives that for the width Quick Look used (`pageWidth`), else
+    /// as tall as that width suggests, and Word's page breaks start a new
+    /// one. Then how many there are, and each of the first `max` pages' size
+    /// and lines of text as fractions; null when the page makes no sense.
+    static let pages = lineSpans + """
+const query = (sel) => Document.prototype.querySelector.call(document, sel)
+const made = (tag) => Document.prototype.createElement.call(document, tag)
+const closest = (node, sel) => (node ? Element.prototype.closest.call(node, sel) : null)
+const body = query('body')
+const sections = Array.from(body?.children ?? []).filter((el) => el.tagName === 'DIV')
+if (sections.length === 0) return null
+const px = (v) => parseFloat(v) || 0
+const first = getComputedStyle(sections[0])
+const margin = { left: px(first.paddingLeft), right: px(first.paddingRight), top: px(first.paddingTop), bottom: px(first.paddingBottom) }
+const width = px(first.width)
+const pageW = width + margin.left + margin.right
+const known = [[595, 842], [612, 792], [842, 595], [792, 612]].find(([w]) => Math.abs(w - pageW) < 4)
+const pageH = height > 0 && Math.abs(pageWidth - pageW) < 4 ? height : known ? known[1] : pageW < 700 ? pageW * Math.SQRT2 : pageW / Math.SQRT2
+const side = (n) => n >= 144 && n <= 14400
+if (width < 72 || !side(pageW) || !side(pageH) || margin.top + margin.bottom > pageH - 72) return null
+const columnH = pageH - margin.top - margin.bottom
+const flow = made('div')
+flow.style.cssText = `position:absolute; left:${margin.left}px; top:${margin.top}px; width:${width}px; height:${columnH}px; column-width:${width}px; column-gap:${margin.left + margin.right}px; column-fill:auto;`
+sections.forEach((section, i) => {
+  for (const [name, value] of [['padding', '0'], ['min-height', '0'], ['width', 'auto'], ['overflow', 'visible'], ['position', 'static']]) {
+    section.style.setProperty(name, value, 'important')
+  }
+  if (i > 0) section.style.breakBefore = 'column'
+  Node.prototype.appendChild.call(flow, section)
+})
+body.style.margin = '0'
+Node.prototype.appendChild.call(body, flow)
+const sheet = made('style')
+sheet.textContent = `img { max-width: 100%; max-height: ${columnH}px; object-fit: contain; }`
+Node.prototype.appendChild.call(query('head') ?? body, sheet)
+const texts = () => Document.prototype.createTreeWalker.call(document, flow, NodeFilter.SHOW_TEXT)
+const filled = (r, block) => r.toString().trim() !== '' ||
+  Array.from(Element.prototype.querySelectorAll.call(block, 'img, svg, table, canvas, object, embed, video')).some((el) => r.intersectsNode(el))
+for (let walk = texts(), n = walk.nextNode(); n; n = walk.nextNode()) {
+  const at = n.data.indexOf('\\f')
+  if (at < 0) continue
+  const block = closest(n.parentElement, 'p, li, td, div')
+  let lead = false
+  if (block) {
+    const before = range()
+    before.setStart(block, 0)
+    before.setEnd(n, at)
+    lead = filled(before, block)
+  }
+  n.data = n.data.replaceAll('\\f', '')
+  block?.style.setProperty(lead ? 'break-after' : 'break-before', 'column')
+}
+await Promise.all(Array.from(Document.prototype.querySelectorAll.call(document, 'img')).map((img) => img.decode().catch(() => {})))
+const sx = window.scrollX, sy = window.scrollY
+const end = made('div')
+Node.prototype.appendChild.call(flow, end)
+const mark = end.getBoundingClientRect()
+const placed = mark.left !== 0 || mark.top !== 0 || mark.width !== 0
+const count = Math.max(1, placed ? Math.floor((mark.left + sx) / pageW) + 1 : Math.round((flow.scrollWidth + margin.left + margin.right) / pageW))
+query('html').style.minWidth = `${count * pageW + 40}px`
+const lines = Array.from({ length: Math.min(count, max) }, () => [])
+const whole = range()
+const started = performance.now()
+for (let walk = texts(), n = walk.nextNode(); n && performance.now() - started < 8000; n = walk.nextNode()) {
+  if (!n.data.trim() || closest(n.parentElement, 'style, script')) continue
+  whole.selectNodeContents(n)
+  if (whole.getBoundingClientRect().left + sx >= lines.length * pageW) break
+  for (const span of lineSpans(n)) {
+    if (span.right <= span.left || span.bottom <= span.top) continue
+    const x = span.left + sx
+    const page = Math.floor(x / pageW)
+    if (page < 0 || page >= lines.length || lines[page].length >= 240) continue
+    lines[page].push([(x - page * pageW) / pageW, (span.top + sy) / pageH, (span.right - span.left) / pageW, (span.bottom - span.top) / pageH, span.text])
+  }
+}
+window.__wisPage = { w: pageW, h: pageH }
+return JSON.stringify({ count, pages: lines.map((l, index) => ({ index, w: pageW, h: pageH, lines: l })) })
+"""
+
+    /// Scrolls to page `at` of a document `pages` laid out, giving its box.
+    static let showPage = """
+const page = window.__wisPage
+window.scrollTo(at * page.w, 0)
+return [at * page.w - window.scrollX, -window.scrollY, page.w, page.h]
 """
 
     /// Scrolls slide `at` to the top and gives its box in the view.

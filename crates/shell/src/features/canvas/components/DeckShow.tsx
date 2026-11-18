@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 
 import type { CanvasDoc } from '@/features/canvas/lib/canvas'
-import type { CardDeck } from '@/features/canvas/lib/canvasDeck'
+import { DeckUnit, type CardDeck } from '@/features/canvas/lib/canvasDeck'
 import type { DeckSlide } from '@/features/canvas/lib/cardDeck'
 import { imageSrc } from '@/features/canvas/lib/canvasImages'
 import { motionFrames, partMotion, transitionFrames } from '@/features/canvas/lib/deckMotion'
@@ -195,7 +195,8 @@ function DeckShow({ name, deck, at, step, full: opensFull, onMove, onLeave }: De
 
   const atStart = shown === 0 && played === 0
   const atEnd = shown === total - 1 && played === stepsOf(slide)
-  const label = `Slide ${shown + 1} of ${total}`
+  const noun = DeckUnit(deck)
+  const label = `${noun} ${shown + 1} of ${total}`
 
   return (
     <div
@@ -224,7 +225,7 @@ function DeckShow({ name, deck, at, step, full: opensFull, onMove, onLeave }: De
           wake()
         }}
       >
-        <button type="button" aria-label="Previous slide" disabled={atStart} onClick={() => go('back')}>
+        <button type="button" aria-label={`Previous ${noun.toLowerCase()}`} disabled={atStart} onClick={() => go('back')}>
           <svg viewBox="0 0 16 16" aria-hidden>
             <path d="M10 3.5L5.5 8l4.5 4.5" />
           </svg>
@@ -237,7 +238,7 @@ function DeckShow({ name, deck, at, step, full: opensFull, onMove, onLeave }: De
             </span>
           )}
         </span>
-        <button type="button" aria-label="Next slide" disabled={atEnd} onClick={() => go('next')}>
+        <button type="button" aria-label={`Next ${noun.toLowerCase()}`} disabled={atEnd} onClick={() => go('next')}>
           <svg viewBox="0 0 16 16" aria-hidden>
             <path d="M6 3.5L10.5 8 6 12.5" />
           </svg>

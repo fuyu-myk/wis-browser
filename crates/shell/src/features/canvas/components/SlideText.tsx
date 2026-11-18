@@ -62,13 +62,15 @@ const same = (a: Quote | null, b: Quote | null) =>
 
 interface SlideTextProps {
   slide: DeckSlide
+  /** Slide or Page. */
+  noun: string
   /** Whether the text can be selected and quoted. */
   on: boolean
   onQuote: (text: string) => void
 }
 
 /** A slide's text, invisible over its picture, and the Quote button for what is selected of it. */
-export function SlideText({ slide, on, onQuote }: SlideTextProps) {
+export function SlideText({ slide, noun, on, onQuote }: SlideTextProps) {
   const layer = useRef<HTMLDivElement>(null)
   const [quote, setQuote] = useState<Quote | null>(null)
   const [selecting, setSelecting] = useState(false)
@@ -174,7 +176,7 @@ export function SlideText({ slide, on, onQuote }: SlideTextProps) {
           className="canvas-deck-quote"
           data-side={spot.side}
           style={{ left: `min(${spot.x * 100}%, calc(100% - 72px))`, top: `${spot.y * 100}%` }}
-          title="Add the selected text to this slide’s notes"
+          title={`Add the selected text to this ${noun.toLowerCase()}’s notes`}
           onPointerDown={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.preventDefault()}
           onDoubleClick={(e) => e.stopPropagation()}

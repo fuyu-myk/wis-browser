@@ -1,9 +1,11 @@
-//! Decks: a PDF opened as slides on a canvas. A confined child of this binary
+//! Decks: a PDF, PowerPoint or Word file opened as pages on a canvas. A confined child of this binary
 //! draws each page and finds its lines of text (`render.rs`); the pictures go
 //! to the canvas image store and the page gets back their ids and the text.
 
 #[cfg(target_os = "macos")]
 mod builds;
+#[cfg(target_os = "macos")]
+mod confine;
 #[cfg(target_os = "macos")]
 mod diagrams;
 #[cfg(target_os = "macos")]
@@ -29,6 +31,8 @@ mod theme;
 mod timing;
 #[cfg(target_os = "macos")]
 mod transitions;
+#[cfg(target_os = "macos")]
+mod word;
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -84,6 +88,8 @@ pub type Line = (f64, f64, f64, f64, String);
 pub enum DeckKind {
     Pdf,
     Pptx,
+    Docx,
+    Doc,
 }
 
 impl DeckKind {
@@ -91,6 +97,7 @@ impl DeckKind {
         match self {
             Self::Pdf => render::CHILD_FLAG,
             Self::Pptx => slides::CHILD_FLAG,
+            Self::Docx | Self::Doc => slides::DOCUMENT_FLAG,
         }
     }
 }
@@ -192,7 +199,8 @@ fn fits(kind: DeckKind, bytes: &[u8]) -> bool {
         DeckKind::Pdf => bytes[..bytes.len().min(1024)]
             .windows(5)
             .any(|w| w == b"%PDF-"),
-        DeckKind::Pptx => bytes.starts_with(b"PK\x03\x04"),
+        DeckKind::Pptx | DeckKind::Docx => bytes.starts_with(b"PK\x03\x04"),
+        DeckKind::Doc => bytes.starts_with(b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"),
     }
 }
 
@@ -212,7 +220,9 @@ pub async fn open(
         return Ok(Outcome::Unreadable);
     }
     if !cfg!(target_os = "macos") {
-        return Err(refused("Opening slides needs macOS for now."));
+        return Err(refused(
+            "Opening PDF, PowerPoint and Word files needs macOS for now.",
+        ));
     }
     rendered(keeper(tab, label.to_owned()), kind, bytes).await
 }
@@ -252,7 +262,7 @@ enum Stop {
     Memory,
 }
 
-/// The PowerPoint renderer's own tmp folder, removed with everything in it
+/// The Quick Look renderer's own tmp folder, removed with everything in it
 /// once the render is over, even when the renderer was killed.
 struct Work(std::path::PathBuf);
 
@@ -323,17 +333,19 @@ async fn rendered(keep: Keeper, kind: DeckKind, bytes: Vec<u8>) -> WisResult<Out
     use tokio::io::AsyncWriteExt;
 
     let work = match kind {
-        DeckKind::Pptx => match tokio::task::spawn_blocking(Work::create).await {
-            Ok(Ok(work)) => Some(work),
-            Ok(Err(err)) => {
-                log::warn!("making a deck's working folder: {err}");
-                return Ok(Outcome::Unreadable);
+        DeckKind::Pptx | DeckKind::Docx | DeckKind::Doc => {
+            match tokio::task::spawn_blocking(Work::create).await {
+                Ok(Ok(work)) => Some(work),
+                Ok(Err(err)) => {
+                    log::warn!("making a deck's working folder: {err}");
+                    return Ok(Outcome::Unreadable);
+                }
+                Err(err) => {
+                    log::warn!("making a deck's working folder: {err}");
+                    return Ok(Outcome::Unreadable);
+                }
             }
-            Err(err) => {
-                log::warn!("making a deck's working folder: {err}");
-                return Ok(Outcome::Unreadable);
-            }
-        },
+        }
         DeckKind::Pdf => None,
     };
     let spawned = std::env::current_exe().and_then(|exe| {
@@ -412,7 +424,7 @@ fn outcome(slides: Vec<Slide>, ended: Result<Ending, Stop>) -> WisResult<Outcome
         Err(Stop::Kept(err)) => {
             log::warn!("keeping a deck's pictures: {err}");
             if slides.is_empty() {
-                return Err(refused("Wis could not keep that file's slides."));
+                return Err(refused("Wis could not keep that file's pages."));
             }
             "Wis could not keep the rest.".to_owned()
         }
@@ -435,6 +447,7 @@ where
     let mut reader = BufReader::new(stdout.take(MAX_EMITTED));
     let mut line = Vec::new();
     let mut budget = Budget::default();
+    let mut text_left = render::MAX_DECK_TEXT;
     loop {
         line.clear();
         line.shrink_to(LINE_KEPT);
@@ -499,10 +512,12 @@ where
         .await
         .map_err(|_| Stop::Broken("keeping a picture failed"))?
         .map_err(Stop::Kept)?;
-        slides.push(Slide {
+        let mut made = Slide {
             transition,
             ..slide(id, w, h, lines, notes, build)
-        });
+        };
+        made.lines = within(std::mem::take(&mut made.lines), &mut text_left);
+        slides.push(made);
     }
 }
 
@@ -544,6 +559,22 @@ fn footprint(_pid: u32) -> Option<u64> {
 /// What a deck's pictures have taken so far.
 #[derive(Default)]
 struct Budget(usize);
+
+/// `lines` while their text fits in what is `left` of the deck's, which
+/// they use up; the first that does not fit ends them and the deck's text.
+fn within(lines: Vec<Line>, left: &mut usize) -> Vec<Line> {
+    let mut kept = Vec::with_capacity(lines.len());
+    for line in lines {
+        let chars = line.4.chars().count();
+        if chars > *left {
+            *left = 0;
+            break;
+        }
+        *left -= chars;
+        kept.push(line);
+    }
+    kept
+}
 
 impl Budget {
     /// Whether `bytes` more would fit in [`MAX_STORED`], taking nothing.
@@ -630,7 +661,7 @@ fn slide(
         .map(|(x, y, w, h, text)| ([x, y, w, h], text));
     Slide {
         image: SlideImage { id, w, h },
-        lines: render::keep_lines(placed),
+        lines: render::keep_lines(placed, render::MAX_SLIDE_CHARS),
         notes: notes.and_then(kept_notes),
         build,
         transition: None,

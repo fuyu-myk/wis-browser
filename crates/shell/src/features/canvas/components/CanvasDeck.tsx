@@ -2,7 +2,7 @@ import { memo, useCallback, useLayoutEffect, useRef, type CSSProperties, type Re
 import { flushSync } from 'react-dom'
 
 import { AiMarkdown } from '@/features/ai/components/AiMarkdown'
-import { shownSlide, type CardDeck, type DeckSlide } from '@/features/canvas/lib/canvasDeck'
+import { DeckUnit, shownSlide, type CardDeck, type DeckSlide } from '@/features/canvas/lib/canvasDeck'
 import { imageSrc } from '@/features/canvas/lib/canvasImages'
 
 import { SlideText } from '@/features/canvas/components/SlideText'
@@ -34,14 +34,23 @@ function reveal(list: HTMLElement, row: HTMLElement) {
   else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight
 }
 
-const Thumb = memo(function Thumb({ slide, at, shown, onFlip }: { slide: DeckSlide; at: number; shown: boolean; onFlip: (at: number) => void }) {
+interface ThumbProps {
+  slide: DeckSlide
+  at: number
+  shown: boolean
+  /** Slide or Page. */
+  noun: string
+  onFlip: (at: number) => void
+}
+
+const Thumb = memo(function Thumb({ slide, at, shown, noun, onFlip }: ThumbProps) {
   return (
     <li className="canvas-deck-item">
       <button
         type="button"
         className="canvas-deck-thumb"
         aria-current={shown || undefined}
-        aria-label={`Slide ${at + 1}`}
+        aria-label={`${noun} ${at + 1}`}
         onClick={() => onFlip(at)}
         onDoubleClick={(e) => e.stopPropagation()}
       >
@@ -65,6 +74,7 @@ const Thumb = memo(function Thumb({ slide, at, shown, onFlip }: { slide: DeckSli
 export function DeckView({ name, deck, sharp, editor, quotable, onFlip, onQuote, onCheck, onOpenLink, onPresent, onMenu }: DeckViewProps) {
   const at = shownSlide(deck)
   const slide = deck.slides[at]
+  const noun = DeckUnit(deck)
   const list = useRef<HTMLOListElement>(null)
   useLayoutEffect(() => {
     const row = list.current?.children[at]
@@ -122,7 +132,7 @@ export function DeckView({ name, deck, sharp, editor, quotable, onFlip, onQuote,
       </div>
       <ol ref={list} className="canvas-deck-list" aria-label="Slides">
         {deck.slides.map((s, i) => (
-          <Thumb key={i} slide={s} at={i} shown={i === at} onFlip={onFlip} />
+          <Thumb key={i} slide={s} at={i} shown={i === at} noun={noun} onFlip={onFlip} />
         ))}
       </ol>
       <div className="canvas-deck-slide">
@@ -130,14 +140,14 @@ export function DeckView({ name, deck, sharp, editor, quotable, onFlip, onQuote,
           <img
             className="canvas-deck-picture"
             src={imageSrc(slide.image, sharp)}
-            alt={`Slide ${at + 1} of ${deck.slides.length}`}
+            alt={`${noun} ${at + 1} of ${deck.slides.length}`}
             draggable={false}
             decoding="async"
           />
-          <SlideText key={at} slide={slide} on={quotable} onQuote={quote} />
+          <SlideText key={at} slide={slide} noun={noun} on={quotable} onQuote={quote} />
         </div>
       </div>
-      <div ref={notes} className="canvas-deck-notes" role="region" aria-label="Slide notes">
+      <div ref={notes} className="canvas-deck-notes" role="region" aria-label={`${noun} notes`}>
         {editor ??
           (slide.notes ? (
             <AiMarkdown text={slide.notes} onOpenLink={onOpenLink} onCheck={onCheck} />
