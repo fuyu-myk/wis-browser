@@ -25,6 +25,8 @@ mod shapes;
 mod slides;
 #[cfg(target_os = "macos")]
 mod theme;
+#[cfg(target_os = "macos")]
+mod timing;
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -825,6 +827,8 @@ mod tests {
                     at: [0.1, 0.1, 0.5, 0.2],
                     from,
                     until: None,
+                    enter: None,
+                    leave: None,
                 }],
             });
         }

@@ -3,6 +3,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, ty
 import type { CanvasDoc } from '@/features/canvas/lib/canvas'
 import type { CardDeck } from '@/features/canvas/lib/canvasDeck'
 import { imageSrc } from '@/features/canvas/lib/canvasImages'
+import { motionFrames, partMotion } from '@/features/canvas/lib/deckMotion'
 import { partShown, showKey, showMove, stepsOf, type ShowMove, type ShowPlace } from '@/features/canvas/lib/deckShow'
 import { cx } from '@/lib/cx'
 
@@ -13,6 +14,11 @@ import type { DeckShowState } from '@/features/canvas/hooks/useDeckShow'
 const LINGER_MS = 2000
 /** The canvas's own copy, cut and paste would act on the cards under the show. */
 const CLIPBOARD = ['copy', 'cut', 'paste'] as const
+
+interface Moved {
+  plays: boolean
+  to: ShowPlace
+}
 
 interface DeckShowProps {
   name: string
@@ -41,6 +47,8 @@ function DeckShow({ name, deck, at, step, full: opensFull, onMove, onLeave }: De
   const played = Math.min(step, stepsOf(slide))
   const latest = useRef({ deck, shown, played, onMove, onLeave })
   latest.current = { deck, shown, played, onMove, onLeave }
+  const moved = useRef<Moved | null>({ plays: true, to: { at: shown, step: played } })
+  const playing = useRef<Animation[]>([])
 
   const toggle = useCallback(() => {
     const el = root.current
@@ -68,7 +76,9 @@ function DeckShow({ name, deck, at, step, full: opensFull, onMove, onLeave }: De
   }, [])
   const go = useCallback((move: ShowMove) => {
     const { deck, shown, played, onMove } = latest.current
-    onMove(showMove(deck.slides, { at: shown, step: played }, move))
+    const to = showMove(deck.slides, { at: shown, step: played }, move)
+    moved.current = to.at === shown && to.step === played ? null : { plays: move === 'next', to }
+    onMove(to)
   }, [])
   const wake = useCallback(() => {
     setAwake(true)
@@ -126,6 +136,24 @@ function DeckShow({ name, deck, at, step, full: opensFull, onMove, onLeave }: De
       window.clearTimeout(timer.current)
     }
   }, [wake, leave, toggle, go])
+
+  useLayoutEffect(() => {
+    for (const animation of playing.current) animation.finish()
+    playing.current = []
+    const move = moved.current
+    moved.current = null
+    const layers = latest.current.deck.slides[shown]?.build?.layers
+    if (!move?.plays || move.to.at !== shown || move.to.step !== played || !layers) return
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const parts = root.current?.querySelectorAll<HTMLImageElement>('.canvas-show-part') ?? []
+    layers.forEach((layer, i) => {
+      const part = parts[i]
+      const motion = partMotion(layer, played)
+      if (!part || !motion || typeof part.animate !== 'function') return
+      const { frames, timing } = motionFrames(motion.motion, layer.at, motion.entering, still)
+      playing.current.push(part.animate(frames, timing))
+    })
+  }, [shown, played])
 
   useEffect(() => {
     for (const part of root.current?.querySelectorAll<HTMLImageElement>('.canvas-show-part') ?? []) {

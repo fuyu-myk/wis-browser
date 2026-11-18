@@ -275,6 +275,7 @@
   width: min(100cqw, calc(100cqh * var(--ratio)));
   height: min(100cqh, calc(100cqw / var(--ratio)));
   margin: auto;
+  overflow: hidden;
 }
 .canvas-show-picture,
 .canvas-show-part {

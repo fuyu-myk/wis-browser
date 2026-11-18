@@ -117,6 +117,51 @@ describe('a slide’s builds', () => {
     assert.equal(built({ steps: 2, base, layers: [] }), undefined)
   })
 
+  test('keep how each part comes and goes', () => {
+    const base = { id: id(7), w: 2048, h: 1152 }
+    const motions = [
+      { effect: 'appear', at: 0, dur: 1 },
+      { effect: 'fade', at: 500, dur: 500 },
+      { effect: 'fly', side: [-1, 1], at: 0, dur: 750 },
+      { effect: 'wipe', side: [0, 1], at: 60_000, dur: 20_000 },
+      { effect: 'zoom', scale: 0, fade: true, at: 0, dur: 500 },
+      { effect: 'zoom', scale: 4, fade: false, at: 0, dur: 500 },
+    ]
+    for (const motion of motions) {
+      const layer = { ...part(8, [0, 0, 1, 1], 1, 2), enter: motion, leave: motion }
+      assert.deepEqual(built({ steps: 2, base, layers: [layer] }).layers[0], layer, JSON.stringify(motion))
+    }
+  })
+
+  test('let a part with a motion they cannot play come and go at once', () => {
+    const base = { id: id(7), w: 2048, h: 1152 }
+    for (const bad of [
+      { effect: 'spin', at: 0, dur: 500 },
+      { effect: 'fade', at: -1, dur: 500 },
+      { effect: 'fade', at: 0, dur: 20_001 },
+      { effect: 'fade', at: 60_001, dur: 500 },
+      { effect: 'fade', at: 0.5, dur: 500 },
+      { effect: 'fly', side: [0, 0], at: 0, dur: 500 },
+      { effect: 'fly', side: [2, 0], at: 0, dur: 500 },
+      { effect: 'fly', side: [0.5, 0], at: 0, dur: 500 },
+      { effect: 'fly', at: 0, dur: 500 },
+      { effect: 'wipe', side: [1, 1], at: 0, dur: 500 },
+      { effect: 'zoom', scale: 5, fade: false, at: 0, dur: 500 },
+      { effect: 'zoom', scale: 1, at: 0, dur: 500 },
+      { effect: 'zoom', scale: -1, fade: false, at: 0, dur: 500 },
+      { effect: 'zoom', scale: Number.NaN, fade: false, at: 0, dur: 500 },
+      { effect: 'fade', at: Number.POSITIVE_INFINITY, dur: 500 },
+      { effect: 'fade', at: 0, dur: Number.NaN },
+      'fade',
+    ]) {
+      const layer = { ...part(8, [0, 0, 1, 1], 1, 2), enter: bad, leave: bad }
+      assert.deepEqual(built({ steps: 2, base, layers: [layer] }).layers[0], part(8, [0, 0, 1, 1], 1, 2), JSON.stringify(bad))
+    }
+    const extra = { effect: 'fly', side: [0, 1], at: 0, dur: 500, scale: 2, html: '<b>' }
+    const kept = built({ steps: 2, base, layers: [{ ...part(8, [0, 0, 1, 1], 1), enter: extra }] }).layers[0]
+    assert.deepEqual(kept.enter, { effect: 'fly', side: [0, 1], at: 0, dur: 500 })
+  })
+
   test('let a part stay until the end of the slide', () => {
     const base = { id: id(7), w: 2048, h: 1152 }
     assert.equal(built({ steps: 2, base, layers: [part(8, [0, 0, 1, 1], 0, 2)] }).layers[0].until, 2)

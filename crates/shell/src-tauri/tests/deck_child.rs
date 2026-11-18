@@ -318,11 +318,13 @@ fn a_powerpoint_deck_comes_out_as_pictures_lines_and_notes() {
             .iter()
             .map(|l| {
                 format!(
-                    "{} {}..{} {}",
+                    "{} {}..{} {} {} {}",
                     l["at"],
                     l["from"],
                     l["until"],
-                    base64_len(&l["png"])
+                    base64_len(&l["png"]),
+                    l["enter"],
+                    l["leave"]
                 )
             })
             .collect();

@@ -1,21 +1,21 @@
 //! Builds from a PowerPoint file, one entry per slide Quick Look shows, as
 //! `notes.rs` lists them: which parts of a slide appear or leave at each
 //! click, and where each part sits, for the renderer to find it in Quick
-//! Look's page. Emphasis and motion paths are left out.
+//! Look's page, and how and when within its click each comes or goes.
+//! Emphasis and motion paths are left out.
 
 use std::collections::HashMap;
 
 use serde::Serialize;
 
-use super::layers::{MAX_LAYERS as MAX_TARGETS, MAX_STEPS};
+use super::layers::Motion;
 use super::notes::part;
 use super::pptx::{
     self, find_place, inherited, place_of, placeholder, top_shapes, tree, Node, Placed,
     Presentation,
 };
+use super::timing::spans_of;
 
-/// Effects one slide's builds are read for.
-const MAX_EFFECTS: usize = 200;
 /// Characters of a shape's text sent to find it by; longer text is not sent.
 const MAX_TEXT: usize = 4000;
 
@@ -53,6 +53,10 @@ pub(super) struct Target {
     /// The step it leaves at.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub until: Option<usize>,
+    #[serde(skip)]
+    pub enter: Option<Motion>,
+    #[serde(skip)]
+    pub leave: Option<Motion>,
 }
 
 /// The builds of the shown slides, or None when the file cannot be read as a
@@ -116,6 +120,8 @@ fn slide_build(slide: &str, inherited: &[Placed], size: [f64; 2]) -> Option<Slid
                 fill: span.fill,
                 from,
                 until,
+                enter: span.enter,
+                leave: span.leave,
             }
         })
         .collect();
@@ -139,97 +145,6 @@ pub(super) fn renumbered(times: &[(usize, Option<usize>)]) -> (usize, Vec<(usize
         .map(|&(from, until)| (at(from), until.map(at)))
         .collect();
     (used.len(), times)
-}
-
-/// A part of the slide the main sequence moves: when it comes and goes.
-struct Span {
-    spid: String,
-    paras: Option<[u32; 2]>,
-    fill: bool,
-    from: Option<usize>,
-    until: Option<usize>,
-}
-
-/// Each part's first entrance and exit, by click: a group waiting for a
-/// click starts the next step, others join the step they follow.
-fn spans_of(main: &Node) -> Vec<Span> {
-    let mut spans: Vec<Span> = Vec::new();
-    let mut step = 0;
-    let mut seen = 0;
-    let groups = main
-        .kid("childTnLst")
-        .map(|list| list.named("par"))
-        .unwrap_or_default();
-    for group in groups {
-        let Some(head) = group.kid("cTn") else {
-            continue;
-        };
-        if waits_for_click(head) {
-            if step == MAX_STEPS {
-                break;
-            }
-
-            step += 1;
-        }
-
-        let effects = head.all(&|n| n.name == "cTn" && n.attr("presetClass").is_some());
-        for effect in effects.into_iter().take(MAX_EFFECTS.saturating_sub(seen)) {
-            seen += 1;
-            let entering = match effect.attr("presetClass") {
-                Some("entr") => true,
-                Some("exit") => false,
-                _ => continue,
-            };
-            for target in effect.all(&|n| n.name == "spTgt") {
-                let Some(spid) = target.attr("spid") else {
-                    continue;
-                };
-                let fill = target.kid("bg").is_some();
-                let paras = target
-                    .kid("txEl")
-                    .and_then(|text| text.kid("pRg"))
-                    .and_then(|range| {
-                        let first = range.attr("st")?.parse().ok()?;
-                        let last: u32 = range.attr("end")?.parse().ok()?;
-                        (last >= first).then_some([first, last])
-                    })
-                    .filter(|_| !fill);
-                let at = match spans
-                    .iter()
-                    .position(|s| s.spid == spid && s.paras == paras && s.fill == fill)
-                {
-                    Some(at) => at,
-                    None if spans.len() < MAX_TARGETS => {
-                        spans.push(Span {
-                            spid: spid.to_owned(),
-                            paras,
-                            fill,
-                            from: None,
-                            until: None,
-                        });
-                        spans.len() - 1
-                    }
-                    None => continue,
-                };
-                let span = &mut spans[at];
-                if entering {
-                    span.from.get_or_insert(step);
-                } else {
-                    span.until.get_or_insert(step);
-                }
-            }
-        }
-    }
-
-    spans
-}
-
-fn waits_for_click(head: &Node) -> bool {
-    head.kid("stCondLst").is_some_and(|conds| {
-        let conds = conds.named("cond");
-        conds.iter().any(|c| c.attr("delay") == Some("indefinite"))
-            && !conds.iter().any(|c| c.attr("evt") == Some("onBegin"))
-    })
 }
 
 /// Each top-level part's place and paragraphs, by id.
@@ -270,6 +185,7 @@ fn shapes_of(
 
 #[cfg(test)]
 mod tests {
+    use super::super::layers::{Effect, MAX_LAYERS as MAX_TARGETS, MAX_STEPS};
     use super::*;
 
     const SIZE: [f64; 2] = [9_144_000.0, 6_858_000.0];
@@ -631,6 +547,109 @@ mod tests {
         );
         let build = slide_build(&xml, &[], SIZE).expect("a build");
         assert_eq!(build.targets[0].at, Some([0.1, 0.1, 0.5, 0.2]));
+    }
+
+    fn preset(class: &str, id: u32, subtype: u32, dur: u32, spid: u32) -> String {
+        format!(
+            r#"<p:par><p:cTn id="5" presetID="{id}" presetClass="{class}" presetSubtype="{subtype}" fill="hold" nodeType="clickEffect"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:animEffect transition="in" filter="fade"><p:cBhvr><p:cTn id="9" dur="{dur}"/><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr></p:animEffect></p:childTnLst></p:cTn></p:par>"#
+        )
+    }
+
+    fn timed_group(click: bool, parts: &[(u32, String)]) -> String {
+        let delay = if click { "indefinite" } else { "0" };
+        let parts: String = parts
+            .iter()
+            .map(|(delay, effects)| {
+                format!(
+                    r#"<p:par><p:cTn id="4" fill="hold"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst>{effects}</p:childTnLst></p:cTn></p:par>"#
+                )
+            })
+            .collect();
+        format!(
+            r#"<p:par><p:cTn id="3" fill="hold"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst>{parts}</p:childTnLst></p:cTn></p:par>"#
+        )
+    }
+
+    fn three() -> Vec<String> {
+        (3..=5)
+            .map(|id| shape(id, "S", BOX, None, &["s"]))
+            .collect()
+    }
+
+    fn motions(build: &SlideBuild) -> Vec<(Option<Motion>, Option<Motion>)> {
+        build.targets.iter().map(|t| (t.enter, t.leave)).collect()
+    }
+
+    fn motion(effect: Effect, at: u32, dur: u32) -> Option<Motion> {
+        Some(Motion { effect, at, dur })
+    }
+
+    #[test]
+    fn each_part_comes_as_its_effect_says_when_its_click_has_it_start() {
+        let xml = slide(
+            &three(),
+            &[timed_group(
+                true,
+                &[
+                    (
+                        0,
+                        preset("entr", 10, 0, 500, 3) + &preset("entr", 2, 8, 750, 4),
+                    ),
+                    (750, preset("entr", 22, 4, 500, 5)),
+                ],
+            )],
+        );
+        let build = slide_build(&xml, &[], SIZE).expect("a build");
+        assert_eq!(
+            motions(&build),
+            vec![
+                (motion(Effect::Fade, 0, 500), None),
+                (motion(Effect::Fly { side: [-1, 0] }, 0, 750), None),
+                (motion(Effect::Wipe { side: [0, 1] }, 750, 500), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_group_after_the_one_before_starts_once_everything_before_it_ends() {
+        let xml = slide(
+            &three(),
+            &[
+                timed_group(true, &[(0, preset("emph", 6, 0, 1000, 3))]),
+                timed_group(false, &[(0, preset("entr", 10, 0, 500, 4))]),
+                timed_group(false, &[(250, preset("exit", 1, 0, 1, 5))]),
+            ],
+        );
+        let build = slide_build(&xml, &[], SIZE).expect("a build");
+        assert_eq!(build.steps, 1);
+        assert_eq!(
+            motions(&build),
+            vec![
+                (motion(Effect::Fade, 1000, 500), None),
+                (None, motion(Effect::Appear, 1750, 1)),
+            ]
+        );
+        let spans: Vec<_> = build.targets.iter().map(|t| (t.from, t.until)).collect();
+        assert_eq!(spans, vec![(1, None), (0, Some(1))]);
+    }
+
+    #[test]
+    fn a_new_click_starts_its_clock_again() {
+        let xml = slide(
+            &three(),
+            &[
+                timed_group(true, &[(0, preset("entr", 10, 0, 2000, 3))]),
+                timed_group(true, &[(0, preset("exit", 2, 4, 500, 3))]),
+            ],
+        );
+        let build = slide_build(&xml, &[], SIZE).expect("a build");
+        assert_eq!(
+            motions(&build),
+            vec![(
+                motion(Effect::Fade, 0, 2000),
+                motion(Effect::Fly { side: [0, 1] }, 0, 500)
+            )]
+        );
     }
 
     #[test]

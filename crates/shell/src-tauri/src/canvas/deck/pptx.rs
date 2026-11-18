@@ -66,15 +66,17 @@ pub(super) fn open(bytes: &[u8]) -> Option<Presentation<'_>> {
     })
 }
 
-/// A part's top-level shapes. A compatibility wrapper stands for its
-/// fallback, which Quick Look draws when it lacks what the choice needs, or
-/// for its first choice when it has no fallback.
+/// A part's top-level shapes, `unwrapped`.
 pub(super) fn top_shapes(root: &Node) -> Vec<&Node> {
-    let Some(tree) = root.first(&|n| n.name == "spTree") else {
-        return Vec::new();
-    };
-    tree.kids
-        .iter()
+    root.first(&|n| n.name == "spTree")
+        .map_or_else(Vec::new, |tree| unwrapped(&tree.kids))
+}
+
+/// Nodes with each compatibility wrapper standing for its fallback, which
+/// Quick Look draws when it lacks what the choice needs, or for its first
+/// choice when it has no fallback.
+pub(super) fn unwrapped(kids: &[Node]) -> Vec<&Node> {
+    kids.iter()
         .flat_map(|kid| {
             if kid.name != "AlternateContent" {
                 return vec![kid];

@@ -14,6 +14,58 @@ pub(super) const MAX_STEPS: usize = 60;
 /// Parts one slide may animate.
 pub(super) const MAX_LAYERS: usize = 40;
 pub(super) const MAX_BUILD_BYTES: usize = 24 * 1024 * 1024;
+/// Latest an effect may start after its click, in milliseconds.
+pub(super) const MAX_AT: u32 = 60_000;
+/// Duration an effect may take, in milliseconds.
+pub(super) const MAX_DUR: u32 = 20_000;
+/// Furthest a zoom may scale a part.
+const MAX_SCALE: f64 = 4.0;
+
+/// How a part comes or goes, and when after its click.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Motion {
+    #[serde(flatten)]
+    pub effect: Effect,
+    /// Milliseconds after the click it starts.
+    pub at: u32,
+    /// Milliseconds it takes.
+    pub dur: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "effect", rename_all = "lowercase")]
+pub enum Effect {
+    Appear,
+    Fade,
+    /// From or off the side `[x, y]` points at, each -1, 0 or 1.
+    Fly {
+        side: [i8; 2],
+    },
+    /// Shown or hidden from the side `[x, y]` points at.
+    Wipe {
+        side: [i8; 2],
+    },
+    /// From or to `scale` times its size, fading too when `fade`.
+    Zoom {
+        scale: f64,
+        fade: bool,
+    },
+}
+
+impl Motion {
+    pub(super) fn fits(&self) -> bool {
+        let unit = |n: i8| (-1..=1).contains(&n);
+        let side = |[x, y]: [i8; 2]| unit(x) && unit(y) && (x, y) != (0, 0);
+        self.at <= MAX_AT
+            && self.dur <= MAX_DUR
+            && match self.effect {
+                Effect::Appear | Effect::Fade => true,
+                Effect::Fly { side: s } => side(s),
+                Effect::Wipe { side: s } => side(s) && s.contains(&0),
+                Effect::Zoom { scale, .. } => (0.0..=MAX_SCALE).contains(&scale),
+            }
+    }
+}
 
 /// A slide's builds as the renderer writes them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -33,6 +85,10 @@ pub(super) struct PageLayer {
     pub from: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enter: Option<Motion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leave: Option<Motion>,
 }
 
 /// A slide's builds as the page gets them.
@@ -50,6 +106,10 @@ pub struct Layer {
     pub from: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub until: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enter: Option<Motion>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub leave: Option<Motion>,
 }
 
 /// The pictures of a build that passed its checks, to be kept.
@@ -99,7 +159,9 @@ pub(super) fn checked(build: PageBuild, w: u32, h: u32) -> Result<Option<Checked
         let timed = layer.from <= build.steps
             && layer
                 .until
-                .is_none_or(|until| until > layer.from && until <= build.steps);
+                .is_none_or(|until| until > layer.from && until <= build.steps)
+            && layer.enter.iter().chain(&layer.leave).all(Motion::fits)
+            && (layer.leave.is_none() || layer.until.is_some());
         if !placed || !timed {
             return Err("it sent a part out of bounds");
         }
@@ -159,6 +221,8 @@ pub(super) fn kept(
                 at: layer.at,
                 from: layer.from,
                 until: layer.until,
+                enter: layer.enter,
+                leave: layer.leave,
             })
         })
         .collect::<wis_core::WisResult<Vec<_>>>()?;
@@ -235,7 +299,125 @@ mod tests {
             at,
             from,
             until,
+            enter: None,
+            leave: None,
         }
+    }
+
+    fn moved(effect: Effect, at: u32, dur: u32) -> PageLayer {
+        PageLayer {
+            enter: Some(Motion { effect, at, dur }),
+            ..layer([0.1, 0.1, 0.5, 0.2], 1, Some(2))
+        }
+    }
+
+    #[test]
+    fn a_motion_is_written_flat_with_its_effect_named() {
+        let fly = Motion {
+            effect: Effect::Fly { side: [-1, 1] },
+            at: 500,
+            dur: 750,
+        };
+        let json = serde_json::to_string(&fly).expect("written");
+        assert_eq!(json, r#"{"effect":"fly","side":[-1,1],"at":500,"dur":750}"#);
+        assert_eq!(serde_json::from_str::<Motion>(&json).expect("read"), fly);
+        let zoom = r#"{"effect":"zoom","scale":0.0,"fade":true,"at":0,"dur":500}"#;
+        assert_eq!(
+            serde_json::from_str::<Motion>(zoom).expect("read").effect,
+            Effect::Zoom {
+                scale: 0.0,
+                fade: true
+            }
+        );
+        assert!(serde_json::from_str::<Motion>(r#"{"effect":"spin","at":0,"dur":1}"#).is_err());
+    }
+
+    #[test]
+    fn motions_within_bounds_pass_with_their_part() {
+        for effect in [
+            Effect::Appear,
+            Effect::Fade,
+            Effect::Fly { side: [1, -1] },
+            Effect::Wipe { side: [0, 1] },
+            Effect::Zoom {
+                scale: 4.0,
+                fade: false,
+            },
+        ] {
+            let mut part = moved(effect, MAX_AT, MAX_DUR);
+            part.leave = part.enter;
+            let kept = checked(build(vec![part]), 2048, 1152)
+                .expect("checked")
+                .expect("kept");
+            let made = kept_build(kept);
+            assert_eq!(made.layers[0].enter.map(|m| m.effect), Some(effect));
+            assert_eq!(made.layers[0].leave.map(|m| m.dur), Some(MAX_DUR));
+        }
+    }
+
+    fn kept_build(build: Checked) -> Build {
+        let n = std::cell::Cell::new(0);
+        kept(build, 2048, 1152, |_| {
+            n.set(n.get() + 1);
+            Ok(format!("{:032}", n.get()))
+        })
+        .expect("kept")
+    }
+
+    #[test]
+    fn motions_out_of_bounds_are_refused() {
+        for (effect, at, dur) in [
+            (Effect::Fade, MAX_AT + 1, 500),
+            (Effect::Fade, 0, MAX_DUR + 1),
+            (Effect::Fly { side: [0, 0] }, 0, 500),
+            (Effect::Fly { side: [2, 0] }, 0, 500),
+            (Effect::Fly { side: [i8::MIN, 0] }, 0, 500),
+            (Effect::Fly { side: [0, i8::MIN] }, 0, 500),
+            (Effect::Wipe { side: [i8::MIN, 0] }, 0, 500),
+            (Effect::Wipe { side: [1, 1] }, 0, 500),
+            (
+                Effect::Zoom {
+                    scale: 4.5,
+                    fade: false,
+                },
+                0,
+                500,
+            ),
+            (
+                Effect::Zoom {
+                    scale: f64::NAN,
+                    fade: false,
+                },
+                0,
+                500,
+            ),
+        ] {
+            let part = moved(effect, at, dur);
+            assert!(
+                checked(build(vec![part.clone()]), 2048, 1152).is_err(),
+                "{part:?}"
+            );
+            let leaving = PageLayer {
+                enter: None,
+                leave: part.enter,
+                ..part
+            };
+            assert!(checked(build(vec![leaving]), 2048, 1152).is_err());
+        }
+    }
+
+    #[test]
+    fn a_way_out_for_a_part_that_never_leaves_is_refused() {
+        let fade = Motion {
+            effect: Effect::Fade,
+            at: 0,
+            dur: 500,
+        };
+        let staying = PageLayer {
+            leave: Some(fade),
+            ..layer([0.1, 0.1, 0.5, 0.2], 1, None)
+        };
+        assert!(checked(build(vec![staying]), 2048, 1152).is_err());
     }
 
     fn build(layers: Vec<PageLayer>) -> PageBuild {

@@ -5,6 +5,16 @@ import { readImage, type CardImage } from '@/features/canvas/lib/cardImage'
 /** A line of a slide's text: left, top, width and height as fractions of the slide, then the text. */
 export type SlideLine = [number, number, number, number, string]
 
+/** The side of the slide `[x, y]` points at, each -1, 0 or 1. */
+export type Side = [number, number]
+
+/** How a part comes or goes, and when: milliseconds after its click, and how long it takes. */
+export type Motion = { at: number; dur: number } & (
+  | { effect: 'appear' | 'fade' }
+  | { effect: 'fly' | 'wipe'; side: Side }
+  | { effect: 'zoom'; scale: number; fade: boolean }
+)
+
 /** A part of a slide that comes or goes at a click, drawn alone over a clear ground. */
 export interface SlideLayer {
   image: CardImage
@@ -14,6 +24,8 @@ export interface SlideLayer {
   from: number
   /** The click it leaves at. */
   until?: number
+  enter?: Motion
+  leave?: Motion
 }
 
 /** A slide's builds: the slide without its animated parts, and those parts. */
@@ -45,6 +57,9 @@ const MAX_LINES = 60
 const MAX_LINE_CHARS = 240
 const MAX_STEPS = 60
 const MAX_LAYERS = 40
+const MAX_AT = 60_000
+const MAX_DUR = 20_000
+const MAX_SCALE = 4
 
 /** The deck card's parts as deck.css lays them out. */
 export const DECK_WIDTH = 720
@@ -73,6 +88,33 @@ function readLine(raw: unknown): SlideLine | null {
 const isStep = (n: unknown, steps: number): n is number =>
   typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= steps
 
+const within = (n: unknown, most: number): n is number =>
+  typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= most
+
+function readSide(raw: unknown, straight: boolean): Side | null {
+  if (!Array.isArray(raw) || raw.length !== 2) return null
+  const [x, y] = raw as unknown[]
+  const unit = (n: unknown): n is number => n === -1 || n === 0 || n === 1
+  if (!unit(x) || !unit(y) || (x === 0 && y === 0) || (straight && x !== 0 && y !== 0)) return null
+  return [x, y]
+}
+
+/** A motion Wis can play, or none. */
+function readMotion(raw: unknown): Motion | undefined {
+  if (!isRecord(raw)) return undefined
+  const { at, dur, effect, scale, fade } = raw
+  if (!within(at, MAX_AT) || !within(dur, MAX_DUR)) return undefined
+  if (effect === 'appear' || effect === 'fade') return { effect, at, dur }
+  if (effect === 'fly' || effect === 'wipe') {
+    const side = readSide(raw.side, effect === 'wipe')
+    return side ? { effect, side, at, dur } : undefined
+  }
+  if (effect === 'zoom' && finite(scale) && scale >= 0 && scale <= MAX_SCALE && typeof fade === 'boolean') {
+    return { effect, scale, fade, at, dur }
+  }
+  return undefined
+}
+
 function readLayer(raw: unknown, steps: number): SlideLayer | null {
   if (!isRecord(raw) || !Array.isArray(raw.at) || raw.at.length !== 4 || !isStep(raw.from, steps)) return null
   const image = readImage(raw.image)
@@ -82,7 +124,12 @@ function readLayer(raw: unknown, steps: number): SlideLayer | null {
   if (at[2] <= 0 || at[3] <= 0 || at[0] + at[2] > 1.001 || at[1] + at[3] > 1.001) return null
   const { from, until } = raw
   if (until !== undefined && !(isStep(until, steps) && until > from)) return null
-  return until === undefined ? { image, at, from } : { image, at, from, until }
+  const layer: SlideLayer = until === undefined ? { image, at, from } : { image, at, from, until }
+  const enter = readMotion(raw.enter)
+  const leave = readMotion(raw.leave)
+  if (enter) layer.enter = enter
+  if (leave) layer.leave = leave
+  return layer
 }
 
 /** A build whole, or none: its base lacks every part, so one part lost would leave the slide incomplete. */

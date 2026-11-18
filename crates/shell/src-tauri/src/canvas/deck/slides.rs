@@ -92,7 +92,7 @@ mod native {
 
     use base64::Engine;
 
-    use super::super::builds::{renumbered, Builds, SlideBuild};
+    use super::super::builds::{renumbered, Builds, SlideBuild, Target};
     use super::super::diagrams::Diagrams;
     use super::super::drawn::SlideShapes;
     use super::super::fills::Fills;
@@ -399,20 +399,20 @@ mod native {
 
         let drawn: Vec<Drawn> = serde_json::from_str(layers).ok()?;
         let mut total = base.len();
-        let found: Vec<(Drawn, (usize, Option<usize>))> = drawn
+        let found: Vec<(Drawn, &Target)> = drawn
             .into_iter()
             .map(|d| {
                 let target = build.targets.get(d.target)?;
                 let bytes = d.png.len().div_ceil(4) * 3;
                 total = total.saturating_add(bytes);
-                (bytes <= MAX_FULL_BYTES).then_some((d, (target.from, target.until)))
+                (bytes <= MAX_FULL_BYTES).then_some((d, target))
             })
             .collect::<Option<_>>()?;
         if found.is_empty() || base.len() > MAX_FULL_BYTES || total > MAX_BUILD_BYTES {
             return None;
         }
 
-        let times: Vec<_> = found.iter().map(|(_, time)| *time).collect();
+        let times: Vec<_> = found.iter().map(|(_, t)| (t.from, t.until)).collect();
         let (steps, times) = renumbered(&times);
         Some(PageBuild {
             steps,
@@ -420,11 +420,13 @@ mod native {
             layers: found
                 .into_iter()
                 .zip(times)
-                .map(|((d, _), (from, until))| PageLayer {
+                .map(|((d, target), (from, until))| PageLayer {
                     png: d.png,
                     at: d.at,
                     from,
                     until,
+                    enter: target.enter,
+                    leave: target.leave,
                 })
                 .collect(),
         })
@@ -551,8 +553,13 @@ mod native {
 
         #[test]
         fn a_build_keeps_the_parts_found_and_closes_up_the_clicks() {
-            use super::super::super::builds::Target;
+            use super::super::super::layers::{Effect, Motion};
 
+            let fade = Motion {
+                effect: Effect::Fade,
+                at: 250,
+                dur: 500,
+            };
             let target = |from, until| Target {
                 shape: "3".into(),
                 at: None,
@@ -561,6 +568,8 @@ mod native {
                 fill: false,
                 from,
                 until,
+                enter: None,
+                leave: until.map(|_| fade),
             };
             let build = SlideBuild {
                 steps: 3,
@@ -572,6 +581,8 @@ mod native {
             assert_eq!(made.steps, 2);
             let times: Vec<_> = made.layers.iter().map(|l| (l.from, l.until)).collect();
             assert_eq!(times, vec![(1, None), (0, Some(2))]);
+            let motions: Vec<_> = made.layers.iter().map(|l| (l.enter, l.leave)).collect();
+            assert_eq!(motions, vec![(None, None), (None, Some(fade))]);
             assert_eq!(made.layers[1].png, "cQ==");
             assert_eq!(composed(&build, b"base", "[]"), None);
             assert_eq!(composed(&build, b"base", "nope"), None);
@@ -585,7 +596,6 @@ mod native {
 
         #[test]
         fn a_build_past_the_slide_s_limits_is_left_out_whole() {
-            use super::super::super::builds::Target;
             use super::super::super::layers::MAX_BUILD_BYTES;
             use super::super::super::MAX_FULL_BYTES;
 
@@ -597,6 +607,8 @@ mod native {
                 fill: false,
                 from: 1,
                 until: None,
+                enter: None,
+                leave: None,
             };
             let build = SlideBuild {
                 steps: 1,
