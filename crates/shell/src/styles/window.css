@@ -6963,7 +6963,7 @@ body.motion-off .kb-wpanel-backdrop { animation-duration: 0s !important; }
 .kb-ws-menu button:disabled { opacity: 0.4; cursor: default; }
 
 /* Floating customize card under the row: swatch grid + icon picker,
-   centered on the popover row. */
+   centered on the popover row and never wider than the popover. */
 .kb-ws-editpop {
   position: absolute;
   top: calc(100% + 2px);
@@ -6979,7 +6979,7 @@ body.motion-off .kb-wpanel-backdrop { animation-duration: 0s !important; }
   flex-direction: column;
   gap: 6px;
   width: max-content;
-  max-width: 232px;
+  max-width: min(232px, calc(100% + 16px));
 }
 .glass-menus .kb-ws-editpop {
   background: rgba(255, 255, 255, 0.85);
@@ -7951,6 +7951,8 @@ body.motion-off .kb-wpanel-backdrop { animation-duration: 0s !important; }
   transform: translateX(0.5px);
 }
 .kb-ws-editpop .kb-iconpick { padding: 0; }
+.kb-ws-editpop .kb-iconpick-tabs { flex-wrap: wrap; }
+.kb-ws-editpop .kb-iconpick-grid { grid-template-columns: repeat(auto-fill, 24px); }
 .kb-ws-container {
   display: flex;
   flex-direction: column;

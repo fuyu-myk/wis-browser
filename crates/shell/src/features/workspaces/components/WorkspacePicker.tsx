@@ -38,7 +38,6 @@ interface WorkspacePickerProps {
 
 type Menu = 'edit' | 'add' | null
 
-const EDIT_WIDTH = 210
 const ADD_WIDTH = 190
 /** One icon plus the gap after it, when the strip has fewer than two. */
 const FALLBACK_STEP = 30
@@ -69,7 +68,7 @@ export function WorkspacePicker({ state, onOpenChange }: WorkspacePickerProps) {
   const activePrivate = isPrivate(state, activeId)
   const order = state.workspaces.map((w) => w.id).join(',')
 
-  const edit = useSidebarPlacement(menu === 'edit', frameRef, EDIT_WIDTH)
+  const edit = useSidebarPlacement(menu === 'edit', frameRef, 'fill')
   const add = useSidebarPlacement(menu === 'add', addRef, ADD_WIDTH)
 
   useEffect(() => {

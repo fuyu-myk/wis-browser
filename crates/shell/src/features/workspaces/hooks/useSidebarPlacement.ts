@@ -1,20 +1,22 @@
 import { useLayoutEffect, useState, type CSSProperties, type RefObject } from 'react'
 
 import { motionStill } from '@/lib/motion'
+import { sidebarSpan } from '@/features/workspaces/lib/placement'
 
 const PLACE_FALLBACK_MS = 320
 const STILL_PLACE_MS = 32
 const MARGIN = 8
 
 /**
- * Places a popover under `anchor`, kept inside the sidebar it sits in. A
- * collapsed sidebar expands as the popover opens, so `placed` waits for that
- * width transition before the popover shows.
+ * Places a popover under `anchor`, kept inside the sidebar it sits in, `width`
+ * wide or as wide as the sidebar (`'fill'`). A collapsed sidebar expands as
+ * the popover opens, so `placed` waits for that width transition before the
+ * popover shows.
  */
 export function useSidebarPlacement(
   open: boolean,
   anchor: RefObject<HTMLElement | null>,
-  width: number,
+  width: number | 'fill',
 ): { style: CSSProperties; placed: boolean } {
   const [style, setStyle] = useState<CSSProperties>({})
   const [placed, setPlaced] = useState(false)
@@ -32,10 +34,8 @@ export function useSidebarPlacement(
       if (!el) return
       const rect = el.getBoundingClientRect()
       const bounds = (el.closest('.kb-side') as HTMLElement | null)?.getBoundingClientRect()
-      const innerLeft = (bounds?.left ?? 0) + MARGIN
-      const innerRight = (bounds?.right ?? window.innerWidth) - MARGIN
-      const left = Math.max(innerLeft, Math.min(rect.left, innerRight - width))
-      setStyle({ top: rect.bottom + 6, left, width })
+      const side = { left: bounds?.left ?? 0, right: bounds?.right ?? window.innerWidth }
+      setStyle({ top: rect.bottom + 6, ...sidebarSpan(rect.left, side, width, MARGIN) })
     }
     place()
 
