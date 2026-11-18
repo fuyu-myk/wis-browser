@@ -167,6 +167,30 @@ pub(super) fn layouts(file: &mut Archive, slide: &str) -> Vec<String> {
     out
 }
 
+/// A part's relationships: id to the part each names.
+pub(super) fn relations(file: &mut Archive, from: &str) -> HashMap<String, String> {
+    let Some(name) = from.rsplit('/').next() else {
+        return HashMap::new();
+    };
+    let Some(rels) = part(file, &format!("{}_rels/{name}.rels", dir_of(from))) else {
+        return HashMap::new();
+    };
+    links(&rels)
+        .into_iter()
+        .map(|link| (link.id, resolve(dir_of(from), &link.target)))
+        .collect()
+}
+
+/// The theme a master uses, as a part name.
+pub(super) fn theme_part(file: &mut Archive, master: &str) -> Option<String> {
+    let name = master.rsplit('/').next()?;
+    let rels = part(file, &format!("{}_rels/{name}.rels", dir_of(master)))?;
+    let link = links(&rels)
+        .into_iter()
+        .find(|l| l.kind.ends_with("/theme"))?;
+    Some(resolve(dir_of(master), &link.target))
+}
+
 /// What `read` makes of each of a slide's layout and master, kept by part
 /// for the slides that share them.
 pub(super) fn from_layouts<T: Clone>(

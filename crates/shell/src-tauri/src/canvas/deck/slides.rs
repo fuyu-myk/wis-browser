@@ -59,9 +59,15 @@ fn child(folder: &std::path::Path) -> i32 {
     let notes = super::notes::speaker_notes(&bytes);
     let builds = super::builds::slide_builds(&bytes);
     let fills = super::fills::stretched_fills(&bytes);
+    let diagrams = super::diagrams::slide_diagrams(&bytes);
+    let page = folder.join("page");
+    let made = std::fs::create_dir(&page).is_ok();
+    let mut put =
+        |name: &str, picture: &[u8]| made && std::fs::write(page.join(name), picture).is_ok();
+    let drawn = super::drawn::slide_shapes(&bytes, &mut put);
     drop(bytes);
 
-    let mut delivery = native::Delivery::new(notes, builds, fills);
+    let mut delivery = native::Delivery::new(notes, builds, fills, diagrams, drawn);
     let rendered = native::render(&file, folder, MAX_SLIDES, &mut delivery);
     let ended = match rendered {
         Some(0) => super::render::Emitted::End {
@@ -87,6 +93,8 @@ mod native {
     use base64::Engine;
 
     use super::super::builds::{renumbered, Builds, SlideBuild};
+    use super::super::diagrams::Diagrams;
+    use super::super::drawn::SlideShapes;
     use super::super::fills::Fills;
     use super::super::layers::{PageBuild, PageLayer};
     use super::super::notes::Notes;
@@ -256,6 +264,8 @@ mod native {
         notes: Option<Notes>,
         builds: Option<Builds>,
         fills: Option<Fills>,
+        diagrams: Option<Diagrams>,
+        drawn: Option<SlideShapes>,
         sent: usize,
         /// Slides the file shows, past those drawn.
         shown: usize,
@@ -263,11 +273,19 @@ mod native {
     }
 
     impl Delivery {
-        pub fn new(notes: Option<Notes>, builds: Option<Builds>, fills: Option<Fills>) -> Self {
+        pub fn new(
+            notes: Option<Notes>,
+            builds: Option<Builds>,
+            fills: Option<Fills>,
+            diagrams: Option<Diagrams>,
+            drawn: Option<SlideShapes>,
+        ) -> Self {
             Self {
                 notes,
                 builds,
                 fills,
+                diagrams,
+                drawn,
                 sent: 0,
                 shown: 0,
                 failed: false,
@@ -283,14 +301,18 @@ mod native {
         }
 
         /// What the renderer takes from the file: the parts to find on each
-        /// slide, and where shapes are filled with a stretched picture.
-        /// `shown` lets it check that it drew the slides the file lists.
+        /// slide, where shapes are filled with a stretched picture, the
+        /// diagrams to draw where Quick Look left them empty, and each
+        /// slide's shapes and places. `shown` lets it check that it drew the
+        /// slides the file lists.
         fn plan(&self) -> String {
             let shown = self
                 .builds
                 .as_ref()
                 .map(|b| b.shown)
-                .or(self.fills.as_ref().map(|f| f.shown));
+                .or(self.fills.as_ref().map(|f| f.shown))
+                .or(self.diagrams.as_ref().map(|d| d.shown))
+                .or(self.drawn.as_ref().map(|d| d.shown));
             let Some(shown) = shown else {
                 return "null".to_owned();
             };
@@ -301,7 +323,10 @@ mod native {
                 .map(|b| b.as_ref().map(|b| &b.targets))
                 .collect();
             let stretch = self.fills.as_ref().map_or(&[][..], |f| &f.slides[..]);
-            serde_json::json!({ "shown": shown, "slides": slides, "stretch": stretch }).to_string()
+            let diagrams = self.diagrams.as_ref().map_or(&[][..], |d| &d.slides[..]);
+            let shapes = self.drawn.as_ref().map_or(&[][..], |d| &d.slides[..]);
+            serde_json::json!({ "shown": shown, "slides": slides, "stretch": stretch, "diagrams": diagrams, "shapes": shapes })
+                .to_string()
         }
 
         fn page(&mut self, at: usize, count: usize, picture: Picture) -> Emitted {
@@ -493,6 +518,7 @@ mod native {
 
     #[cfg(test)]
     mod tests {
+        use super::super::super::drawn::Element;
         use super::*;
 
         #[test]
@@ -510,7 +536,7 @@ mod native {
                 shown: 2,
                 notes: vec![Some("First".to_owned()), None],
             });
-            let mut delivery = Delivery::new(notes, None, None);
+            let mut delivery = Delivery::new(notes, None, None, None, None);
             let Emitted::Page { notes, lines, .. } = delivery.page(0, 2, picture()) else {
                 panic!("a page");
             };
@@ -605,12 +631,34 @@ mod native {
                 slides: vec![vec![[0.1, 0.1, 0.5, 0.2]], vec![]],
             };
             let plan: serde_json::Value =
-                serde_json::from_str(&Delivery::new(None, None, Some(fills)).plan()).unwrap();
+                serde_json::from_str(&Delivery::new(None, None, Some(fills), None, None).plan())
+                    .unwrap();
             assert_eq!(
                 plan,
-                serde_json::json!({ "shown": 2, "slides": [], "stretch": [[[0.1, 0.1, 0.5, 0.2]], []] })
+                serde_json::json!({ "shown": 2, "slides": [], "stretch": [[[0.1, 0.1, 0.5, 0.2]], []], "diagrams": [], "shapes": [] })
             );
-            assert_eq!(Delivery::new(None, None, None).plan(), "null");
+            assert_eq!(Delivery::new(None, None, None, None, None).plan(), "null");
+        }
+
+        #[test]
+        fn the_renderer_gets_each_slide_s_shapes_and_places() {
+            let drawn = SlideShapes {
+                shown: 3,
+                slides: vec![vec![Element::Keep {
+                    at: [0.1, 0.2, 0.3, 0.4],
+                    rot: 0.0,
+                    words: false,
+                    behind: false,
+                }]],
+            };
+            let plan: serde_json::Value =
+                serde_json::from_str(&Delivery::new(None, None, None, None, Some(drawn)).plan())
+                    .unwrap();
+            assert_eq!(plan["shown"], 3);
+            assert_eq!(
+                plan["shapes"],
+                serde_json::json!([[{ "at": [0.1, 0.2, 0.3, 0.4] }]])
+            );
         }
 
         fn places(home: &str) -> Places {

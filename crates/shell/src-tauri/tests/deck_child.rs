@@ -290,7 +290,6 @@ fn a_powerpoint_deck_comes_out_as_pictures_lines_and_notes() {
         "slides: {} of {total} pages, {texts} lines, {noted} with notes",
         pages.len()
     );
-    assert!(texts > 0);
     if let Some(want) = std::env::var_os("WIS_SLIDES_TEXT") {
         let lines: Vec<&str> = pages
             .iter()
@@ -371,6 +370,7 @@ fn a_powerpoint_deck_comes_out_as_pictures_lines_and_notes() {
             }
         }
     }
+    assert!(texts > 0, "no slide has text");
 }
 
 fn decode(value: &Value) -> Vec<u8> {

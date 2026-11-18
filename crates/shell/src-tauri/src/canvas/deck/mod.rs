@@ -5,14 +5,26 @@
 #[cfg(target_os = "macos")]
 mod builds;
 #[cfg(target_os = "macos")]
+mod diagrams;
+#[cfg(target_os = "macos")]
+mod drawn;
+#[cfg(target_os = "macos")]
 mod fills;
 mod layers;
 #[cfg(target_os = "macos")]
 mod notes;
 #[cfg(target_os = "macos")]
+mod outline;
+#[cfg(target_os = "macos")]
+mod pictures;
+#[cfg(target_os = "macos")]
 mod pptx;
 mod render;
+#[cfg(target_os = "macos")]
+mod shapes;
 mod slides;
+#[cfg(target_os = "macos")]
+mod theme;
 
 use std::borrow::Cow;
 use std::sync::Arc;

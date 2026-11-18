@@ -43,173 +43,6 @@ private let buildSeconds: TimeInterval = 40
 private let maxParts = 600
 private let maxAttachmentBytes = 256 * 1024 * 1024
 
-/// Shrinks the text of boxes it overflows. A box whose overflow
-/// shrinking cannot help keeps its size. Then each slide's box
-/// and lines of text, as fractions.
-private let measure = """
-const all = (sel, root = document) => Array.from((root === document ? Document : Element).prototype.querySelectorAll.call(root, sel))
-const range = () => Document.prototype.createRange.call(document)
-const started = performance.now()
-for (const box of all('div.slide div[style*="position:absolute"]')) {
-  if (performance.now() - started > 3000) break
-  const over = () => box.scrollHeight - box.clientHeight
-  const start = over()
-  if (start <= 4) continue
-  const runs = all('p, span', box)
-  const sizes = runs.map((r) => parseFloat(getComputedStyle(r).fontSize))
-  const set = (k) => runs.forEach((r, i) => { r.style.fontSize = sizes[i] * k + 'px' })
-  let k = 1
-  while (over() > 4 && k > 0.55) { k -= 0.05; set(k) }
-  if (over() >= start) set(1)
-}
-await Promise.all(all('img').map((img) => img.decode().catch(() => {})))
-const pieces = (node, b) => {
-  const out = []
-  const piece = range()
-  let at = 0
-  for (const word of node.data.split(/(\\s+)/)) {
-    const end = at + word.length
-    if (word.trim()) {
-      piece.setStart(node, at)
-      piece.setEnd(node, end)
-      const q = piece.getBoundingClientRect()
-      const last = out[out.length - 1]
-      if (last && Math.abs(last.top - q.top) < q.height / 2) {
-        last.right = Math.max(last.right, q.right)
-        last.bottom = Math.max(last.bottom, q.bottom)
-        last.text += ' ' + word
-      } else {
-        out.push({ left: q.left, top: q.top, right: q.right, bottom: q.bottom, text: word })
-      }
-    }
-    at = end
-  }
-  return out.slice(0, 240).map((p) => [(p.left - b.left) / b.width, (p.top - b.top) / b.height, (p.right - p.left) / b.width, (p.bottom - p.top) / b.height, p.text])
-}
-return JSON.stringify(all('div.slide').map((slide, index) => {
-  const b = slide.getBoundingClientRect()
-  const lines = []
-  const walk = Document.prototype.createTreeWalker.call(document, slide, NodeFilter.SHOW_TEXT)
-  for (let n = walk.nextNode(); n && lines.length < 240; n = walk.nextNode()) {
-    if (n.data.trim()) for (const piece of pieces(n, b)) lines.push(piece)
-  }
-  return { index, w: b.width, h: b.height, lines }
-}))
-"""
-
-/// Finds a slide's animated parts: by their place, a drawn shape by its
-/// middle (Quick Look pads its picture), else by their text; a paragraph is
-/// its shape's n-th `p`. Gives the targets found, and keeps the parts for
-/// `staging`. Reaches the page only through prototypes, since its elements'
-/// names could shadow `document`'s own.
-private let find = """
-const get = (proto, name, el) => Object.getOwnPropertyDescriptor(proto, name).get.call(el)
-const slide = Document.prototype.querySelectorAll.call(document, 'div.slide')[at]
-const b = Element.prototype.getBoundingClientRect.call(slide)
-const flat = (t) => (t || '').replace(/\\s+/g, '')
-const tops = Array.from(get(Element.prototype, 'children', slide)).map((el) => {
-  const r = Element.prototype.getBoundingClientRect.call(el)
-  return { el, x: r.left - b.left, y: r.top - b.top, w: r.width, h: r.height, text: flat(get(Node.prototype, 'textContent', el)) }
-})
-const near = (a, c) => Math.abs(a - c) <= 2.5
-const claimed = new Set()
-const shapes = new Map()
-const found = []
-JSON.parse(targets).forEach((t, i) => {
-  let held = shapes.get(t.shape)
-  if (held === undefined) {
-    const free = tops.filter((c) => !claimed.has(c))
-    if (t.at) {
-      const [x, y, w, h] = [t.at[0] * b.width, t.at[1] * b.height, t.at[2] * b.width, t.at[3] * b.height]
-      held = free.find((c) => near(c.x, x) && near(c.y, y) && near(c.w, w) && near(c.h, h))
-        ?? free.find((c) => Math.abs(c.x + c.w / 2 - x - w / 2) <= 3 && Math.abs(c.y + c.h / 2 - y - h / 2) <= 3
-          && c.w >= w && c.w - w <= 50 && c.h >= h && c.h - h <= 50)
-    }
-    const text = flat(t.text.join(''))
-    if (!held && text) held = free.find((c) => c.text === text)
-    shapes.set(t.shape, held ?? null)
-    if (held) claimed.add(held)
-  }
-  if (!held) return
-  const parts = t.paras
-    ? Array.from(Element.prototype.querySelectorAll.call(held.el, 'p')).slice(t.paras[0], t.paras[1] + 1)
-    : [held.el]
-  if (parts.length === 0) return
-  found.push({ target: i, parts, paragraph: Boolean(t.paras), el: held.el, slide })
-})
-window.__wisParts = found
-return found.map((f) => f.target)
-"""
-
-/// Shows the page as `mode` asks: `base` hides every part found, `part`
-/// shows part `index` alone over a clear ground, anything else resets.
-private let staging = """
-const get = (proto, name, el) => Object.getOwnPropertyDescriptor(proto, name).get.call(el)
-const classes = (el) => get(Element.prototype, 'classList', el)
-const pick = (sel) => Document.prototype.querySelector.call(document, sel)
-if (!Document.prototype.getElementById.call(document, 'wis-build-style')) {
-  const style = Document.prototype.createElement.call(document, 'style')
-  style.id = 'wis-build-style'
-  style.textContent = '.wis-hide{visibility:hidden!important}.wis-show{visibility:visible!important}.wis-clear{background:transparent!important}'
-  Node.prototype.appendChild.call(pick('head') ?? pick('html'), style)
-}
-for (const el of Array.from(Document.prototype.querySelectorAll.call(document, '.wis-hide, .wis-show, .wis-clear'))) {
-  classes(el).remove('wis-hide', 'wis-show', 'wis-clear')
-}
-const parts = window.__wisParts ?? []
-if (mode === 'base') {
-  for (const f of parts) for (const p of f.parts) classes(p).add('wis-hide')
-} else if (mode === 'part' && parts[index]) {
-  const f = parts[index]
-  for (const el of [pick('html'), pick('body'), f.slide]) if (el) classes(el).add('wis-clear')
-  for (const el of Array.from(get(Element.prototype, 'children', f.slide))) classes(el).add('wis-hide')
-  for (const other of Array.from(Document.prototype.querySelectorAll.call(document, 'div.slide'))) {
-    if (other !== f.slide) classes(other).add('wis-hide')
-  }
-  if (f.paragraph) {
-    for (const p of f.parts) classes(p).add('wis-show')
-  } else {
-    classes(f.el).remove('wis-hide')
-    classes(f.el).add('wis-show')
-    for (const other of parts) if (other.paragraph && other.el === f.el) for (const p of other.parts) classes(p).add('wis-hide')
-  }
-}
-return true
-"""
-
-/// Stretches the pictures that fill shapes, which Quick Look draws tiled at
-/// their own size, at the places the file gives, when the page has the
-/// slides the file shows.
-private let stretching = """
-const get = (proto, name, el) => Object.getOwnPropertyDescriptor(proto, name).get.call(el)
-const slides = Array.from(Document.prototype.querySelectorAll.call(document, 'div.slide'))
-if (slides.length !== shown) return 0
-const near = (a, c) => Math.abs(a - c) <= 2.5
-let done = 0
-JSON.parse(fills).forEach((places, at) => {
-  const slide = slides[at]
-  if (!slide || places.length === 0) return
-  const b = Element.prototype.getBoundingClientRect.call(slide)
-  for (const el of Array.from(get(Element.prototype, 'children', slide))) {
-    if (getComputedStyle(el).backgroundImage === 'none') continue
-    const r = Element.prototype.getBoundingClientRect.call(el)
-    const fits = ([x, y, w, h]) => near(r.left - b.left, x * b.width) && near(r.top - b.top, y * b.height)
-      && near(r.width, w * b.width) && near(r.height, h * b.height)
-    if (!places.some(fits)) continue
-    CSSStyleDeclaration.prototype.setProperty.call(get(HTMLElement.prototype, 'style', el), 'background-size', '100% 100%', 'important')
-    done += 1
-  }
-})
-return done
-"""
-
-/// Scrolls slide `at` to the top and gives its box in the view.
-private let show = """
-const slide = Document.prototype.querySelectorAll.call(document, 'div.slide')[at]
-window.scrollTo(0, slide.offsetTop)
-const b = slide.getBoundingClientRect()
-return [b.left, b.top, b.width, b.height]
-"""
 
 final class Done: @unchecked Sendable {
     var code: Int32?
@@ -246,9 +79,14 @@ public func wisSlidesRender(
 private func render(_ file: URL, _ work: URL, _ max: Int, _ builds: String?, _ sink: Sink) async -> Int32 {
     guard let page = quickLook(file, work) else { return 1 }
     guard let view = await Renderer.made(work), await view.load(page) else { return 2 }
-    await view.stretch(builds)
+    var plan = builds.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+    await view.stretch(plan)
+    await view.draw(plan)
+    await view.shape(plan)
+    let parts = (shown: plan?["shown"] as? Int, slides: plan?["slides"] as? [Any])
+    plan = nil
     guard let slides = await view.measured(), !slides.isEmpty else { return 2 }
-    let planned = plans(builds, drawn: slides.count)
+    let planned = plans(parts.shown, parts.slides, drawn: slides.count)
     let buildsUntil = Date().addingTimeInterval(buildSeconds)
     var partsLeft = maxParts
     for (at, slide) in slides.prefix(max).enumerated() {
@@ -287,10 +125,8 @@ private func withOptionalCString<T>(_ text: String?, _ body: (UnsafePointer<CCha
 
 /// Each drawn slide's parts to find, as JSON, when Rust's list of slides
 /// matches the slides Quick Look drew.
-private func plans(_ builds: String?, drawn: Int) -> [Int: String] {
-    guard let builds, let root = try? JSONSerialization.jsonObject(with: Data(builds.utf8)) as? [String: Any],
-          let shown = root["shown"] as? Int, shown == drawn,
-          let slides = root["slides"] as? [Any] else { return [:] }
+private func plans(_ shown: Int?, _ slides: [Any]?, drawn: Int) -> [Int: String] {
+    guard let shown, shown == drawn, let slides else { return [:] }
     var out: [Int: String] = [:]
     for (at, entry) in slides.enumerated() {
         guard let targets = entry as? [Any], !targets.isEmpty,
@@ -431,16 +267,31 @@ final class Renderer {
         return false
     }
 
-    func stretch(_ plan: String?) async {
-        guard let plan, let root = try? JSONSerialization.jsonObject(with: Data(plan.utf8)) as? [String: Any],
-              let shown = root["shown"] as? Int, let fills = root["stretch"] as? [Any], !fills.isEmpty,
+    func stretch(_ plan: [String: Any]?) async {
+        guard let plan, let shown = plan["shown"] as? Int, let fills = plan["stretch"] as? [Any], !fills.isEmpty,
               let json = try? JSONSerialization.data(withJSONObject: fills) else { return }
         _ = try? await web.callAsyncJavaScript(
-            stretching, arguments: ["shown": shown, "fills": String(decoding: json, as: UTF8.self)], contentWorld: .defaultClient)
+            PageScripts.stretching, arguments: ["shown": shown, "fills": String(decoding: json, as: UTF8.self)], contentWorld: .defaultClient)
+    }
+
+    func draw(_ plan: [String: Any]?) async {
+        guard let plan, let shown = plan["shown"] as? Int, let diagrams = plan["diagrams"] as? [Any],
+              diagrams.contains(where: { ($0 as? [Any])?.isEmpty == false }),
+              let json = try? JSONSerialization.data(withJSONObject: diagrams) else { return }
+        _ = try? await web.callAsyncJavaScript(
+            PageScripts.drawing, arguments: ["shown": shown, "diagrams": String(decoding: json, as: UTF8.self)], contentWorld: .defaultClient)
+    }
+
+    func shape(_ plan: [String: Any]?) async {
+        guard let plan, let shown = plan["shown"] as? Int, let shapes = plan["shapes"] as? [Any],
+              shapes.contains(where: { ($0 as? [Any])?.isEmpty == false }),
+              let json = try? JSONSerialization.data(withJSONObject: shapes) else { return }
+        let arguments: [String: Any] = ["shown": shown, "shapes": String(decoding: json, as: UTF8.self)]
+        _ = try? await web.callAsyncJavaScript(PageScripts.shaping, arguments: arguments, contentWorld: .defaultClient)
     }
 
     func measured() async -> [Measured]? {
-        guard let text = try? await web.callAsyncJavaScript(measure, contentWorld: .defaultClient) as? String,
+        guard let text = try? await web.callAsyncJavaScript(PageScripts.measure, contentWorld: .defaultClient) as? String,
               let slides = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [[String: Any]] else { return nil }
         let measured = slides.compactMap { slide -> Measured? in
             guard let index = slide["index"] as? Int, let w = slide["w"] as? Double, let h = slide["h"] as? Double,
@@ -456,7 +307,7 @@ final class Renderer {
     }
 
     func picture(_ slide: Measured) async -> Pictures? {
-        guard let box = try? await web.callAsyncJavaScript(show, arguments: ["at": slide.index], contentWorld: .defaultClient) as? [Double],
+        guard let box = try? await web.callAsyncJavaScript(PageScripts.show, arguments: ["at": slide.index], contentWorld: .defaultClient) as? [Double],
               box.count == 4 else { return nil }
         try? await Task.sleep(nanoseconds: 60_000_000)
         let scale = fullSide / max(slide.width, slide.height)
@@ -473,9 +324,9 @@ final class Renderer {
     /// The slide without the parts of `targets` found on it, and each of
     /// those parts alone over a clear ground; nil when none is found.
     func layered(_ slide: Measured, _ targets: String, size: (UInt32, UInt32), until: Date) async -> Layered? {
-        guard let box = try? await web.callAsyncJavaScript(show, arguments: ["at": slide.index], contentWorld: .defaultClient) as? [Double],
+        guard let box = try? await web.callAsyncJavaScript(PageScripts.show, arguments: ["at": slide.index], contentWorld: .defaultClient) as? [Double],
               box.count == 4,
-              let found = try? await web.callAsyncJavaScript(find, arguments: ["at": slide.index, "targets": targets], contentWorld: .defaultClient) as? [Int],
+              let found = try? await web.callAsyncJavaScript(PageScripts.find, arguments: ["at": slide.index, "targets": targets], contentWorld: .defaultClient) as? [Int],
               !found.isEmpty else { return nil }
         let scale = fullSide / max(slide.width, slide.height)
         var layers: [[String: Any]] = []
@@ -515,7 +366,7 @@ final class Renderer {
     }
 
     private func stage(_ mode: String, _ index: Int = 0) async -> Bool {
-        let done = try? await web.callAsyncJavaScript(staging, arguments: ["mode": mode, "index": index], contentWorld: .defaultClient)
+        let done = try? await web.callAsyncJavaScript(PageScripts.staging, arguments: ["mode": mode, "index": index], contentWorld: .defaultClient)
         try? await Task.sleep(nanoseconds: 40_000_000)
         return (done as? Bool) == true
     }

@@ -7,7 +7,7 @@ use std::process::Command;
 const DEFAULT_MACOS_TARGET: &str = "14.0";
 
 const TRANSLATION_BRIDGE: &str = "swift/Translation.swift";
-const SLIDES_RENDERER: &str = "swift/Slides.swift";
+const SLIDES_RENDERER: [&str; 2] = ["swift/Slides.swift", "swift/SlideScripts.swift"];
 
 fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
@@ -42,7 +42,7 @@ fn xcrun(args: &[&str]) -> String {
 /// library. The framework is weak-linked so Wis still launches on
 /// macOS releases that lack it.
 fn build_translation_bridge() {
-    build_swift("WisTranslation", TRANSLATION_BRIDGE);
+    build_swift("WisTranslation", &[TRANSLATION_BRIDGE]);
     println!("cargo:rustc-link-arg=-Wl,-weak_framework,Translation");
     // The download sheet's SwiftUI half, only from macOS 15.
     println!("cargo:rustc-link-arg=-Wl,-weak_framework,_Translation_SwiftUI");
@@ -50,7 +50,7 @@ fn build_translation_bridge() {
 
 /// The PowerPoint renderer the deck child runs on (`src/canvas/deck/slides.rs`).
 fn build_slides_renderer() {
-    build_swift("WisSlides", SLIDES_RENDERER);
+    build_swift("WisSlides", &SLIDES_RENDERER);
 }
 
 /// The Swift runtime ships with macOS. A build whose deployment target
@@ -62,9 +62,11 @@ fn link_swift_runtime() {
     println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
 }
 
-/// Compiles one Swift file into a static library `module` and links it.
-fn build_swift(module: &str, source: &str) {
-    println!("cargo:rerun-if-changed={source}");
+/// Compiles Swift files into a static library `module` and links it.
+fn build_swift(module: &str, sources: &[&str]) {
+    for source in sources {
+        println!("cargo:rerun-if-changed={source}");
+    }
     for var in [
         "MACOSX_DEPLOYMENT_TARGET",
         "DEVELOPER_DIR",
@@ -93,12 +95,12 @@ fn build_swift(module: &str, source: &str) {
         ])
         .args(["-module-name", module, "-sdk", &sdk])
         .args(["-target", &format!("{arch}-apple-macos{deployment}")])
-        .arg(source)
+        .args(sources)
         .arg("-o")
         .arg(out.join(format!("lib{module}.a")))
         .status()
         .expect("swiftc runs");
-    assert!(status.success(), "swiftc failed on {source}");
+    assert!(status.success(), "swiftc failed on {sources:?}");
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static={module}");
 }

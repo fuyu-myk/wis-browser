@@ -193,7 +193,7 @@ fn picture(data: &str, kind: ImageType) -> Picture {
 }
 
 /// The width and height a PNG's header gives.
-fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
+pub(super) fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
     if bytes.get(12..16)? != b"IHDR" {
         return None;
     }
