@@ -1,10 +1,11 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 
 import type { CanvasDoc } from '@/features/canvas/lib/canvas'
 import type { CardDeck } from '@/features/canvas/lib/canvasDeck'
+import type { DeckSlide } from '@/features/canvas/lib/cardDeck'
 import { imageSrc } from '@/features/canvas/lib/canvasImages'
-import { motionFrames, partMotion } from '@/features/canvas/lib/deckMotion'
-import { partShown, showKey, showMove, stepsOf, type ShowMove, type ShowPlace } from '@/features/canvas/lib/deckShow'
+import { motionFrames, partMotion, transitionFrames } from '@/features/canvas/lib/deckMotion'
+import { partShown, passes, showKey, showMove, stepsOf, type ShowMove, type ShowPlace } from '@/features/canvas/lib/deckShow'
 import { cx } from '@/lib/cx'
 
 import { CanvasMenu } from '@/features/canvas/components/CanvasMenu'
@@ -45,8 +46,9 @@ function DeckShow({ name, deck, at, step, full: opensFull, onMove, onLeave }: De
   const shown = Math.min(at, total - 1)
   const slide = deck.slides[shown]
   const played = Math.min(step, stepsOf(slide))
-  const latest = useRef({ deck, shown, played, onMove, onLeave })
-  latest.current = { deck, shown, played, onMove, onLeave }
+  const [passing, setPassing] = useState<ShowPlace | null>(null)
+  const latest = useRef({ deck, shown, played, passing, onMove, onLeave })
+  latest.current = { deck, shown, played, passing, onMove, onLeave }
   const moved = useRef<Moved | null>({ plays: true, to: { at: shown, step: played } })
   const playing = useRef<Animation[]>([])
 
@@ -76,8 +78,11 @@ function DeckShow({ name, deck, at, step, full: opensFull, onMove, onLeave }: De
   }, [])
   const go = useCallback((move: ShowMove) => {
     const { deck, shown, played, onMove } = latest.current
-    const to = showMove(deck.slides, { at: shown, step: played }, move)
-    moved.current = to.at === shown && to.step === played ? null : { plays: move === 'next', to }
+    const from = { at: shown, step: played }
+    const to = showMove(deck.slides, from, move)
+    const changed = to.at !== shown || to.step !== played
+    moved.current = changed ? { plays: move === 'next', to } : null
+    if (changed) setPassing(passes(deck.slides, from, to, move) ? from : null)
     onMove(to)
   }, [])
   const wake = useCallback(() => {
@@ -142,16 +147,35 @@ function DeckShow({ name, deck, at, step, full: opensFull, onMove, onLeave }: De
     playing.current = []
     const move = moved.current
     moved.current = null
-    const layers = latest.current.deck.slides[shown]?.build?.layers
-    if (!move?.plays || move.to.at !== shown || move.to.step !== played || !layers) return
+    const { deck, passing } = latest.current
+    const slide = deck.slides[shown]
+    const face = root.current?.querySelector<HTMLElement>('.canvas-show-face:not(.is-passing)')
+    const plays = move?.plays && move.to.at === shown && move.to.step === played && slide && face?.animate
+    if (!plays || played !== 0 || !slide.transition) {
+      if (passing) setPassing(null)
+    }
+    if (!plays) return
     const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    const parts = root.current?.querySelectorAll<HTMLImageElement>('.canvas-show-part') ?? []
-    layers.forEach((layer, i) => {
+    let after = 0
+    if (played === 0 && slide.transition) {
+      const { incoming, outgoing, timing } = transitionFrames(slide.transition, still)
+      const coming = face.animate(incoming, timing)
+      playing.current.push(coming)
+      const gone = root.current?.querySelector<HTMLElement>('.canvas-show-face.is-passing')
+      if (outgoing && gone) playing.current.push(gone.animate(outgoing, timing))
+      coming.finished.then(
+        () => setPassing((now) => (now === passing ? null : now)),
+        () => {},
+      )
+      after = slide.transition.dur
+    }
+    const parts = face.querySelectorAll<HTMLImageElement>('.canvas-show-part')
+    slide.build?.layers.forEach((layer, i) => {
       const part = parts[i]
       const motion = partMotion(layer, played)
-      if (!part || !motion || typeof part.animate !== 'function') return
+      if (!part || !motion) return
       const { frames, timing } = motionFrames(motion.motion, layer.at, motion.entering, still)
-      playing.current.push(part.animate(frames, timing))
+      playing.current.push(part.animate(frames, { ...timing, delay: (timing.delay ?? 0) + after }))
     })
   }, [shown, played])
 
@@ -185,32 +209,10 @@ function DeckShow({ name, deck, at, step, full: opensFull, onMove, onLeave }: De
       onContextMenu={(e) => e.preventDefault()}
     >
       <div className="canvas-show-frame" style={{ '--ratio': slide.image.w / slide.image.h } as CSSProperties}>
-        {slide.build ? (
-          <Fragment key={shown}>
-            <img className="canvas-show-picture" src={imageSrc(slide.build.base, true)} alt={label} draggable={false} />
-            {slide.build.layers.map((layer, i) => (
-              <img
-                key={i}
-                className={cx('canvas-show-part', { 'is-hidden': !partShown(layer, played) })}
-                style={{
-                  left: `${layer.at[0] * 100}%`,
-                  top: `${layer.at[1] * 100}%`,
-                  width: `${layer.at[2] * 100}%`,
-                  height: `${layer.at[3] * 100}%`,
-                }}
-                src={imageSrc(layer.image, true)}
-                alt=""
-                decoding="sync"
-                draggable={false}
-              />
-            ))}
-          </Fragment>
-        ) : (
-          <>
-            <img className="canvas-show-picture" src={imageSrc(slide.image, false)} alt="" draggable={false} />
-            <img key={shown} className="canvas-show-picture" src={imageSrc(slide.image, true)} alt={label} draggable={false} />
-          </>
+        {passing && passing.at !== shown && deck.slides[passing.at] && (
+          <SlideFace key={passing.at} slide={deck.slides[passing.at]} step={passing.step} label="" passing />
         )}
+        <SlideFace key={shown} slide={slide} step={played} label={label} />
       </div>
       <div
         className="canvas-show-bar"
@@ -257,6 +259,47 @@ function DeckShow({ name, deck, at, step, full: opensFull, onMove, onLeave }: De
           </svg>
         </button>
       </div>
+    </div>
+  )
+}
+
+interface SlideFaceProps {
+  slide: DeckSlide
+  step: number
+  label: string
+  passing?: boolean
+}
+
+/** A slide as it shows once `step` clicks have played; `passing` while a transition takes it away. */
+function SlideFace({ slide, step, label, passing = false }: SlideFaceProps) {
+  return (
+    <div className={cx('canvas-show-face', { 'is-passing': passing })} aria-hidden={passing || undefined}>
+      {slide.build ? (
+        <>
+          <img className="canvas-show-picture" src={imageSrc(slide.build.base, true)} alt={label} draggable={false} />
+          {slide.build.layers.map((layer, i) => (
+            <img
+              key={i}
+              className={cx('canvas-show-part', { 'is-hidden': !partShown(layer, step) })}
+              style={{
+                left: `${layer.at[0] * 100}%`,
+                top: `${layer.at[1] * 100}%`,
+                width: `${layer.at[2] * 100}%`,
+                height: `${layer.at[3] * 100}%`,
+              }}
+              src={imageSrc(layer.image, true)}
+              alt=""
+              decoding="sync"
+              draggable={false}
+            />
+          ))}
+        </>
+      ) : (
+        <>
+          <img className="canvas-show-picture" src={imageSrc(slide.image, false)} alt="" draggable={false} />
+          <img className="canvas-show-picture" src={imageSrc(slide.image, true)} alt={label} draggable={false} />
+        </>
+      )}
     </div>
   )
 }

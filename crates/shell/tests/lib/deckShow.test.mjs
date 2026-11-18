@@ -5,7 +5,7 @@ import { describe, test } from 'node:test'
 
 import { emptyDoc } from '../../src/features/canvas/lib/canvas.ts'
 import { deckCard } from '../../src/features/canvas/lib/canvasDeck.ts'
-import { partShown, showKey, showMove, soleDeck } from '../../src/features/canvas/lib/deckShow.ts'
+import { partShown, passes, showKey, showMove, soleDeck } from '../../src/features/canvas/lib/deckShow.ts'
 
 const press = (key, mods = {}) => ({ key, metaKey: false, ctrlKey: false, altKey: false, ...mods })
 const id = (n) => String(n).padStart(32, 'a')
@@ -90,5 +90,23 @@ describe('the deck F presents', () => {
     const note = { id: 'n', x: 0, y: 0, w: 200, text: 'Note' }
     assert.equal(soleDeck({ ...doc, cards: [note] }, ['n']), null)
     assert.equal(soleDeck({ ...doc, cards: [{ ...card, deck: { slides: [] } }] }, ['d']), null)
+  })
+})
+
+describe('a slide’s transition', () => {
+  const fade = { effect: 'fade', dur: 500 }
+  const slides = [{ image: { id: id(0), w: 16, h: 9 } }, { image: { id: id(1), w: 16, h: 9 }, transition: fade }]
+  const place = (at, step = 0) => ({ at, step })
+
+  test('plays on moving on to a slide that has one', () => {
+    assert.equal(passes(slides, place(0, 2), place(1), 'next'), true)
+  })
+
+  test('does not play for a click within a slide, a move back or a jump', () => {
+    assert.equal(passes(slides, place(1), place(1, 1), 'next'), false)
+    assert.equal(passes(slides, place(0), place(1), 'last'), false)
+    assert.equal(passes(slides, place(1), place(0), 'back'), false)
+    assert.equal(passes(slides, place(1), place(0), 'first'), false)
+    assert.equal(passes(slides.toReversed(), place(0), place(1), 'next'), false)
   })
 })

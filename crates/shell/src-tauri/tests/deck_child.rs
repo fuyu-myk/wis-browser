@@ -330,6 +330,11 @@ fn a_powerpoint_deck_comes_out_as_pictures_lines_and_notes() {
             .collect();
         println!("slide {}: {} steps, parts {parts:?}", i + 1, build["steps"]);
     }
+    let transitions: Vec<String> = pages
+        .iter()
+        .map(|p| p.get("transition").map_or("-".into(), Value::to_string))
+        .collect();
+    println!("transitions: {transitions:?}");
     if let Some(want) = std::env::var_os("WIS_SLIDES_BUILDS") {
         assert_eq!(built.len().to_string(), want.to_string_lossy());
     }
@@ -347,6 +352,13 @@ fn a_powerpoint_deck_comes_out_as_pictures_lines_and_notes() {
                 page["lines"].to_string(),
             )
             .unwrap();
+            if let Some(transition) = page.get("transition") {
+                std::fs::write(
+                    dir.join(format!("pptx-{i:02}.transition.json")),
+                    transition.to_string(),
+                )
+                .unwrap();
+            }
             if let Some(build) = page.get("build") {
                 std::fs::write(
                     dir.join(format!("pptx-{i:02}.base.jpg")),

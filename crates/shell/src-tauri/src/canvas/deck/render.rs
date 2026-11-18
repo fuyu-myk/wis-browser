@@ -30,6 +30,8 @@ pub(super) enum Emitted {
         notes: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         build: Option<super::layers::PageBuild>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        transition: Option<super::layers::Transition>,
     },
     End {
         total: usize,
@@ -365,6 +367,7 @@ mod native {
             lines: lines(page, bounds, rotation as i64),
             notes: None,
             build: None,
+            transition: None,
         })
     }
 
@@ -659,6 +662,7 @@ mod tests {
             lines: vec![(0.5, 0.25, 0.1, 0.05, "Hi".into())],
             notes: None,
             build: None,
+            transition: None,
         };
         let text = serde_json::to_string(&page).unwrap();
         assert_eq!(

@@ -67,6 +67,41 @@ impl Motion {
     }
 }
 
+/// A slide's transition.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Transition {
+    #[serde(flatten)]
+    pub effect: Change,
+    /// In milliseconds.
+    pub dur: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "effect", rename_all = "lowercase")]
+pub enum Change {
+    Fade,
+    /// The way `[x, y]` the slides move, y down as on screen, one of them 0
+    /// and the other -1 or 1.
+    Push {
+        toward: [i8; 2],
+    },
+    Wipe {
+        toward: [i8; 2],
+    },
+}
+
+impl Transition {
+    pub(super) fn fits(&self) -> bool {
+        let unit = |n: i8| (-1..=1).contains(&n);
+        let straight = |[x, y]: [i8; 2]| unit(x) && unit(y) && (x == 0) != (y == 0);
+        self.dur <= MAX_DUR
+            && match self.effect {
+                Change::Fade => true,
+                Change::Push { toward } | Change::Wipe { toward } => straight(toward),
+            }
+    }
+}
+
 /// A slide's builds as the renderer writes them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct PageBuild {
@@ -330,6 +365,29 @@ mod tests {
             }
         );
         assert!(serde_json::from_str::<Motion>(r#"{"effect":"spin","at":0,"dur":1}"#).is_err());
+    }
+
+    #[test]
+    fn a_transition_is_written_flat_and_kept_within_its_bounds() {
+        let push = Transition {
+            effect: Change::Push { toward: [0, -1] },
+            dur: 1250,
+        };
+        let json = serde_json::to_string(&push).expect("written");
+        assert_eq!(json, r#"{"effect":"push","toward":[0,-1],"dur":1250}"#);
+        assert_eq!(
+            serde_json::from_str::<Transition>(&json).expect("read"),
+            push
+        );
+        let fits = |effect, dur| Transition { effect, dur }.fits();
+        assert!(fits(Change::Fade, MAX_DUR));
+        assert!(fits(Change::Wipe { toward: [1, 0] }, 0));
+        assert!(!fits(Change::Fade, MAX_DUR + 1));
+        for toward in [[0, 0], [1, 1], [2, 0], [i8::MIN, 0], [0, i8::MIN]] {
+            assert!(!fits(Change::Push { toward }, 500), "{toward:?}");
+            assert!(!fits(Change::Wipe { toward }, 500), "{toward:?}");
+        }
+        assert!(serde_json::from_str::<Transition>(r#"{"effect":"vortex","dur":1}"#).is_err());
     }
 
     #[test]

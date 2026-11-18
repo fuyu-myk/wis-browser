@@ -337,12 +337,11 @@ mod native {
                 .filter(|notes| notes.shown == count)
                 .and_then(|notes| notes.notes.get_mut(at)?.take());
             let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
-            let build = self
-                .builds
-                .as_ref()
-                .filter(|builds| builds.shown == count)
+            let builds = self.builds.as_ref().filter(|builds| builds.shown == count);
+            let build = builds
                 .and_then(|builds| builds.slides.get(at)?.as_ref())
                 .and_then(|build| composed(build, picture.base?, picture.layers?));
+            let transition = builds.and_then(|builds| *builds.transitions.get(at)?);
             Emitted::Page {
                 w: picture.w,
                 h: picture.h,
@@ -351,6 +350,7 @@ mod native {
                 lines: lines(picture.lines),
                 notes,
                 build,
+                transition,
             }
         }
 
@@ -549,6 +549,39 @@ mod native {
             };
             assert_eq!(notes, None);
             assert_eq!(delivery.total(), 3);
+        }
+
+        #[test]
+        fn a_transition_goes_with_its_slide_only_when_the_counts_agree() {
+            use super::super::super::layers::{Change, Transition};
+
+            let picture = || Picture {
+                w: 2,
+                h: 1,
+                full: b"f",
+                small: b"s",
+                lines: "[]",
+                base: None,
+                layers: None,
+            };
+            let fade = Transition {
+                effect: Change::Fade,
+                dur: 500,
+            };
+            let builds = Some(Builds {
+                shown: 2,
+                slides: vec![None, None],
+                transitions: vec![Some(fade), None],
+            });
+            let mut delivery = Delivery::new(None, builds, None, None, None);
+            let Emitted::Page { transition, .. } = delivery.page(0, 2, picture()) else {
+                panic!("a page");
+            };
+            assert_eq!(transition, Some(fade), "with no build drawn");
+            let Emitted::Page { transition, .. } = delivery.page(0, 3, picture()) else {
+                panic!("a page");
+            };
+            assert_eq!(transition, None);
         }
 
         #[test]

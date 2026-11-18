@@ -64,6 +64,10 @@ export function showMove(slides: readonly DeckSlide[], place: ShowPlace, move: S
   return at > 0 ? { at: at - 1, step: stepsOf(slides[at - 1]) } : { at, step }
 }
 
+/** Whether a move from `from` to `to` brings a slide on with its transition. */
+export const passes = (slides: readonly DeckSlide[], from: ShowPlace, to: ShowPlace, move: ShowMove): boolean =>
+  move === 'next' && to.at !== from.at && slides[to.at]?.transition !== undefined
+
 /** Whether a part of a slide shows once `step` clicks have played. */
 export const partShown = (layer: SlideLayer, step: number): boolean =>
   layer.from <= step && (layer.until === undefined || step < layer.until)

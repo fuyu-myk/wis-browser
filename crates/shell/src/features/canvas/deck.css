@@ -277,6 +277,10 @@
   margin: auto;
   overflow: hidden;
 }
+.canvas-show-face {
+  position: absolute;
+  inset: 0;
+}
 .canvas-show-picture,
 .canvas-show-part {
   position: absolute;

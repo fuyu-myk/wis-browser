@@ -1,9 +1,9 @@
 /**
- * How the parts of a slide come and go while presenting: which part moves
- * at a step, and the frames and timing it moves through.
+ * How slides and their parts come and go while presenting: which part
+ * moves at a step, and the frames and timing a part or a slide moves through.
  */
 
-import type { Motion, Side, SlideLayer } from '@/features/canvas/lib/cardDeck'
+import type { Motion, Side, SlideLayer, SlideTransition } from '@/features/canvas/lib/cardDeck'
 
 /** A part's motion at a step, and whether it brings the part or takes it. */
 export interface PartMotion {
@@ -73,4 +73,33 @@ export function motionFrames(motion: Motion, at: SlideLayer['at'], entering: boo
   const frames = entering ? [far, near] : [near, far].map((pose) => ({ ...pose, visibility: 'visible' }))
   const duration = played.effect === 'appear' ? 0 : played.dur
   return { frames, timing: { delay: played.at, duration, fill: 'backwards', easing: 'linear' } }
+}
+
+/** The frames a slide comes on through, and those the slide before leaves through when it moves too. */
+export interface Passing {
+  incoming: Keyframe[]
+  outgoing: Keyframe[] | null
+  timing: KeyframeAnimationOptions
+}
+
+/** How a slide comes on over the one before. */
+export function transitionFrames(transition: SlideTransition, still: boolean): Passing {
+  const timing = { duration: transition.dur }
+  if (transition.effect === 'fade' || still) {
+    return { incoming: [{ opacity: 0 }, { opacity: 1 }], outgoing: null, timing: { ...timing, easing: 'linear' } }
+  }
+  const [x, y] = transition.toward
+  if (transition.effect === 'wipe') {
+    return {
+      incoming: [{ clipPath: cut(transition.toward) }, { clipPath: 'inset(0% 0% 0% 0%)' }],
+      outgoing: null,
+      timing: { ...timing, easing: 'linear' },
+    }
+  }
+  const at = (dx: number, dy: number) => ({ transform: `translate(${dx * 100}%, ${dy * 100}%)` })
+  return {
+    incoming: [at(-x, -y), at(0, 0)],
+    outgoing: [at(0, 0), at(x, y)],
+    timing: { ...timing, easing: 'ease-in-out' },
+  }
 }

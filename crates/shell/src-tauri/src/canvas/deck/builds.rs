@@ -8,13 +8,14 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 
-use super::layers::Motion;
+use super::layers::{Motion, Transition};
 use super::notes::part;
 use super::pptx::{
     self, find_place, inherited, place_of, placeholder, top_shapes, tree, Node, Placed,
     Presentation,
 };
 use super::timing::spans_of;
+use super::transitions::transition_of;
 
 /// Characters of a shape's text sent to find it by; longer text is not sent.
 const MAX_TEXT: usize = 4000;
@@ -25,6 +26,7 @@ pub(super) struct Builds {
     pub shown: usize,
     /// The builds of the first `MAX_SLIDES` of them.
     pub slides: Vec<Option<SlideBuild>>,
+    pub transitions: Vec<Option<Transition>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -59,32 +61,40 @@ pub(super) struct Target {
     pub leave: Option<Motion>,
 }
 
-/// The builds of the shown slides, or None when the file cannot be read as a
-/// presentation.
+/// The builds and transitions of the shown slides, or None when the file
+/// cannot be read as a presentation.
 pub(super) fn slide_builds(bytes: &[u8]) -> Option<Builds> {
     let Presentation {
         mut file,
         size,
         shown,
-        slides,
+        slides: parts,
     } = pptx::open(bytes)?;
     let mut places = HashMap::new();
-    let slides = slides
-        .iter()
-        .map(|slide| {
-            let xml = part(&mut file, slide).filter(|xml| xml.contains("timing"))?;
+    let mut slides = Vec::with_capacity(parts.len());
+    let mut transitions = Vec::with_capacity(parts.len());
+    for slide in &parts {
+        let root = part(&mut file, slide)
+            .filter(|xml| xml.contains("timing") || xml.contains("transition"))
+            .and_then(|xml| tree(&xml));
+        transitions.push(root.as_ref().and_then(transition_of));
+        let build = root.filter(|root| root.first(&|n| n.name == "timing").is_some());
+        slides.push(build.and_then(|root| {
             let inherited = inherited(&mut file, slide, size, &mut places);
-            slide_build(&xml, &inherited, size)
-        })
-        .collect();
-    Some(Builds { shown, slides })
+            slide_build(&root, &inherited, size)
+        }));
+    }
+    Some(Builds {
+        shown,
+        slides,
+        transitions,
+    })
 }
 
-/// One slide's builds from its XML and the placeholder places its layout
-/// and master give, in a slide `size` EMU across and down.
-fn slide_build(slide: &str, inherited: &[Placed], size: [f64; 2]) -> Option<SlideBuild> {
-    let root = tree(slide)?;
-    let shapes = shapes_of(&root, inherited, size);
+/// One slide's builds from its parsed part and the placeholder places its
+/// layout and master give, in a slide `size` EMU across and down.
+fn slide_build(root: &Node, inherited: &[Placed], size: [f64; 2]) -> Option<SlideBuild> {
+    let shapes = shapes_of(root, inherited, size);
     let main = root.first(&|n| n.name == "cTn" && n.attr("nodeType") == Some("mainSeq"))?;
     let kept: Vec<_> = spans_of(main)
         .into_iter()
@@ -188,6 +198,10 @@ mod tests {
     use super::super::layers::{Effect, MAX_LAYERS as MAX_TARGETS, MAX_STEPS};
     use super::*;
 
+    fn built(xml: &str, inherited: &[Placed], size: [f64; 2]) -> Option<SlideBuild> {
+        slide_build(&tree(xml)?, inherited, size)
+    }
+
     const SIZE: [f64; 2] = [9_144_000.0, 6_858_000.0];
 
     fn shape(
@@ -266,7 +280,7 @@ mod tests {
                 group(true, &[effect("entr", "clickEffect", &[(4, None)])]),
             ],
         );
-        let build = slide_build(&xml, &[], SIZE).expect("a build");
+        let build = built(&xml, &[], SIZE).expect("a build");
         assert_eq!(build.steps, 2);
         assert_eq!(build.targets.len(), 2);
         assert_eq!(build.targets[0].from, 1);
@@ -286,7 +300,7 @@ mod tests {
                 group(true, &[effect("entr", "clickEffect", &[(3, Some(2))])]),
             ],
         );
-        let build = slide_build(&xml, &[], SIZE).expect("a build");
+        let build = built(&xml, &[], SIZE).expect("a build");
         let paras: Vec<_> = build.targets.iter().map(|t| (t.paras, t.from)).collect();
         assert_eq!(
             paras,
@@ -314,7 +328,7 @@ mod tests {
                 ),
             ],
         );
-        let build = slide_build(&xml, &[], SIZE).expect("a build");
+        let build = built(&xml, &[], SIZE).expect("a build");
         assert_eq!(build.steps, 1);
         let from: Vec<_> = build.targets.iter().map(|t| t.from).collect();
         assert_eq!(from, vec![0, 1, 1]);
@@ -338,7 +352,7 @@ mod tests {
                 ),
             ],
         );
-        let build = slide_build(&xml, &[], SIZE).expect("a build");
+        let build = built(&xml, &[], SIZE).expect("a build");
         let spans: Vec<_> = build.targets.iter().map(|t| (t.from, t.until)).collect();
         assert_eq!(spans, vec![(1, Some(2)), (0, Some(2))]);
     }
@@ -353,9 +367,9 @@ mod tests {
                 group(true, &[effect("entr", "clickEffect", &[(99, None)])]),
             ],
         );
-        assert_eq!(slide_build(&xml, &[], SIZE), None);
+        assert_eq!(built(&xml, &[], SIZE), None);
         assert_eq!(
-            slide_build(&slide(&[shape(3, "A", BOX, None, &["a"])], &[]), &[], SIZE),
+            built(&slide(&[shape(3, "A", BOX, None, &["a"])], &[]), &[], SIZE),
             None
         );
     }
@@ -384,7 +398,7 @@ mod tests {
                 at: [0.0, 0.0, 1.0, 0.1],
             },
         ];
-        let build = slide_build(&xml, &inherited, SIZE).expect("a build");
+        let build = built(&xml, &inherited, SIZE).expect("a build");
         assert_eq!(build.targets[0].at, Some([0.5, 0.5, 0.25, 0.25]));
         assert_eq!(
             build.targets[1].at,
@@ -406,7 +420,7 @@ mod tests {
                 )
             })
             .collect();
-        let build = slide_build(&slide(&shapes, &groups), &[], SIZE).expect("a build");
+        let build = built(&slide(&shapes, &groups), &[], SIZE).expect("a build");
         assert!(build.steps <= MAX_STEPS);
         assert!(build.targets.len() <= MAX_TARGETS);
         assert!(build.targets.iter().all(|t| t.from <= build.steps));
@@ -432,7 +446,7 @@ mod tests {
                 group(true, &[effect("entr", "clickEffect", &[(4, None)])]),
             ],
         );
-        let build = slide_build(&xml, &[], SIZE).expect("a build");
+        let build = built(&xml, &[], SIZE).expect("a build");
         assert_eq!(build.steps, 1);
         let from: Vec<_> = build.targets.iter().map(|t| t.from).collect();
         assert_eq!(from, vec![0, 1]);
@@ -454,7 +468,7 @@ mod tests {
                 group(true, &[effect("entr", "clickEffect", &[(3, Some(1))])]),
             ],
         );
-        let build = slide_build(&xml, &[], SIZE).expect("a build");
+        let build = built(&xml, &[], SIZE).expect("a build");
         let parts: Vec<_> = build
             .targets
             .iter()
@@ -486,12 +500,21 @@ mod tests {
                 ),
             ],
         );
-        let build = slide_build(&xml, &[], SIZE).expect("a build");
+        let build = built(&xml, &[], SIZE).expect("a build");
         let texts: Vec<usize> = build.targets.iter().map(|t| t.text.len()).collect();
         assert_eq!(texts, vec![2, 0, 0]);
     }
 
     fn file(ids: &[&str]) -> Vec<u8> {
+        let built = slide(
+            &[shape(3, "One", BOX, None, &["One"])],
+            &[group(true, &[effect("entr", "clickEffect", &[(3, None)])])],
+        );
+        zipped(ids, &built)
+    }
+
+    /// A file listing `ids`, each the relation of the one slide `body`.
+    fn zipped(ids: &[&str], body: &str) -> Vec<u8> {
         use std::io::Write;
 
         let list: String = ids
@@ -500,10 +523,6 @@ mod tests {
             .map(|(i, id)| format!(r#"<p:sldId id="{}" r:id="{id}"/>"#, 256 + i))
             .collect();
         let rels = r#"<Relationships><Relationship Id="rId1" Type="x/slide" Target="slides/slide1.xml"/></Relationships>"#;
-        let built = slide(
-            &[shape(3, "One", BOX, None, &["One"])],
-            &[group(true, &[effect("entr", "clickEffect", &[(3, None)])])],
-        );
         let parts = [
             (
                 "ppt/presentation.xml",
@@ -512,7 +531,7 @@ mod tests {
                 ),
             ),
             ("ppt/_rels/presentation.xml.rels", rels.to_owned()),
-            ("ppt/slides/slide1.xml", built),
+            ("ppt/slides/slide1.xml", body.to_owned()),
         ];
         let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         for (name, body) in parts {
@@ -535,6 +554,47 @@ mod tests {
     }
 
     #[test]
+    fn each_slide_s_transition_is_read_with_or_without_builds() {
+        use super::super::layers::Change;
+
+        let plain = slide(&[shape(3, "One", BOX, None, &["One"])], &[]).replace(
+            "</p:cSld>",
+            r#"</p:cSld><p:transition spd="med"><p:fade/></p:transition>"#,
+        );
+        let read = slide_builds(&zipped(&["rId1"], &plain)).expect("read");
+        assert_eq!(read.slides, vec![None]);
+        assert_eq!(
+            read.transitions,
+            vec![Some(Transition {
+                effect: Change::Fade,
+                dur: 750
+            })]
+        );
+        assert_eq!(
+            slide_builds(&file(&["rId1"])).expect("read").transitions,
+            vec![None]
+        );
+
+        let both = slide(
+            &[shape(3, "One", BOX, None, &["One"])],
+            &[group(true, &[effect("entr", "clickEffect", &[(3, None)])])],
+        )
+        .replace(
+            "</p:cSld>",
+            r#"</p:cSld><p:transition><p:push dir="u"/></p:transition>"#,
+        );
+        let read = slide_builds(&zipped(&["rId1"], &both)).expect("read");
+        assert_eq!(read.slides[0].as_ref().map(|b| b.steps), Some(1));
+        assert_eq!(
+            read.transitions,
+            vec![Some(Transition {
+                effect: Change::Push { toward: [0, -1] },
+                dur: 500
+            })]
+        );
+    }
+
+    #[test]
     fn a_part_in_a_compatibility_wrapper_is_found_by_its_fallback() {
         let wrapped = format!(
             r#"<mc:AlternateContent xmlns:mc="mc"><mc:Choice Requires="a14">{}</mc:Choice><mc:Fallback>{}</mc:Fallback></mc:AlternateContent>"#,
@@ -545,7 +605,7 @@ mod tests {
             &[wrapped],
             &[group(true, &[effect("entr", "clickEffect", &[(3, None)])])],
         );
-        let build = slide_build(&xml, &[], SIZE).expect("a build");
+        let build = built(&xml, &[], SIZE).expect("a build");
         assert_eq!(build.targets[0].at, Some([0.1, 0.1, 0.5, 0.2]));
     }
 
@@ -599,7 +659,7 @@ mod tests {
                 ],
             )],
         );
-        let build = slide_build(&xml, &[], SIZE).expect("a build");
+        let build = built(&xml, &[], SIZE).expect("a build");
         assert_eq!(
             motions(&build),
             vec![
@@ -620,7 +680,7 @@ mod tests {
                 timed_group(false, &[(250, preset("exit", 1, 0, 1, 5))]),
             ],
         );
-        let build = slide_build(&xml, &[], SIZE).expect("a build");
+        let build = built(&xml, &[], SIZE).expect("a build");
         assert_eq!(build.steps, 1);
         assert_eq!(
             motions(&build),
@@ -642,7 +702,7 @@ mod tests {
                 timed_group(true, &[(0, preset("exit", 2, 4, 500, 3))]),
             ],
         );
-        let build = slide_build(&xml, &[], SIZE).expect("a build");
+        let build = built(&xml, &[], SIZE).expect("a build");
         assert_eq!(
             motions(&build),
             vec![(
@@ -654,7 +714,7 @@ mod tests {
 
     #[test]
     fn broken_xml_has_no_builds() {
-        assert_eq!(slide_build("<p:sld><p:cSld>", &[], SIZE), None);
+        assert_eq!(built("<p:sld><p:cSld>", &[], SIZE), None);
         assert_eq!(slide_builds(b"not a zip"), None);
     }
 }

@@ -89,6 +89,37 @@ describe('reading a stored deck', () => {
   })
 })
 
+describe('a slide’s transition', () => {
+  const read = (transition) => readDeck({ slides: [slide(0, { transition })] })?.slides[0].transition
+
+  test('is kept when Wis can play it', () => {
+    for (const transition of [
+      { effect: 'fade', dur: 0 },
+      { effect: 'push', toward: [0, -1], dur: 1250 },
+      { effect: 'wipe', toward: [1, 0], dur: 20_000 },
+    ]) {
+      assert.deepEqual(read(transition), transition)
+    }
+    assert.deepEqual(read({ effect: 'push', toward: [-1, 0], dur: 500, scale: 2 }), { effect: 'push', toward: [-1, 0], dur: 500 })
+  })
+
+  test('is dropped when it cannot be played, so the slide just shows', () => {
+    for (const bad of [
+      { effect: 'vortex', dur: 500 },
+      { effect: 'fade', dur: 20_001 },
+      { effect: 'fade', dur: -1 },
+      { effect: 'fade', dur: 1.5 },
+      { effect: 'fade' },
+      { effect: 'push', toward: [1, 1], dur: 500 },
+      { effect: 'push', toward: [0, 0], dur: 500 },
+      { effect: 'wipe', dur: 500 },
+      'fade',
+    ]) {
+      assert.equal(read(bad), undefined, JSON.stringify(bad))
+    }
+  })
+})
+
 describe('a slide’s builds', () => {
   const part = (n, at, from, until) => ({ image: { id: id(n), w: 400, h: 200 }, at, from, ...(until ? { until } : {}) })
   const built = (build) => readDeck({ slides: [slide(0, { build })] })?.slides[0].build

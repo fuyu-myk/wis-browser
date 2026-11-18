@@ -15,6 +15,8 @@ export type Motion = { at: number; dur: number } & (
   | { effect: 'zoom'; scale: number; fade: boolean }
 )
 
+export type SlideTransition = { dur: number } & ({ effect: 'fade' } | { effect: 'push' | 'wipe'; toward: Side })
+
 /** A part of a slide that comes or goes at a click, drawn alone over a clear ground. */
 export interface SlideLayer {
   image: CardImage
@@ -41,6 +43,7 @@ export interface DeckSlide {
   lines?: SlideLine[]
   notes?: string
   build?: SlideBuild
+  transition?: SlideTransition
 }
 
 export interface CardDeck {
@@ -115,6 +118,16 @@ function readMotion(raw: unknown): Motion | undefined {
   return undefined
 }
 
+/** A transition Wis can play, or none. */
+function readTransition(raw: unknown): SlideTransition | undefined {
+  if (!isRecord(raw) || !within(raw.dur, MAX_DUR)) return undefined
+  const { dur, effect } = raw
+  if (effect === 'fade') return { effect, dur }
+  if (effect !== 'push' && effect !== 'wipe') return undefined
+  const toward = readSide(raw.toward, true)
+  return toward ? { effect, toward, dur } : undefined
+}
+
 function readLayer(raw: unknown, steps: number): SlideLayer | null {
   if (!isRecord(raw) || !Array.isArray(raw.at) || raw.at.length !== 4 || !isStep(raw.from, steps)) return null
   const image = readImage(raw.image)
@@ -154,6 +167,8 @@ function readSlide(raw: unknown): DeckSlide | null {
   if (typeof raw.notes === 'string' && raw.notes.trim() !== '') slide.notes = capNotes(raw.notes)
   const build = readBuild(raw.build)
   if (build) slide.build = build
+  const transition = readTransition(raw.transition)
+  if (transition) slide.transition = transition
   return slide
 }
 

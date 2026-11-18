@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import { motionFrames, partMotion } from '../../src/features/canvas/lib/deckMotion.ts'
+import { motionFrames, partMotion, transitionFrames } from '../../src/features/canvas/lib/deckMotion.ts'
 
 const image = { id: 'a'.repeat(32), w: 400, h: 200 }
 /** A part a fifth of the slide across, a tenth down, from (0.2, 0.3). */
@@ -96,5 +96,44 @@ describe('the frames a part moves through', () => {
       assert.equal(played.timing.delay, 100)
     }
     assert.deepEqual(frames({ effect: 'appear', at: 0, dur: 1 }, true, true).frames[0], { visibility: 'hidden' })
+  })
+})
+
+describe('the frames a slide comes on through', () => {
+  test('a fade brings the new slide up over the old', () => {
+    const { incoming, outgoing, timing } = transitionFrames({ effect: 'fade', dur: 700 }, false)
+    assert.deepEqual(incoming, [{ opacity: 0 }, { opacity: 1 }])
+    assert.equal(outgoing, null)
+    assert.deepEqual(timing, { duration: 700, easing: 'linear' })
+  })
+
+  test('a push moves both slides the way it names, the new one from the far side', () => {
+    const left = transitionFrames({ effect: 'push', toward: [-1, 0], dur: 1000 }, false)
+    assert.deepEqual(left.incoming, [{ transform: 'translate(100%, 0%)' }, { transform: 'translate(0%, 0%)' }])
+    assert.deepEqual(left.outgoing, [{ transform: 'translate(0%, 0%)' }, { transform: 'translate(-100%, 0%)' }])
+    assert.equal(left.timing.easing, 'ease-in-out')
+    const up = transitionFrames({ effect: 'push', toward: [0, -1], dur: 1000 }, false)
+    assert.deepEqual(up.incoming[0], { transform: 'translate(0%, 100%)' })
+    assert.deepEqual(up.outgoing[1], { transform: 'translate(0%, -100%)' })
+  })
+
+  test('a wipe shows the new slide from the edge it moves away from', () => {
+    const left = transitionFrames({ effect: 'wipe', toward: [-1, 0], dur: 500 }, false)
+    assert.deepEqual(left.incoming, [{ clipPath: 'inset(0% 0% 0% 100%)' }, { clipPath: 'inset(0% 0% 0% 0%)' }])
+    assert.equal(left.outgoing, null)
+    const down = transitionFrames({ effect: 'wipe', toward: [0, 1], dur: 500 }, false)
+    assert.deepEqual(down.incoming[0], { clipPath: 'inset(0% 0% 100% 0%)' })
+  })
+
+  test('with motion reduced, a push or wipe fades instead', () => {
+    for (const transition of [
+      { effect: 'push', toward: [1, 0], dur: 900 },
+      { effect: 'wipe', toward: [0, 1], dur: 900 },
+    ]) {
+      const played = transitionFrames(transition, true)
+      assert.deepEqual(played.incoming, [{ opacity: 0 }, { opacity: 1 }], transition.effect)
+      assert.equal(played.outgoing, null)
+      assert.equal(played.timing.duration, 900)
+    }
   })
 })
