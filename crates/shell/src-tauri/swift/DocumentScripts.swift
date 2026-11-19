@@ -55,6 +55,7 @@ const headers = new Map()
 const footers = new Map()
 const display = new Map()
 const placed = []
+const marked = []
 const part = (at) => (Number.isInteger(at) ? plan.parts[at] : null)
 if (plan && Array.isArray(plan.blocks) && Array.isArray(plan.sections) && Array.isArray(plan.parts)) {
   const dom = sections.flatMap((section) => Array.from(section.children).filter((el) => el.tagName !== 'STYLE'))
@@ -120,6 +121,7 @@ if (plan && Array.isArray(plan.blocks) && Array.isArray(plan.sections) && Array.
         el.style.marginRight = block.align === 'center' ? 'auto' : '0'
       }
       if (block.runs_on) runsOn.add(el)
+      if (block.marks?.length || block.rows?.length) marked.push([el, block])
     })
     for (const kept of [headers, footers]) {
       for (const [s, els] of kept) {
@@ -141,6 +143,215 @@ if (plan && Array.isArray(plan.blocks) && Array.isArray(plan.sections) && Array.
 const texts = (root) => Document.prototype.createTreeWalker.call(document, root, NodeFilter.SHOW_TEXT)
 const filled = (r, block) => r.toString().trim() !== '' ||
   Array.from(Element.prototype.querySelectorAll.call(block, 'img, svg, table, canvas, object, embed, video')).some((el) => r.intersectsNode(el))
+// Word's own page starts.
+const decoded = () => Promise.all(Array.from(Document.prototype.querySelectorAll.call(document, 'img')).map((img) => img.decode().catch(() => {})))
+if (marked.length > 0) await decoded()
+const wordStarts = new Map()
+const wordEnds = new Map()
+const unseenLetters = /[\\s\\u0085\\u200b-\\u200d\\ufeff\\f]/g
+const unseenLetter = /[\\s\\u0085\\u200b-\\u200d\\ufeff\\f]/
+const after = (el, piece) => Node.prototype.insertBefore.call(el.parentNode, piece, el.nextSibling)
+const unnamed = (rest) => {
+  for (let clone = rest; clone?.nodeType === Node.ELEMENT_NODE; clone = clone.firstChild) Element.prototype.removeAttribute.call(clone, 'id')
+}
+const lettersOf = (el) => {
+  const nodes = []
+  const starts = []
+  let text = ''
+  for (let walk = texts(el), n = walk.nextNode(); n; n = walk.nextNode()) {
+    const kept = n.data.replace(unseenLetters, '')
+    if (kept === '') continue
+    nodes.push(n)
+    starts.push(text.length)
+    text += kept
+  }
+  const spot = (k) => {
+    let lo = 0
+    let hi = starts.length - 1
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1
+      if (starts[mid] <= k) lo = mid
+      else hi = mid - 1
+    }
+    let left = k - (starts[lo] ?? 0)
+    const data = nodes[lo]?.data ?? ''
+    for (let j = 0; j < data.length; j++) {
+      if (unseenLetter.test(data[j])) continue
+      if (left-- === 0) return [nodes[lo], j]
+    }
+    return null
+  }
+  return { text, spot }
+}
+const found = []
+const locate = (el, block) => {
+  if (el.tagName === 'TABLE') {
+    const all = Array.from(Element.prototype.querySelectorAll.call(el, ':scope > thead > tr, :scope > tbody > tr, :scope > tr'))
+    if (!Array.isArray(block.rows) || all.length !== block.row_count) return
+    const blocked = []
+    for (let i = 0, reach = 0; i < all.length; i++) {
+      blocked.push(reach > i)
+      for (const cell of all[i].cells) reach = Math.max(reach, i + (cell.rowSpan === 0 ? all.length - i : cell.rowSpan || 1))
+    }
+    for (const [row, page] of block.rows.slice(0, 64)) {
+      if (row === 0) found.push({ el, kind: 'before', page })
+      else if (Number.isInteger(row) && row > 0 && row < all.length && !blocked[row]) found.push({ el, kind: 'row', row: all[row], page })
+    }
+    return
+  }
+  if (!Array.isArray(block.marks)) return
+  const { text, spot } = lettersOf(el)
+  const drift = Math.max(0, text.length - (Number(block.letters) || text.length))
+  for (const mark of block.marks.slice(0, 16)) {
+    const page = mark?.page
+    if (mark?.at === 0 && !mark.lead) {
+      found.push({ el, kind: 'before', page })
+      continue
+    }
+    const next = String(mark?.after ?? '')
+    const expected = (Number(mark?.at) || 0) + drift
+    if (mark?.picture) {
+      const point = range()
+      const before = expected > 0 ? spot(Math.min(expected, text.length) - 1) : null
+      if (before) point.setStart(before[0], before[1] + 1)
+      else point.setStart(el, 0)
+      const pictures = Array.from(Element.prototype.querySelectorAll.call(el, 'img, svg, object'))
+      const counted = pictures[Number(mark.pictures) || 0]
+      const picture = counted && point.comparePoint(counted, 0) >= 0 ? counted : pictures.find((p) => point.comparePoint(p, 0) >= 0)
+      if (picture) {
+        const at = range()
+        at.setStartBefore(picture)
+        found.push({ el, kind: 'split', picture, point: at, page })
+        continue
+      }
+    }
+    if (next === '') {
+      found.push({ el, kind: 'after', page })
+      continue
+    }
+    let best = -1
+    for (let k = text.indexOf(next); k >= 0; k = text.indexOf(next, k + 1)) {
+      if (best < 0 || Math.abs(k - expected) < Math.abs(best - expected)) best = k
+      if (k > expected) break
+    }
+    const near = best >= 0 && Math.abs(best - expected) <= Math.max(32, text.length / 10)
+    const at = near ? spot(best) : null
+    if (!at) continue
+    const point = range()
+    point.setStart(at[0], at[1])
+    found.push({ el, kind: 'split', point, page })
+  }
+}
+for (const [el, block] of marked) {
+  const before = found.length
+  try {
+    locate(el, block)
+  } catch {
+    found.length = before
+  }
+}
+const columnOf = (x) => Math.floor((x + window.scrollX) / pageW)
+const placeOf = (rect) => (rect ? columnOf(rect.left) * columnH + rect.top + window.scrollY - margin.top : undefined)
+const pointOf = (f) => {
+  const r = range()
+  if (f.kind === 'split') r.setStart(f.point.startContainer, f.point.startOffset)
+  else if (f.kind === 'after') r.setStartAfter(f.el)
+  else r.setStartBefore(f.kind === 'row' ? f.row : f.el)
+  return r
+}
+for (const f of found) {
+  if (f.kind === 'split' && f.picture) f.place = placeOf(f.picture.getClientRects()[0])
+  else if (f.kind === 'split') {
+    const r = range()
+    r.setStart(f.point.startContainer, f.point.startOffset)
+    r.setEnd(f.point.startContainer, f.point.startOffset + 1)
+    f.place = placeOf(r.getClientRects()[0])
+  } else if (f.kind === 'after') {
+    const rects = f.el.getClientRects()
+    const last = rects[rects.length - 1]
+    f.place = last ? columnOf(last.left) * columnH + last.bottom + window.scrollY - margin.top : undefined
+  } else f.place = placeOf((f.kind === 'row' ? f.row : f.el).getClientRects()[0])
+}
+const sane = (() => {
+  const ordered = found.filter((f) => Number.isInteger(f.page) && f.place !== undefined).sort((a, b) => a.page - b.page)
+  let pairs = 0
+  let good = 0
+  let before = { page: 0, place: 0, point: (() => { const r = range(); r.setStart(flow, 0); return r })() }
+  for (const f of ordered) {
+    const point = pointOf(f)
+    if (f.page === before.page + 1) {
+      const between = range()
+      between.setStart(before.point.startContainer, before.point.startOffset)
+      between.setEnd(point.startContainer, point.startOffset)
+      if (!between.toString().includes('\\f')) {
+        const share = (f.place - before.place) / columnH
+        pairs++
+        if (share >= 0.5 && share <= 1.6) good++
+      }
+    }
+    before = { page: f.page, place: f.place, point }
+  }
+  return pairs < 3 || good >= 0.7 * pairs
+})()
+const byElement = new Map()
+for (const f of sane ? found : []) byElement.set(f.el, [...(byElement.get(f.el) ?? []), f])
+const apply = (el, marks) => {
+  if (el.tagName === 'TABLE') {
+    const all = Array.from(Element.prototype.querySelectorAll.call(el, ':scope > thead > tr, :scope > tbody > tr, :scope > tr'))
+    const cols = Element.prototype.querySelector.call(el, ':scope > colgroup')
+    let end = all.length
+    for (const f of marks.filter((f) => f.kind === 'row').sort((a, b) => all.indexOf(b.row) - all.indexOf(a.row))) {
+      const r = all.indexOf(f.row)
+      const rest = Node.prototype.cloneNode.call(el, false)
+      unnamed(rest)
+      if (cols) add(rest, Node.prototype.cloneNode.call(cols, true))
+      const group = f.row.parentNode === el ? rest : add(rest, Node.prototype.cloneNode.call(f.row.parentNode, false))
+      for (const row of all.slice(r, end)) add(group, row)
+      end = r
+      after(el, rest)
+      rest.style.breakBefore = 'column'
+      wordStarts.set(rest, f.page)
+    }
+  } else {
+    const justify = getComputedStyle(el).textAlign === 'justify'
+    let tail = el
+    const splits = marks
+      .filter((f) => f.kind === 'split')
+      .sort((a, b) => b.point.compareBoundaryPoints(Range.START_TO_START, a.point))
+      .filter((f, i, all) => i === 0 || all[i - 1].point.compareBoundaryPoints(Range.START_TO_START, f.point) !== 0)
+    for (const f of splits) {
+      const cut = range()
+      cut.setStart(f.point.startContainer, f.point.startOffset)
+      cut.setEnd(el, el.childNodes.length)
+      const rest = Node.prototype.cloneNode.call(el, false)
+      add(rest, cut.extractContents())
+      unnamed(rest)
+      after(el, rest)
+      if (tail === el) tail = rest
+      Object.assign(rest.style, { breakBefore: 'column', textIndent: '0', marginTop: '0' })
+      el.style.marginBottom = '0'
+      if (justify) el.style.textAlignLast = 'justify'
+      if (runsOn.has(el)) runsOn.add(rest)
+      wordStarts.set(rest, f.page)
+    }
+    const ending = marks.find((f) => f.kind === 'after')
+    if (ending) {
+      tail.style.breakAfter = 'column'
+      wordEnds.set(tail, ending.page)
+    }
+  }
+  const opening = marks.find((f) => f.kind === 'before')
+  if (opening) {
+    el.style.breakBefore = 'column'
+    wordStarts.set(el, opening.page)
+  }
+}
+for (const [el, marks] of byElement) {
+  try {
+    apply(el, marks)
+  } catch {}
+}
+found.length = 0
 for (let walk = texts(flow), n = walk.nextNode(); n; n = walk.nextNode()) {
   const at = n.data.indexOf('\\f')
   if (at < 0) continue
@@ -155,8 +366,64 @@ for (let walk = texts(flow), n = walk.nextNode(); n; n = walk.nextNode()) {
   n.data = n.data.replaceAll('\\f', '')
   if (block && !runsOn.has(block)) block.style.setProperty(lead ? 'break-after' : 'break-before', 'column')
 }
-await Promise.all(Array.from(Document.prototype.querySelectorAll.call(document, 'img')).map((img) => img.decode().catch(() => {})))
+await decoded()
 const sx = window.scrollX, sy = window.scrollY
+const zooms = () => {
+  const probe = made('div')
+  probe.style.cssText = 'position:absolute; left:0; top:0; width:100px; height:1px; zoom:0.5;'
+  add(body, probe)
+  const scaled = probe.getBoundingClientRect().width < 75
+  Element.prototype.remove.call(probe)
+  return scaled
+}
+if (wordStarts.size + wordEnds.size > 0) {
+  const flowing = sections.flatMap((section) => Array.from(section.children).filter((el) => el.tagName !== 'STYLE' && el.style.display !== 'none'))
+  const leading = new Set(sections.slice(1).map((section) => Array.from(section.children).find((el) => el.tagName !== 'STYLE' && el.style.display !== 'none')))
+  const starts = flowing.map((el, i) => i === 0 || el.style.breakBefore === 'column' || flowing[i - 1].style.breakAfter === 'column' || leading.has(el))
+  const inner = (els) => els.some((el) => Element.prototype.querySelector.call(el, '[style*="break-"]'))
+  const pages = []
+  for (let i = 0, from = 0; i <= flowing.length; i++) {
+    if (i < flowing.length && (i === 0 || !starts[i])) continue
+    const next = flowing[i]
+    const els = flowing.slice(from, i)
+    const begun = from === 0 ? 0 : wordStarts.get(flowing[from]) ?? wordEnds.get(flowing[from - 1])
+    const ends = next ? wordStarts.get(next) ?? wordEnds.get(flowing[i - 1]) : undefined
+    if (ends !== undefined && ends === begun + 1 && !inner(els)) pages.push({ els, fits: 0.75, spills: 1 })
+    from = i
+  }
+  const spans = (page) => {
+    const first = page.els[0].getClientRects()[0]
+    const rects = page.els[page.els.length - 1].getClientRects()
+    const last = rects[rects.length - 1]
+    return first && last ? columnOf(last.left) - columnOf(first.left) + 1 : 1
+  }
+  const zoom = (page, z) => {
+    for (const el of page.els) el.style.zoom = z === 1 ? '' : String(z)
+  }
+  for (const page of pages) page.natural = spans(page)
+  let trying = pages.filter((page) => page.natural > 1)
+  if (trying.length > 0 && !zooms()) trying = []
+  for (const page of trying) {
+    page.fits = page.natural > 2 ? 0.85 : 0.75
+    zoom(page, page.fits)
+  }
+  const least = trying.map(spans)
+  for (const [i, page] of trying.entries()) {
+    page.most = least[i]
+    if (page.most >= page.natural) zoom(page, 1)
+  }
+  trying = trying.filter((page) => page.most < page.natural)
+  for (let round = 0; round < 4 && trying.length > 0; round++) {
+    const tries = trying.map((page) => [page, (page.fits + page.spills) / 2])
+    for (const [page, z] of tries) zoom(page, z)
+    const taken = tries.map(([page]) => spans(page))
+    for (const [i, [page, z]] of tries.entries()) {
+      if (taken[i] <= page.most) page.fits = z
+      else page.spills = z
+    }
+  }
+  for (const page of trying) zoom(page, page.fits)
+}
 const end = made('div')
 add(flow, end)
 const mark = end.getBoundingClientRect()

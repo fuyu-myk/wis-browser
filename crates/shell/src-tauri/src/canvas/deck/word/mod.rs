@@ -6,6 +6,7 @@
 mod body;
 mod drawn;
 mod furniture;
+mod marks;
 mod styles;
 
 use serde::Serialize;

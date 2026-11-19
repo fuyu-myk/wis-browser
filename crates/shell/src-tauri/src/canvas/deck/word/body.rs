@@ -6,6 +6,7 @@ use std::ops::ControlFlow;
 use serde::Serialize;
 
 use super::super::pptx::{unwrapped, Node};
+use super::marks::{self, Mark};
 use super::styles::{flag, Styles};
 
 /// Letters of a block's text.
@@ -17,6 +18,7 @@ const MAX_EDGE: f64 = 14_400.0;
 const MAX_ID: usize = 255;
 /// The highest page number a section may start from.
 const MAX_START: u32 = 99_999;
+const MAX_MARKS: usize = 400;
 
 /// A paragraph or table as Quick Look writes it, and what it drops.
 #[derive(Debug, Default, PartialEq, Serialize)]
@@ -35,8 +37,75 @@ pub(super) struct Block {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub runs_on: bool,
     pub section: usize,
+    /// Where in a paragraph Word last began pages.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<Mark>,
+    /// A marked paragraph's letters, to find its marks by.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub letters: usize,
+    /// The rows of a table Word last began pages at, each with the page.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rows: Vec<[usize; 2]>,
+    /// To check against Quick Look's.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub row_count: usize,
     #[serde(skip)]
     ends_section: bool,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
+/// Word's page marks read so far.
+struct Pages {
+    left: usize,
+    last: usize,
+}
+
+impl Pages {
+    /// A paragraph's marks, numbered as far as the budget goes, and its
+    /// letters when it has any.
+    fn paragraph(&mut self, p: &Node) -> (Vec<Mark>, usize) {
+        if self.left == 0 {
+            return (Vec::new(), 0);
+        }
+        let mut read = marks::paragraph(p);
+        read.marks.truncate(self.left);
+        self.left -= read.marks.len();
+        for (i, mark) in read.marks.iter_mut().enumerate() {
+            mark.page = self.last + i + 1;
+        }
+        self.last += read.seen;
+        let letters = if read.marks.is_empty() {
+            0
+        } else {
+            read.letters
+        };
+        (read.marks, letters)
+    }
+
+    /// The rows of a table that start one of Word's pages, each with the
+    /// page, and its rows when it has any.
+    fn table(&mut self, tbl: &Node) -> (Vec<[usize; 2]>, usize) {
+        if self.left == 0 {
+            return (Vec::new(), 0);
+        }
+        let read = marks::table(tbl);
+        let mut rows = Vec::new();
+        for (i, row) in read.rows.iter().enumerate() {
+            if self.left == 0 {
+                break;
+            }
+            self.left -= 1;
+            if row.starts {
+                rows.push([row.row, self.last + i + 1]);
+            }
+        }
+        self.last += read.seen;
+        let count = if rows.is_empty() { 0 } else { read.count };
+        (rows, count)
+    }
 }
 
 /// A section's own settings.
@@ -86,7 +155,11 @@ pub(super) fn body(root: &Node, styles: &Styles) -> Option<Body> {
     let body = root.first(&|n| n.name == "body")?;
     let mut blocks = Vec::new();
     let mut sections = Vec::new();
-    let cut = walk(&body.kids, styles, &mut blocks, &mut sections).is_break();
+    let mut pages = Pages {
+        left: MAX_MARKS,
+        last: 0,
+    };
+    let cut = walk(&body.kids, styles, &mut blocks, &mut sections, &mut pages).is_break();
     let last = if cut {
         section_end(&body.kids, &mut sections.len())
     } else {
@@ -134,11 +207,14 @@ fn section_end<'a>(kids: &'a [Node], skip: &mut usize) -> Option<&'a Node> {
     None
 }
 
+/// Reads `kids` into `blocks` and `sections`, with as many of Word's page
+/// marks as `pages` has left.
 fn walk(
     kids: &[Node],
     styles: &Styles,
     blocks: &mut Vec<Block>,
     sections: &mut Vec<SectionProps>,
+    pages: &mut Pages,
 ) -> ControlFlow<()> {
     for kid in unwrapped(kids) {
         match kid.name.as_str() {
@@ -150,10 +226,13 @@ fn walk(
                     .and_then(|p| p.kid("pStyle"))
                     .and_then(|s| s.attr("val"));
                 let ends = props.and_then(|p| p.kid("sectPr"));
+                let (marks, letters) = pages.paragraph(kid);
                 blocks.push(Block {
                     text: key(kid),
                     before: direct.unwrap_or_else(|| styles.breaks_before(style)),
                     section: sections.len(),
+                    marks,
+                    letters,
                     ends_section: ends.is_some(),
                     ..Block::default()
                 });
@@ -169,20 +248,23 @@ fn walk(
                         _ => None,
                     }
                 });
+                let (rows, row_count) = pages.table(kid);
                 blocks.push(Block {
                     text: key(kid),
                     table: true,
                     align,
                     section: sections.len(),
+                    rows,
+                    row_count,
                     ..Block::default()
                 });
             }
             "sdt" => {
                 if let Some(content) = kid.kid("sdtContent") {
-                    walk(&content.kids, styles, blocks, sections)?;
+                    walk(&content.kids, styles, blocks, sections, pages)?;
                 }
             }
-            "customXml" => walk(&kid.kids, styles, blocks, sections)?,
+            "customXml" => walk(&kid.kids, styles, blocks, sections, pages)?,
             _ => {}
         }
     }
@@ -214,7 +296,7 @@ fn letters(node: &Node, out: &mut String) {
 }
 
 /// Whether a character is one the page's script leaves out too.
-fn unseen(c: char) -> bool {
+pub(super) fn unseen(c: char) -> bool {
     c.is_whitespace() || matches!(c, '\u{200b}'..='\u{200d}' | '\u{feff}')
 }
 
@@ -439,6 +521,45 @@ mod tests {
         assert_eq!(own.header_at, Some(35.4));
         assert_eq!(own.footer_at, None, "an edge past ten inches is not one");
         assert_eq!((own.top, own.bottom), (Some(72.0), None));
+    }
+
+    #[test]
+    fn paragraphs_and_tables_carry_where_word_began_pages_up_to_a_limit() {
+        let mark = "<w:r><w:lastRenderedPageBreak/></w:r>";
+        let table = format!(
+            "<w:tbl><w:tr><w:tc><w:p/></w:tc></w:tr><w:tr><w:tc><w:p>{mark}<w:r><w:t>row</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"
+        );
+        let body =
+            p("plain", "") + &format!("<w:p>{mark}<w:r><w:t>Next page</w:t></w:r></w:p>") + &table;
+        let (blocks, _) = read(&body, &Styles::default());
+        assert!(blocks[0].marks.is_empty());
+        assert_eq!((blocks[1].marks.len(), blocks[1].marks[0].at), (1, 0));
+        assert_eq!(blocks[1].marks[0].page, 1);
+        assert_eq!(blocks[2].rows, [[1, 2]], "the next of Word's pages");
+        assert_eq!((blocks[1].letters, blocks[2].row_count), (8, 2));
+        assert_eq!((blocks[0].letters, blocks[0].row_count), (0, 0));
+        let split = format!(
+            "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>top</w:t></w:r>{mark}<w:r><w:t>rest</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p>{mark}<w:r><w:t>b</w:t></w:r></w:p></w:tc><w:tc><w:p>{mark}<w:r><w:t>c</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"
+        );
+        let after = format!("<w:p>{mark}<w:r><w:t>after</w:t></w:r></w:p>");
+        let (blocks, _) = read(&(split + &after), &Styles::default());
+        assert_eq!(blocks[0].rows, [[1, 2]], "a row split within counts a page");
+        assert_eq!(blocks[1].marks[0].page, 3, "a row's cells mark one page");
+        let crowded = format!("<w:p>{}<w:r><w:t>x</w:t></w:r></w:p>", mark.repeat(20));
+        let (blocks, _) = read(
+            &(crowded + &format!("<w:p>{mark}<w:r><w:t>y</w:t></w:r></w:p>")),
+            &Styles::default(),
+        );
+        assert_eq!(
+            blocks[1].marks[0].page, 21,
+            "marks past a paragraph's share still count"
+        );
+        let many: String = (0..MAX_MARKS + 10)
+            .map(|_| format!("<w:p>{mark}<w:r><w:t>x</w:t></w:r></w:p>"))
+            .collect();
+        let (blocks, _) = read(&many, &Styles::default());
+        let kept: usize = blocks.iter().map(|b| b.marks.len()).sum();
+        assert_eq!(kept, MAX_MARKS);
     }
 
     #[test]

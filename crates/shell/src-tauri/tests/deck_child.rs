@@ -495,11 +495,19 @@ fn word_file(body: &str) -> Vec<u8> {
     out.finish().unwrap().into_inner()
 }
 
-/// A paragraph of a black picture three inches square, then a page break.
-fn picture_then_break() -> String {
+/// A run of a black picture three inches square.
+fn picture() -> String {
     let side = 2_743_200;
     format!(
-        r#"<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{side}" cy="{side}"/><wp:docPr id="1" name="Picture 1"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="0" name="image1.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rId5"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{side}" cy="{side}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r><w:r><w:br w:type="page"/></w:r></w:p>"#
+        r#"<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{side}" cy="{side}"/><wp:docPr id="1" name="Picture 1"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="0" name="image1.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rId5"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{side}" cy="{side}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#
+    )
+}
+
+/// A paragraph of a black picture three inches square, then a page break.
+fn picture_then_break() -> String {
+    format!(
+        r#"<w:p>{}<w:r><w:br w:type="page"/></w:r></w:p>"#,
+        picture()
     )
 }
 
@@ -654,4 +662,46 @@ fn a_word_file_keeps_its_headers_footers_and_layout() {
         1,
         "a section that starts continuous keeps to its page"
     );
+}
+
+#[test]
+fn a_picture_word_moved_to_the_next_page_starts_it() {
+    if std::env::var_os("WIS_DOCUMENTS_LIVE").is_none() {
+        println!("documents: skipped (set WIS_DOCUMENTS_LIVE to run)");
+        return;
+    }
+    let body = format!(
+        r#"<w:p><w:r><w:t>Text before</w:t></w:r><w:r><w:br/></w:r><w:r><w:lastRenderedPageBreak/></w:r>{}</w:p>{}{}"#,
+        picture(),
+        paragraph("Next", false, false),
+        section(11906, 16838)
+    );
+    let (pages, _) = document_pages(&word_file(&body));
+    assert_eq!(pages.len(), 2);
+    let first: Vec<String> = page_lines(&pages[0]).into_iter().map(|(_, t)| t).collect();
+    assert_eq!(first, ["Text before"]);
+    let next = page_lines(&pages[1]);
+    assert!(
+        next.iter().any(|(y, t)| t == "Next" && *y > 0.3),
+        "the picture heads the second page: {next:?}"
+    );
+}
+
+#[test]
+fn pictures_word_spread_over_pages_from_one_paragraph_each_start_a_page() {
+    if std::env::var_os("WIS_DOCUMENTS_LIVE").is_none() {
+        println!("documents: skipped (set WIS_DOCUMENTS_LIVE to run)");
+        return;
+    }
+    let mark = "<w:r><w:lastRenderedPageBreak/></w:r>";
+    let body = format!(
+        "<w:p>{}{mark}{}{mark}{}</w:p>{}",
+        picture(),
+        picture(),
+        picture(),
+        section(11906, 16838)
+    );
+    let (pages, end) = document_pages(&word_file(&body));
+    assert_eq!(end["kind"], "end", "the document renders: {end}");
+    assert_eq!(pages.len(), 3);
 }

@@ -1,6 +1,7 @@
-//! Word headers and footers Quick Look leaves out, put in by the document
-//! renderer: a first page of its own with no footer, odd and even pages, and
-//! page numbers that start again. Opt in with `WIS_DOCUMENTS_LIVE`.
+//! Word layout Quick Look leaves out, put in by the document renderer:
+//! headers and footers (a first page of its own with no footer, odd and even
+//! pages, page numbers that start again) and the pages Word last laid out.
+//! Opt in with `WIS_DOCUMENTS_LIVE`.
 #![cfg(target_os = "macos")]
 
 use std::io::Write;
@@ -373,4 +374,165 @@ fn a_header_or_footer_too_big_to_copy_onto_every_page_stays_in_the_text() {
             .collect();
         assert!(copied.is_empty(), "no copy on the page: {copied:?}");
     }
+}
+
+const MARK: &str = "<w:r><w:lastRenderedPageBreak/></w:r>";
+
+/// Whether the installed WebKit reports zoomed text where it is drawn, so
+/// the renderer shrinks pages: not the builds before 7624 (Safari 17 to 26.2,
+/// whose versions end 600 to 623).
+fn shrinks() -> bool {
+    let read = std::process::Command::new("/usr/bin/plutil")
+        .args([
+            "-extract",
+            "CFBundleVersion",
+            "raw",
+            "-o",
+            "-",
+            "/System/Library/Frameworks/WebKit.framework/Resources/Info.plist",
+        ])
+        .output();
+    let build = read
+        .ok()
+        .and_then(|out| String::from_utf8(out.stdout).ok())
+        .and_then(|v| v.split('.').next()?.trim().parse::<u32>().ok());
+    !build.is_some_and(|b| (600..624).contains(&(b % 1000)))
+}
+
+fn first_body_line(page: &Value) -> String {
+    page_lines(page)
+        .into_iter()
+        .find(|(y, _)| (0.07..0.9).contains(y))
+        .map(|(_, t)| t)
+        .unwrap_or_default()
+}
+
+#[test]
+fn pages_start_where_word_last_began_them_mid_paragraph_and_at_a_table_row() {
+    if !live() {
+        return;
+    }
+    let cell = |t: &str| {
+        format!("<w:tc><w:tcPr><w:tcW w:w=\"3000\" w:type=\"dxa\"/></w:tcPr><w:p>{t}</w:p></w:tc>")
+    };
+    let table = format!(
+        "<w:tbl><w:tblGrid><w:gridCol w:w=\"3000\"/></w:tblGrid><w:tr>{}</w:tr><w:tr>{}</w:tr><w:tr>{}</w:tr></w:tbl>",
+        cell(&text("Row one")),
+        cell(&format!("{MARK}{}", text("Delta row"))),
+        cell(&text("Row three"))
+    );
+    let body = format!(
+        "<w:p>{}</w:p><w:p>{}{MARK}{}</w:p>{table}<w:p>{}</w:p>{}",
+        text("Alpha"),
+        text("Bravo first half "),
+        text("Charlie second half"),
+        text("Echo"),
+        sect("", "")
+    );
+    let (pages, _) = document_pages(&word_file(&body, &[], ""));
+    let firsts: Vec<String> = pages.iter().map(first_body_line).collect();
+    assert_eq!(pages.len(), 3, "{firsts:?}");
+    assert_eq!(firsts[0], "Alpha");
+    assert!(firsts[1].starts_with("Charlie"), "{firsts:?}");
+    assert!(firsts[2].starts_with("Delta"), "{firsts:?}");
+}
+
+#[test]
+fn a_page_quick_look_writes_longer_than_word_shrinks_to_fit() {
+    if !live() {
+        return;
+    }
+    let lines: String = (0..60)
+        .map(|i| format!("<w:p>{}</w:p>", text(&format!("Line {i}"))))
+        .collect();
+    let body = format!(
+        "{lines}<w:p>{MARK}{}</w:p>{}",
+        text("Second page"),
+        sect("", "")
+    );
+    let (pages, _) = document_pages(&word_file(&body, &[], ""));
+    let firsts: Vec<String> = pages.iter().map(first_body_line).collect();
+    if !shrinks() {
+        assert_eq!(pages.len(), 3, "an older engine leaves it: {firsts:?}");
+        return;
+    }
+    assert_eq!(pages.len(), 2, "{firsts:?}");
+    assert_eq!(firsts[1], "Second page");
+    assert_eq!(page_lines(&pages[0]).len(), 60, "Word's first page whole");
+}
+
+/// Each line's height on a page, as a fraction of the page.
+fn heights(page: &Value) -> Vec<f64> {
+    page["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l[3].as_f64().unwrap())
+        .collect()
+}
+
+fn word_pages(lengths: &[usize], last: &str) -> String {
+    let mut body = String::new();
+    for (page, lines) in lengths.iter().enumerate() {
+        for line in 0..*lines {
+            let mark = if page > 0 && line == 0 { MARK } else { "" };
+            body += &format!(
+                "<w:p>{mark}{}</w:p>",
+                text(&format!("Page {page} line {line}"))
+            );
+        }
+    }
+    body + &format!("<w:p>{MARK}{}</w:p>", text(last)) + &sect("", "")
+}
+
+#[test]
+fn a_page_a_little_too_long_shrinks_only_as_much_as_it_must() {
+    if !live() {
+        return;
+    }
+    let (pages, _) = document_pages(&word_file(&word_pages(&[51], "Second page"), &[], ""));
+    if !shrinks() {
+        assert_eq!(pages.len(), 3, "an older engine leaves it");
+        return;
+    }
+    assert_eq!(pages.len(), 2);
+    let shrunk = heights(&pages[0]);
+    let whole = heights(&pages[1])[0];
+    assert_eq!(shrunk.len(), 51);
+    assert!(
+        shrunk.iter().all(|h| *h >= 0.9 * whole),
+        "{:?} against {whole}",
+        &shrunk[..3]
+    );
+}
+
+#[test]
+fn a_page_deep_in_shrinks_and_its_lines_stay_on_it() {
+    if !live() {
+        return;
+    }
+    let (pages, _) = document_pages(&word_file(&word_pages(&[45, 45, 45, 54], "Last"), &[], ""));
+    let shrunk = shrinks();
+    assert_eq!(pages.len(), if shrunk { 5 } else { 6 });
+    if shrunk {
+        assert_eq!(page_lines(&pages[3]).len(), 54);
+    }
+    for page in &pages {
+        for (x, y, w, _) in spans(page) {
+            assert!((0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y) && x + w <= 1.0);
+        }
+    }
+    assert_eq!(first_body_line(&pages[pages.len() - 1]), "Last");
+}
+
+#[test]
+fn marks_that_no_longer_fit_the_text_are_left_alone() {
+    if !live() {
+        return;
+    }
+    let stale: String = (0..10)
+        .map(|i| format!("<w:p>{MARK}{}</w:p>", text(&format!("Line {i}"))))
+        .collect();
+    let (pages, _) = document_pages(&word_file(&(stale + &sect("", "")), &[], ""));
+    assert_eq!(pages.len(), 1, "ten lines Word once spread over ten pages");
 }
