@@ -26,6 +26,7 @@ export const SLIDE_PREVIEW_SIDE = 400
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n))
 
 const PPTX = 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+const PPT = 'application/vnd.ms-powerpoint'
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 const DOC = 'application/msword'
 
@@ -33,6 +34,7 @@ const DOC = 'application/msword'
 export function deckKind(file: { type: string; name: string }): DeckKind | null {
   if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) return 'pdf'
   if (file.type === PPTX || /\.pptx$/i.test(file.name)) return 'pptx'
+  if (file.type === PPT || /\.(ppt|pps|pot)$/i.test(file.name)) return 'ppt'
   if (file.type === DOCX || /\.docx$/i.test(file.name)) return 'docx'
   if (file.type === DOC || /\.doc$/i.test(file.name)) return 'doc'
   return null

@@ -242,7 +242,7 @@ fn a_broken_pdf_is_unreadable() {
 #[test]
 fn a_deck_comes_out_as_pictures_lines_and_notes() {
     let Some(deck) = std::env::var_os("WIS_SLIDES_LIVE") else {
-        println!("slides: skipped (set WIS_SLIDES_LIVE to a .pptx to run)");
+        println!("slides: skipped (set WIS_SLIDES_LIVE to a .pptx, .ppt, .docx or .doc to run)");
         return;
     };
     let work = std::env::temp_dir().join(format!("wis-slides-test-{}", std::process::id()));

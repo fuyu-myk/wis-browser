@@ -58,7 +58,7 @@ export function useImageInput(
       input.type = 'file'
       input.accept = [
         'image/*,application/pdf,.pdf',
-        'application/vnd.openxmlformats-officedocument.presentationml.presentation,.pptx',
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation,.pptx,application/vnd.ms-powerpoint,.ppt,.pps,.pot',
         'application/vnd.openxmlformats-officedocument.wordprocessingml.document,.docx,application/msword,.doc',
       ].join(',')
       input.multiple = true

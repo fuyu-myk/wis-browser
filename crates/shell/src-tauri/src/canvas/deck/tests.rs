@@ -87,8 +87,34 @@ fn word_files_are_named_by_kind_and_told_by_their_first_bytes() {
         DeckKind::Doc,
         b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1 the rest"
     ));
-    assert!(!fits(DeckKind::Doc, b"PK\x03\x04"));
     assert!(!fits(DeckKind::Doc, b"\xD0\xCF"));
+    assert_eq!(DeckKind::Docx.child_flag(), slides::DOCUMENT_FLAG);
+    assert_eq!(DeckKind::Doc.child_flag(), slides::DOCUMENT_FLAG);
+}
+
+#[test]
+fn a_renamed_file_opens_by_its_bytes_within_its_family() {
+    const OLE: &[u8] = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1 the rest";
+    const ZIP: &[u8] = b"PK\x03\x04 the rest";
+    for kind in [DeckKind::Pptx, DeckKind::Ppt, DeckKind::Docx, DeckKind::Doc] {
+        assert!(fits(kind, OLE) && fits(kind, ZIP), "{kind:?}");
+        assert!(!fits(kind, b"%PDF-1.7"), "{kind:?}");
+    }
+}
+
+#[test]
+fn old_powerpoint_files_are_named_by_kind_and_told_by_their_first_bytes() {
+    let text = r#"{"id":4,"op":"openDeck","kind":"ppt","data":""}"#;
+    assert_eq!(
+        serde_json::from_str::<Envelope>(text).unwrap().kind,
+        DeckKind::Ppt
+    );
+    assert!(fits(
+        DeckKind::Ppt,
+        b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1 the rest"
+    ));
+    assert!(!fits(DeckKind::Ppt, b"\xD0\xCF"));
+    assert_eq!(DeckKind::Ppt.child_flag(), slides::CHILD_FLAG);
 }
 
 #[test]

@@ -1,5 +1,5 @@
 //! The PowerPoint renderer: this binary started with `--wis-render-slides
-//! <folder>` reads a .pptx from stdin into that folder, takes its speaker
+//! <folder>` reads a .pptx or .ppt from stdin into that folder, takes its speaker
 //! notes, and has the Swift renderer (`swift/Slides.swift`) draw each slide
 //! through Quick Look and an offscreen web view. Started with
 //! `--wis-render-document <folder>`, it draws the pages of a Word file.
@@ -91,6 +91,12 @@ fn slides(
     folder: &std::path::Path,
     bytes: Vec<u8>,
 ) -> (native::Delivery, Option<i32>) {
+    if !bytes.starts_with(b"PK\x03\x04") {
+        drop(bytes);
+        let mut delivery = native::Delivery::new(None, None, None, None, None);
+        let rendered = native::render(file, folder, MAX_SLIDES, &mut delivery);
+        return (delivery, rendered);
+    }
     let notes = super::notes::speaker_notes(&bytes);
     let builds = super::builds::slide_builds(&bytes);
     let fills = super::fills::stretched_fills(&bytes);
@@ -425,7 +431,8 @@ mod native {
 
     pub fn file_name(document: bool, bytes: &[u8]) -> &'static str {
         match (document, bytes.starts_with(b"PK\x03\x04")) {
-            (false, _) => "deck.pptx",
+            (false, true) => "deck.pptx",
+            (false, false) => "deck.ppt",
             (true, true) => "document.docx",
             (true, false) => "document.doc",
         }
@@ -471,6 +478,10 @@ mod native {
         #[test]
         fn a_file_is_saved_under_the_name_quick_look_reads_it_by() {
             assert_eq!(file_name(false, b"PK\x03\x04"), "deck.pptx");
+            assert_eq!(
+                file_name(false, b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"),
+                "deck.ppt"
+            );
             assert_eq!(file_name(true, b"PK\x03\x04 the rest"), "document.docx");
             assert_eq!(
                 file_name(true, b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"),

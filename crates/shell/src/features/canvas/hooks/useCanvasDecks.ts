@@ -1,5 +1,5 @@
 /**
- * Opens PDF and PowerPoint files dropped, pasted or picked onto the canvas as
+ * Opens PDF, PowerPoint and Word files dropped, pasted or picked onto the canvas as
  * deck cards: Rust draws the pages, then each deck lands where the file was dropped, selected,
  * as one undo step.
  */

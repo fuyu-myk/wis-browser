@@ -88,6 +88,7 @@ pub type Line = (f64, f64, f64, f64, String);
 pub enum DeckKind {
     Pdf,
     Pptx,
+    Ppt,
     Docx,
     Doc,
 }
@@ -96,7 +97,7 @@ impl DeckKind {
     fn child_flag(self) -> &'static str {
         match self {
             Self::Pdf => render::CHILD_FLAG,
-            Self::Pptx => slides::CHILD_FLAG,
+            Self::Pptx | Self::Ppt => slides::CHILD_FLAG,
             Self::Docx | Self::Doc => slides::DOCUMENT_FLAG,
         }
     }
@@ -199,8 +200,10 @@ fn fits(kind: DeckKind, bytes: &[u8]) -> bool {
         DeckKind::Pdf => bytes[..bytes.len().min(1024)]
             .windows(5)
             .any(|w| w == b"%PDF-"),
-        DeckKind::Pptx | DeckKind::Docx => bytes.starts_with(b"PK\x03\x04"),
-        DeckKind::Doc => bytes.starts_with(b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"),
+        DeckKind::Pptx | DeckKind::Ppt | DeckKind::Docx | DeckKind::Doc => {
+            bytes.starts_with(b"PK\x03\x04")
+                || bytes.starts_with(b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1")
+        }
     }
 }
 
@@ -333,7 +336,7 @@ async fn rendered(keep: Keeper, kind: DeckKind, bytes: Vec<u8>) -> WisResult<Out
     use tokio::io::AsyncWriteExt;
 
     let work = match kind {
-        DeckKind::Pptx | DeckKind::Docx | DeckKind::Doc => {
+        DeckKind::Pptx | DeckKind::Ppt | DeckKind::Docx | DeckKind::Doc => {
             match tokio::task::spawn_blocking(Work::create).await {
                 Ok(Ok(work)) => Some(work),
                 Ok(Err(err)) => {

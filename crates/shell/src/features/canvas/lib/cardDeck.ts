@@ -47,7 +47,7 @@ export interface DeckSlide {
 }
 
 /** The kind of file a deck came from. */
-export type DeckKind = 'pdf' | 'pptx' | 'docx' | 'doc'
+export type DeckKind = 'pdf' | 'pptx' | 'ppt' | 'docx' | 'doc'
 
 export interface CardDeck {
   slides: DeckSlide[]
@@ -177,10 +177,10 @@ function readSlide(raw: unknown): DeckSlide | null {
   return slide
 }
 
-const KINDS: ReadonlySet<unknown> = new Set<DeckKind>(['pdf', 'pptx', 'docx', 'doc'])
+const KINDS: ReadonlySet<unknown> = new Set<DeckKind>(['pdf', 'pptx', 'ppt', 'docx', 'doc'])
 
 export const deckUnit = (deck: Pick<CardDeck, 'kind'>): 'slide' | 'page' =>
-  deck.kind === undefined || deck.kind === 'pptx' ? 'slide' : 'page'
+  deck.kind === undefined || deck.kind === 'pptx' || deck.kind === 'ppt' ? 'slide' : 'page'
 
 export const DeckUnit = (deck: Pick<CardDeck, 'kind'>): 'Slide' | 'Page' => (deckUnit(deck) === 'page' ? 'Page' : 'Slide')
 

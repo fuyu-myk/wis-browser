@@ -291,22 +291,30 @@ describe('deck pictures', () => {
     assert.equal(isDeckFile({ type: pptx, name: 'talk' }), true)
     assert.equal(isDeckFile({ type: '', name: 'Talk.PPTX' }), true)
     assert.equal(isDeckFile({ type: 'image/png', name: 'a.png' }), false)
-    assert.equal(isDeckFile({ type: '', name: 'old.ppt' }), false)
     assert.equal(deckKind({ type: pptx, name: 'talk' }), 'pptx')
     assert.equal(deckKind({ type: '', name: 'Talk.pptx' }), 'pptx')
     assert.equal(deckKind({ type: 'application/pdf', name: 'a.pdf' }), 'pdf')
   })
 
   test('remember what kind of file they came from, and call its parts pages or slides', () => {
-    for (const kind of ['pdf', 'pptx', 'docx', 'doc']) {
+    for (const kind of ['pdf', 'pptx', 'ppt', 'docx', 'doc']) {
       assert.equal(readDeck({ ...deck(1), kind })?.kind, kind)
     }
     assert.equal(readDeck({ ...deck(1), kind: 'exe' })?.kind, undefined)
     assert.equal(deckUnit({ kind: 'pptx' }), 'slide')
+    assert.equal(deckUnit({ kind: 'ppt' }), 'slide')
     assert.equal(deckUnit({ kind: 'pdf' }), 'page')
     assert.equal(deckUnit({ kind: 'docx' }), 'page')
     assert.equal(deckUnit({ kind: 'doc' }), 'page')
     assert.equal(deckUnit({}), 'slide', 'a deck from before kinds were kept')
+  })
+
+  test('come from old PowerPoint files', () => {
+    assert.equal(deckKind({ type: 'application/vnd.ms-powerpoint', name: 'talk' }), 'ppt')
+    assert.equal(deckKind({ type: '', name: 'Old talk.PPT' }), 'ppt')
+    assert.equal(deckKind({ type: '', name: 'show.pps' }), 'ppt', 'a show is the same format')
+    assert.equal(deckKind({ type: 'application/vnd.ms-powerpoint', name: 'design.pot' }), 'ppt')
+    assert.equal(isDeckFile({ type: '', name: 'talk.key' }), false)
   })
 
   test('come from Word files, new and old', () => {
