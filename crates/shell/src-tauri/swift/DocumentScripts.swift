@@ -108,8 +108,6 @@ if (plan && Array.isArray(plan.blocks) && Array.isArray(plan.sections) && Array.
       if (!el) return
       if (item.role !== 'body') {
         if (!furnitureFound) return
-        display.set(el, el.style.display)
-        el.style.display = 'none'
         const kept = item.role === 'header' ? headers : footers
         kept.set(item.s, [...(kept.get(item.s) ?? []), el])
         return
@@ -123,6 +121,20 @@ if (plan && Array.isArray(plan.blocks) && Array.isArray(plan.sections) && Array.
       }
       if (block.runs_on) runsOn.add(el)
     })
+    for (const kept of [headers, footers]) {
+      for (const [s, els] of kept) {
+        const letters = els.reduce((n, el) => n + el.textContent.length, 0)
+        const parts = els.reduce((n, el) => n + Element.prototype.querySelectorAll.call(el, '*').length, 0)
+        if (letters > 4000 || parts > 512) {
+          kept.delete(s)
+          continue
+        }
+        for (const el of els) {
+          display.set(el, el.style.display)
+          el.style.display = 'none'
+        }
+      }
+    }
   }
 }
 
@@ -156,16 +168,38 @@ const kept = Math.min(count, max)
 // Each kept page's header and footer.
 const pageOf = (el) => Math.floor((el.getBoundingClientRect().left + sx) / pageW)
 const sectionOf = new Array(kept)
-const startOf = new Map(placed.length > 0 ? [[0, 0]] : [])
+const alone = placed.length === 0 && plan?.sections?.length === 1
+const startOf = new Map(placed.length > 0 || alone ? [[0, 0]] : [])
 for (const [el, s] of placed) {
   const page = pageOf(el)
   if (page < 0 || page >= kept) continue
   if (!startOf.has(s)) startOf.set(s, page)
   if (sectionOf[page] === undefined) sectionOf[page] = s
 }
+const sectionAt = []
+const numbers = []
+for (let page = 0, s = startOf.size > 0 ? 0 : undefined; page < kept; page++) {
+  s = sectionOf[page] ?? s
+  sectionAt.push(s)
+  const start = s === undefined ? undefined : plan.sections[s].start
+  numbers.push(startOf.get(s) === page && Number.isInteger(start) ? start : page === 0 ? 1 : numbers[page - 1] + 1)
+}
+const roman = (n) => {
+  let out = ''
+  for (const [v, r] of [[1000, 'm'], [900, 'cm'], [500, 'd'], [400, 'cd'], [100, 'c'], [90, 'xc'], [50, 'l'], [40, 'xl'], [10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i']]) {
+    for (; n >= v; n -= v) out += r
+  }
+  return out
+}
+const numeral = (n, format) => {
+  if (n < 1 || n > 3999 || !format) return String(n)
+  const shown = format.endsWith('Roman') ? roman(n) : String.fromCharCode(97 + ((n - 1) % 26)).repeat(Math.floor((n - 1) / 26) + 1)
+  return format.startsWith('upper') ? shown.toUpperCase() : shown
+}
+const value = (field, page, s) => (field === 'page' ? numeral(numbers[page], plan.sections[s].format) : String(count))
 const heads = []
 const feet = []
-const number = (box, fields, page) => {
+const number = (box, fields, page, s) => {
   const nodes = []
   for (let walk = texts(box), n = walk.nextNode(); n; n = walk.nextNode()) nodes.push(n)
   let from = 0
@@ -173,51 +207,157 @@ const number = (box, fields, page) => {
     const shown = String(field.shown).trim()
     const k = nodes.findIndex((n, i) => i >= from && n.data.trim() === shown)
     if (k < 0) continue
-    nodes[k].data = nodes[k].data.replace(shown, String(field.kind === 'page' ? page + 1 : count))
+    nodes[k].data = nodes[k].data.replace(shown, value(field.kind, page, s))
     from = k + 1
   }
 }
-const lay = (els, page, top, fields, into) => {
+const boxAt = (page, into) => {
   const box = made('div')
-  box.style.cssText = `position:absolute; left:${page * pageW + margin.left}px; top:${top}px; width:${width}px;`
-  for (const el of els) {
-    const copy = Node.prototype.cloneNode.call(el, true)
-    copy.style.display = display.get(el) ?? ''
-    add(box, copy)
-  }
-  add(body, box)
-  number(box, fields, page)
+  box.style.cssText = `position:absolute; left:${page * pageW + margin.left}px; top:0; width:${width}px;`
   into.push(box)
   return box
 }
-let current = placed.length > 0 ? 0 : undefined
+const framed = (copies, blocks) => {
+  const list = copies.length === 1 && copies[0].tagName === 'DIV' && blocks?.length !== 1
+    ? Array.from(copies[0].children).filter((el) => el.tagName !== 'STYLE')
+    : copies
+  if (!Array.isArray(blocks) || list.length !== blocks.length) return
+  const all = blocks.every((block) => block?.framed)
+  list.forEach((el, i) => {
+    if (!blocks[i]?.framed) return
+    if (blocks[i].align) el.style.textAlign = blocks[i].align
+    if (!all) Object.assign(el.style, { position: 'absolute', left: '0', right: '0' })
+  })
+}
+const lay = (els, page, at, s, into) => {
+  const box = boxAt(page, into)
+  const copies = els.map((el) => {
+    const copy = Node.prototype.cloneNode.call(el, true)
+    copy.style.display = display.get(el) ?? ''
+    add(box, copy)
+    return copy
+  })
+  framed(copies, part(at)?.drawn)
+  add(body, box)
+  number(box, part(at)?.fields, page, s)
+  return box
+}
+let font
+const fontOf = () => {
+  if (font !== undefined) return font
+  const tally = new Map()
+  let seen = 0
+  for (let walk = texts(flow), n = walk.nextNode(); n && seen < 200; n = walk.nextNode()) {
+    const text = n.data.trim()
+    if (!text || !n.parentElement) continue
+    seen++
+    const family = getComputedStyle(n.parentElement).fontFamily
+    tally.set(family, (tally.get(family) ?? 0) + text.length)
+  }
+  font = ''
+  for (const [family, n] of tally) if (n > (tally.get(font) ?? 0)) font = family
+  return font
+}
+const MOST = 256
+const listed = (v, most = MOST) => (Array.isArray(v) ? v.slice(0, most) : [])
+const para = (p, page, s) => {
+  const el = made('div')
+  const size = p?.size > 0 ? p.size : 12
+  el.style.cssText = `position:${p?.framed ? 'absolute; left:0; right:0' : 'relative'}; min-height:${size * 1.2}px; font-size:${size}px; line-height:1.2; white-space:pre-wrap; text-align:${p?.align ?? 'left'};`
+  let seg = made('span')
+  let text = ''
+  const close = () => {
+    seg.textContent = text
+    add(el, seg)
+  }
+  let next = 0
+  for (const bit of listed(p?.bits)) {
+    if (typeof bit === 'string') text += bit
+    else if (typeof bit?.field === 'string') text += value(bit.field, page, s)
+    else if (bit && 'tab' in bit) {
+      close()
+      const stop = bit.tab ? { kind: bit.tab, at: bit.tab === 'center' ? width / 2 : bit.tab === 'right' ? width : 0 } : p?.stops?.[next++]
+      seg = made('span')
+      text = ''
+      if (Number.isFinite(stop?.at)) {
+        const shift = stop.kind === 'center' ? '-50%' : stop.kind === 'right' ? '-100%' : '0'
+        seg.style.cssText = `position:absolute; top:0; left:${stop.at}px; transform:translateX(${shift}); white-space:pre;`
+      } else text = ' '
+    }
+  }
+  close()
+  return el
+}
+const table = (t, page, s) => {
+  const el = made('table')
+  const widths = listed(t.widths, 32).map((w) => Math.max(0, Number(w) || 0))
+  const total = widths.reduce((a, b) => a + b, 0)
+  el.style.cssText = `border-collapse:collapse; table-layout:fixed; width:${total > 0 ? Math.min(total, width) : width}px;`
+  if (total > 0) {
+    const group = made('colgroup')
+    for (const w of widths) {
+      const col = made('col')
+      col.style.width = `${w}px`
+      add(group, col)
+    }
+    add(el, group)
+  }
+  for (const row of listed(t.rows)) {
+    const tr = made('tr')
+    for (const cell of listed(row, 32)) {
+      const td = made('td')
+      td.colSpan = cell?.span > 1 ? cell.span : 1
+      td.style.cssText = 'padding:0 5.4px; vertical-align:top;'
+      for (const p of listed(cell?.paras)) add(td, para(p, page, s))
+      add(tr, td)
+    }
+    add(el, tr)
+  }
+  return el
+}
+const draw = (blocks, page, s, into) => {
+  const box = boxAt(page, into)
+  box.style.fontFamily = fontOf()
+  box.style.color = '#000'
+  const list = listed(blocks)
+  for (const block of list) add(box, Array.isArray(block?.rows) ? table(block, page, s) : para(block, page, s))
+  if (list.length > 0 && list.every((block) => block?.framed)) {
+    box.style.minHeight = `${Math.max(...list.map((block) => (block.size > 0 ? block.size : 12) * 1.2))}px`
+  }
+  add(body, box)
+  return box
+}
 for (let page = 0; page < kept; page++) {
-  current = sectionOf[page] ?? current
-  const section = current === undefined ? null : plan.sections[current]
-  if (!section || (section.first && startOf.get(current) !== page)) continue
-  const head = headers.get(current)
-  if (head) lay(head, page, section.header_at, part(section.header)?.fields, heads)
-  const foot = footers.get(current)
-  if (foot) {
-    const box = lay(foot, page, 0, part(section.footer)?.fields, feet)
-    box.style.top = `${pageH - section.footer_at - box.getBoundingClientRect().height}px`
+  const s = sectionAt[page]
+  const section = s === undefined ? null : plan.sections[s]
+  if (!section) continue
+  const which = section.first && startOf.get(s) === page ? 'first' : plan.even_odd && numbers[page] % 2 === 0 ? 'even' : 'default'
+  for (const [kind, found, into] of [['header', headers, heads], ['footer', footers, feet]]) {
+    const written = section[kind]
+    if (Number.isInteger(written) && !found.has(s)) continue
+    const at = section[`${kind}s`]?.[which]
+    if (!Number.isInteger(at)) continue
+    const box = at === written ? lay(found.get(s), page, at, s, into) : draw(part(at)?.drawn, page, s, into)
+    box.style.top = `${kind === 'header' ? section.header_at : pageH - section.footer_at - box.getBoundingClientRect().height}px`
   }
 }
 
 const lines = Array.from({ length: kept }, () => [])
-const take = (n) => {
+const tails = Array.from({ length: kept }, () => [])
+const take = (n, into = lines, cap = 240) => {
   for (const span of lineSpans(n)) {
     if (span.right <= span.left || span.bottom <= span.top) continue
     const x = span.left + sx
     const page = Math.floor(x / pageW)
-    if (page < 0 || page >= lines.length || lines[page].length >= 240) continue
-    lines[page].push([(x - page * pageW) / pageW, (span.top + sy) / pageH, (span.right - span.left) / pageW, (span.bottom - span.top) / pageH, span.text])
+    if (page < 0 || page >= into.length || into[page].length >= cap) continue
+    const line = [(x - page * pageW) / pageW, (span.top + sy) / pageH, (span.right - span.left) / pageW, (span.bottom - span.top) / pageH, span.text]
+    into[page].push(into === tails ? [...line, 1] : line)
   }
 }
-const takeAll = (boxes) => {
+const takeAll = (boxes, into, cap) => {
   for (const box of boxes) {
     for (let walk = texts(box), n = walk.nextNode(); n; n = walk.nextNode()) {
-      if (n.data.trim() && !closest(n.parentElement, 'style, script')) take(n)
+      if (n.data.trim() && !closest(n.parentElement, 'style, script')) take(n, into, cap)
     }
   }
 }
@@ -230,9 +370,9 @@ for (let walk = texts(flow), n = walk.nextNode(); n && performance.now() - start
   if (whole.getBoundingClientRect().left + sx >= lines.length * pageW) break
   take(n)
 }
-takeAll(feet)
+takeAll(feet, tails, 40)
 window.__wisPage = { w: pageW, h: pageH }
-return JSON.stringify({ count, pages: lines.map((l, index) => ({ index, w: pageW, h: pageH, lines: l })) })
+return JSON.stringify({ count, pages: lines.map((l, index) => ({ index, w: pageW, h: pageH, lines: l.concat(tails[index]) })) })
 """
 
     /// Scrolls to page `at` of a document `pages` laid out, giving its box.

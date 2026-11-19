@@ -8,6 +8,8 @@ use serde::Serialize;
 
 use super::super::pptx::{unwrapped, Node};
 use super::body::{key, Refs, SectionProps};
+use super::drawn::{drawn, Drawn};
+use super::styles::Styles;
 
 /// Points from the page's edge to a header or footer when the file gives
 /// none: half an inch.
@@ -20,27 +22,57 @@ const MAX_PARTS: usize = 64;
 const MAX_KEYS: usize = 32;
 /// Characters a page number may show.
 const MAX_SHOWN: usize = 16;
-/// Bytes of a field's code read.
+/// Characters of a field's code read.
 const MAX_CODE: usize = 64;
 /// Sections given a header and footer.
 const MAX_SECTIONS: usize = 500;
 
 #[derive(Debug, PartialEq, Serialize)]
 pub(super) struct Section {
+    /// The header Quick Look writes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub header: Option<usize>,
+    /// The footer Quick Look writes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub footer: Option<usize>,
+    /// The headers Word shows.
+    #[serde(skip_serializing_if = "Variants::is_empty")]
+    pub headers: Variants,
+    /// The footers Word shows.
+    #[serde(skip_serializing_if = "Variants::is_empty")]
+    pub footers: Variants,
     pub header_at: f64,
     pub footer_at: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub top: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bottom: Option<f64>,
-    /// Whether what Quick Look writes is the first page's own header and
-    /// footer.
+    /// Whether its first page has a header and footer of its own.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub first: bool,
+    /// The number its first page shows, when it starts again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<&'static str>,
+}
+
+/// A section's header or footer for its first page, its other pages, and
+/// its even pages when odd and even pages differ, among the parts read.
+#[derive(Debug, Default, PartialEq, Serialize)]
+pub(super) struct Variants {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub even: Option<usize>,
+}
+
+impl Variants {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -48,6 +80,8 @@ pub(super) struct Furniture {
     pub keys: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<Field>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub drawn: Vec<Drawn>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -58,11 +92,14 @@ pub(super) struct Field {
     pub shown: String,
 }
 
-/// Each section's header and footer as Quick Look writes them, as places
-/// among the parts read, which come second; `path` gives the part a
-/// relation id names and `read` reads it.
+/// Each section's headers and footers, those Quick Look writes and those
+/// Word shows, as places among the parts read, which come second;
+/// `even_odd` says whether even pages have their own, `path` gives the part
+/// a relation id names and `read` reads it.
 pub(super) fn sections(
     props: &[SectionProps],
+    styles: &Styles,
+    even_odd: bool,
     path: impl Fn(&str) -> Option<String>,
     mut read: impl FnMut(&str) -> Option<Node>,
 ) -> (Vec<Section>, Vec<Furniture>) {
@@ -79,7 +116,7 @@ pub(super) fn sections(
         }
 
         let place = read(&at.0)
-            .and_then(|root| furniture_of(&root, header))
+            .and_then(|root| furniture_of(&root, header, styles))
             .map(|made| {
                 parts.push(made);
                 parts.len() - 1
@@ -95,33 +132,69 @@ pub(super) fn sections(
         .map(|(i, own)| {
             headers = inherited(&headers, &own.headers);
             footers = inherited(&footers, &own.footers);
-            let pick = |refs: &Refs| {
-                if i >= MAX_SECTIONS {
-                    None
-                } else if own.title_page {
-                    refs.first.clone()
-                } else {
-                    refs.default.clone()
-                }
-            };
-            Section {
-                header: furniture(pick(&headers).as_deref(), true),
-                footer: furniture(pick(&footers).as_deref(), false),
+            let title = own.title_page;
+            let mut section = Section {
+                header: None,
+                footer: None,
+                headers: Variants::default(),
+                footers: Variants::default(),
                 header_at: own.header_at.unwrap_or(EDGE),
                 footer_at: own.footer_at.unwrap_or(EDGE),
                 top: own.top,
                 bottom: own.bottom,
-                first: own.title_page,
+                first: title,
+                start: own.start,
+                format: own.format,
+            };
+            if i >= MAX_SECTIONS {
+                return section;
             }
+
+            section.header = furniture(written(&headers, title, true), true);
+            section.footer = furniture(written(&footers, title, false), false);
+            for (refs, header) in [(&headers, true), (&footers, false)] {
+                let shown = Variants {
+                    first: if title {
+                        furniture(refs.first.as_deref(), header)
+                    } else {
+                        None
+                    },
+                    default: furniture(refs.default.as_deref(), header),
+                    even: if even_odd {
+                        furniture(refs.even.as_deref(), header)
+                    } else {
+                        None
+                    },
+                };
+                if header {
+                    section.headers = shown;
+                } else {
+                    section.footers = shown;
+                }
+            }
+
+            section
         })
         .collect();
 
     (sections, parts)
 }
 
-/// A header or footer part as Quick Look writes it, unless it holds more
-/// blocks than are worth finding on every page.
-fn furniture_of(root: &Node, header: bool) -> Option<Furniture> {
+/// The header or footer Quick Look writes for a section.
+fn written(refs: &Refs, title_page: bool, header: bool) -> Option<&str> {
+    let first = refs.first.as_deref();
+    let default = refs.default.as_deref();
+    let even = refs.even.as_deref();
+    match (header, title_page) {
+        (true, true) => first,
+        (true, false) => default.or(even),
+        (false, _) => first.or(default).or(even),
+    }
+}
+
+/// A header or footer part as Quick Look writes it and as Wis draws it,
+/// unless it holds more blocks than are worth finding on every page.
+fn furniture_of(root: &Node, header: bool, styles: &Styles) -> Option<Furniture> {
     let keys = block_keys(root)?;
     Some(Furniture {
         keys: if header {
@@ -130,6 +203,7 @@ fn furniture_of(root: &Node, header: bool) -> Option<Furniture> {
             keys
         },
         fields: fields_of(root),
+        drawn: drawn(root, styles),
     })
 }
 
@@ -164,6 +238,7 @@ fn keys_of(kids: &[Node], keys: &mut Vec<String>) {
                     keys_of(&content.kids, keys);
                 }
             }
+            "customXml" => keys_of(&kid.kids, keys),
             _ => {}
         }
     }
@@ -230,9 +305,7 @@ impl Fields {
                 _ => {}
             },
             "instrText" if self.depth == 1 && !self.separated => {
-                if self.code.len() < MAX_CODE {
-                    self.code.push_str(&node.text);
-                }
+                code_of(&mut self.code, &node.text);
             }
             "t" if self.depth == 1 => {
                 if let Some((_, shown)) = &mut self.result {
@@ -272,8 +345,14 @@ fn texts(node: &Node, out: &mut String) {
     }
 }
 
+/// Adds `text` to a field's code, up to [`MAX_CODE`] characters.
+pub(super) fn code_of(code: &mut String, text: &str) {
+    let room = MAX_CODE.saturating_sub(code.chars().count());
+    code.extend(text.chars().take(room));
+}
+
 /// A field code's page number kind, if it is one.
-fn kind_of(code: &str) -> Option<&'static str> {
+pub(super) fn kind_of(code: &str) -> Option<&'static str> {
     match code
         .split_whitespace()
         .next()?
@@ -386,10 +465,20 @@ mod tests {
     }
 
     #[test]
+    fn a_field_s_code_is_read_only_so_far_and_blocks_in_custom_xml_count() {
+        let mut code = String::new();
+        code_of(&mut code, &"P".repeat(MAX_CODE * 10));
+        code_of(&mut code, "more");
+        assert_eq!(code.chars().count(), MAX_CODE);
+        let wrapped = format!("<w:customXml>{PAGE_OF}</w:customXml><w:p/>");
+        assert_eq!(block_keys(&part(&wrapped)).unwrap(), ["Page4of9today", ""]);
+    }
+
+    #[test]
     fn a_part_of_too_many_blocks_is_no_header_or_footer() {
         let many: String = (0..=MAX_KEYS).map(|_| "<w:p/>").collect();
         assert_eq!(block_keys(&part(&many)), None);
-        assert_eq!(furniture_of(&part(&many), true), None);
+        assert_eq!(furniture_of(&part(&many), true, &Styles::default()), None);
         let enough: String = (0..MAX_KEYS).map(|_| "<w:p/>").collect();
         assert_eq!(block_keys(&part(&enough)).map(|k| k.len()), Some(MAX_KEYS));
     }
@@ -428,6 +517,8 @@ mod tests {
         let mut reads = Vec::new();
         let (read, furniture) = sections(
             &props,
+            &Styles::default(),
+            false,
             |id| Some(format!("{id}.xml")),
             reader(&parts, &mut reads),
         );
@@ -443,7 +534,27 @@ mod tests {
         );
         assert_eq!(read[1].header_at, EDGE);
         assert!(read[2].first && read[2].header.is_some());
-        assert_eq!(read[2].footer, None, "no first page footer anywhere");
+        assert_eq!(
+            read[2].footer, read[0].footer,
+            "with no first page footer, Quick Look writes the other"
+        );
+        assert_eq!(
+            read[2].headers,
+            Variants {
+                first: read[2].header,
+                default: read[0].header,
+                even: None
+            }
+        );
+        assert_eq!(
+            read[2].footers,
+            Variants {
+                first: None,
+                default: read[0].footer,
+                even: None
+            },
+            "a first page with no footer of its own shows none"
+        );
         assert_eq!(furniture.len(), 3, "each part once");
     }
 
@@ -459,6 +570,8 @@ mod tests {
         let mut reads = Vec::new();
         let (read, furniture) = sections(
             &props,
+            &Styles::default(),
+            false,
             |_| Some("footer1.xml".into()),
             reader(&parts, &mut reads),
         );
@@ -478,6 +591,8 @@ mod tests {
         let mut reads = Vec::new();
         let (read, furniture) = sections(
             &props,
+            &Styles::default(),
+            false,
             |id| Some(id.to_owned()),
             |path: &str| {
                 reads.push(path.to_owned());
@@ -492,7 +607,13 @@ mod tests {
                 ..SectionProps::default()
             })
             .collect();
-        let (read, _) = sections(&many, |id| Some(id.to_owned()), |_| Some(part("<w:p/>")));
+        let (read, _) = sections(
+            &many,
+            &Styles::default(),
+            false,
+            |id| Some(id.to_owned()),
+            |_| Some(part("<w:p/>")),
+        );
         assert_eq!(read[MAX_SECTIONS - 1].footer, Some(0));
         assert_eq!(read[MAX_SECTIONS].footer, None);
     }
@@ -503,10 +624,123 @@ mod tests {
             headers: refs(Some("missing"), None),
             ..SectionProps::default()
         }];
-        let (read, furniture) = sections(&props, |id| Some(id.to_owned()), |_| None);
+        let (read, furniture) = sections(
+            &props,
+            &Styles::default(),
+            false,
+            |id| Some(id.to_owned()),
+            |_| None,
+        );
         assert_eq!((read[0].header, furniture.len()), (None, 0));
-        let (read, _) = sections(&props, |_| None, |_| Some(part("<w:p/>")));
+        let (read, _) = sections(
+            &props,
+            &Styles::default(),
+            false,
+            |_| None,
+            |_| Some(part("<w:p/>")),
+        );
         assert_eq!(read[0].header, None, "an id with no part");
+    }
+
+    #[test]
+    fn quick_look_writes_the_first_page_s_header_only_and_a_footer_falls_back() {
+        let all = |first: bool, default: bool, even: bool| Refs {
+            first: first.then(|| "F".to_owned()),
+            default: default.then(|| "D".to_owned()),
+            even: even.then(|| "E".to_owned()),
+        };
+        let cases = [
+            (all(false, true, false), true, (None, Some("D"))),
+            (all(false, true, true), true, (None, Some("D"))),
+            (all(true, true, false), true, (Some("F"), Some("F"))),
+            (all(false, false, true), true, (None, Some("E"))),
+            (all(false, true, true), false, (Some("D"), Some("D"))),
+            (all(false, false, true), false, (Some("E"), Some("E"))),
+            (all(true, false, false), false, (None, Some("F"))),
+            (all(true, true, false), false, (Some("D"), Some("F"))),
+            (all(true, true, true), false, (Some("D"), Some("F"))),
+        ];
+        for (refs, title, wanted) in cases {
+            assert_eq!(
+                (written(&refs, title, true), written(&refs, title, false)),
+                wanted,
+                "{refs:?} title page {title}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_later_first_page_of_its_own_takes_the_first_page_header_set_before() {
+        let parts = HashMap::from([("f.xml", part("<w:p/>")), ("d.xml", part("<w:p/>"))]);
+        let props = [
+            SectionProps {
+                headers: refs(Some("d"), Some("f")),
+                ..SectionProps::default()
+            },
+            SectionProps {
+                title_page: true,
+                ..SectionProps::default()
+            },
+        ];
+        let mut reads = Vec::new();
+        let (read, _) = sections(
+            &props,
+            &Styles::default(),
+            false,
+            |id| Some(format!("{id}.xml")),
+            reader(&parts, &mut reads),
+        );
+        assert_eq!(read[0].headers.first, None, "no first page of its own");
+        assert_eq!(read[0].header, read[0].headers.default);
+        assert!(read[1].headers.first.is_some());
+        assert_eq!(
+            read[1].header, read[1].headers.first,
+            "Quick Look writes it"
+        );
+        assert_eq!(read[1].headers.default, read[0].headers.default);
+    }
+
+    #[test]
+    fn even_pages_show_their_own_only_when_the_file_says_they_differ() {
+        let parts = HashMap::from([("d.xml", part("<w:p/>")), ("e.xml", part("<w:p/>"))]);
+        let props = [SectionProps {
+            footers: Refs {
+                default: Some("d".into()),
+                even: Some("e".into()),
+                first: None,
+            },
+            start: Some(0),
+            format: Some("lowerRoman"),
+            ..SectionProps::default()
+        }];
+        let path = |id: &str| Some(format!("{id}.xml"));
+        let mut reads = Vec::new();
+        let (read, _) = sections(
+            &props,
+            &Styles::default(),
+            false,
+            path,
+            reader(&parts, &mut reads),
+        );
+        assert_eq!(read[0].footers.even, None);
+        assert_eq!(reads, ["d.xml"], "an even footer never shown is never read");
+        let mut reads = Vec::new();
+        let (read, furniture) = sections(
+            &props,
+            &Styles::default(),
+            true,
+            path,
+            reader(&parts, &mut reads),
+        );
+        assert_eq!(
+            (read[0].footers.default, read[0].footers.even),
+            (Some(0), Some(1))
+        );
+        assert_eq!(
+            (read[0].start, read[0].format),
+            (Some(0), Some("lowerRoman"))
+        );
+        assert_eq!(furniture[1].drawn.len(), 1, "drawn as well as found");
     }
 
     fn clone(node: &Node) -> Node {

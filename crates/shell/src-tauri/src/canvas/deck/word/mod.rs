@@ -4,7 +4,9 @@
 //! before paragraphs, table alignment and sections that run on.
 
 mod body;
+mod drawn;
 mod furniture;
+mod styles;
 
 use serde::Serialize;
 
@@ -22,6 +24,9 @@ pub(super) struct Layout {
     /// Whether the blocks stop short of the body's end.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     cut: bool,
+    /// Whether even pages have headers and footers of their own.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    even_odd: bool,
 }
 
 /// The layout of the Word file `bytes`, or `None` when it is no .docx.
@@ -29,10 +34,14 @@ pub(super) fn layout(bytes: &[u8]) -> Option<Layout> {
     let mut file: Archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
     let document = tree(&part(&mut file, "word/document.xml")?)?;
     let styles = part(&mut file, "word/styles.xml").and_then(|xml| tree(&xml));
-    let read = body::body(&document, &body::Styles::of(styles.as_ref()))?;
+    let styles = styles::Styles::of(styles.as_ref());
+    let read = body::body(&document, &styles)?;
+    let even_odd = even_odd(&mut file);
     let links = relations(&mut file, "word/document.xml");
     let (sections, parts) = furniture::sections(
         &read.sections,
+        &styles,
+        even_odd,
         |id| links.get(id).cloned(),
         |path| tree(&part(&mut file, path)?),
     );
@@ -41,7 +50,26 @@ pub(super) fn layout(bytes: &[u8]) -> Option<Layout> {
         sections,
         parts,
         cut: read.cut,
+        even_odd,
     })
+}
+
+/// Whether the Word file's even pages have headers and footers of their own.
+fn even_odd(file: &mut Archive) -> bool {
+    use quick_xml::events::Event;
+
+    let Some(xml) = part(file, "word/settings.xml") else {
+        return false;
+    };
+    let said = starts(&xml)
+        .find_map(|event| match event {
+            Event::Start(e) | Event::Empty(e) if e.local_name().as_ref() == "evenAndOddHeaders" => {
+                Some(attribute(&e, "val", true).is_none_or(|value| styles::on(&value)))
+            }
+            _ => None,
+        })
+        .unwrap_or(false);
+    said
 }
 
 /// Points a page's side may measure: two inches to two hundred.
@@ -188,16 +216,46 @@ mod tests {
                 "sections": [{
                     "header": 0,
                     "footer": 1,
+                    "headers": { "default": 0 },
+                    "footers": { "default": 1 },
                     "header_at": 35.4,
                     "footer_at": 36.0,
                     "top": 72.0
                 }],
                 "parts": [
-                    { "keys": ["Runninghead"] },
-                    { "keys": ["1"], "fields": [{ "kind": "page", "shown": "1" }] }
+                    { "keys": ["Runninghead"], "drawn": [{ "bits": ["Running head"] }] },
+                    {
+                        "keys": ["1"],
+                        "fields": [{ "kind": "page", "shown": "1" }],
+                        "drawn": [{ "bits": [{ "field": "page" }] }]
+                    }
                 ]
             })
         );
         assert_eq!(layout(b"\xD0\xCF\x11\xE0 an old Word file"), None);
+    }
+
+    #[test]
+    fn even_pages_differ_only_when_the_settings_say_so() {
+        let with = |settings: Option<&str>| {
+            let mut parts = vec![(
+                "word/document.xml",
+                r#"<w:document xmlns:w="w"><w:body><w:p/></w:body></w:document>"#.to_owned(),
+            )];
+            if let Some(xml) = settings {
+                parts.push((
+                    "word/settings.xml",
+                    format!(
+                        r#"<w:settings xmlns:w="w"><w:zoom w:percent="100"/>{xml}</w:settings>"#
+                    ),
+                ));
+            }
+            layout(&file(&parts)).expect("a layout").even_odd
+        };
+        assert!(with(Some("<w:evenAndOddHeaders/>")));
+        assert!(with(Some(r#"<w:evenAndOddHeaders w:val="true"/>"#)));
+        assert!(!with(Some(r#"<w:evenAndOddHeaders w:val="0"/>"#)));
+        assert!(!with(Some("")));
+        assert!(!with(None));
     }
 }

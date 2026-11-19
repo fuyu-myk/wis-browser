@@ -1,22 +1,22 @@
 //! A Word file's body as Quick Look writes it: its paragraphs and tables in
 //! order, with what Quick Look drops from them, and its sections.
 
-use std::collections::HashMap;
 use std::ops::ControlFlow;
 
 use serde::Serialize;
 
 use super::super::pptx::{unwrapped, Node};
+use super::styles::{flag, Styles};
 
 /// Letters of a block's text.
 const KEY_LETTERS: usize = 24;
 const MAX_BLOCKS: usize = 20_000;
-/// Styles a paragraph's style may be based on, one on another.
-const MAX_BASED_ON: usize = 16;
 /// Twips a header or footer may sit from the page's edge: ten inches.
 const MAX_EDGE: f64 = 14_400.0;
 /// Bytes a relation id may take.
 const MAX_ID: usize = 255;
+/// The highest page number a section may start from.
+const MAX_START: u32 = 99_999;
 
 /// A paragraph or table as Quick Look writes it, and what it drops.
 #[derive(Debug, Default, PartialEq, Serialize)]
@@ -55,6 +55,11 @@ pub(super) struct SectionProps {
     pub top: Option<f64>,
     /// Points of its pages' bottom margin.
     pub bottom: Option<f64>,
+    /// The number its first page shows, when it starts again.
+    pub start: Option<u32>,
+    /// How its page numbers are written, when not in digits: `lowerRoman`,
+    /// `upperRoman`, `lowerLetter` or `upperLetter`.
+    pub format: Option<&'static str>,
 }
 
 /// A section's header or footer parts by kind, as relation ids.
@@ -63,68 +68,6 @@ pub(super) struct Refs {
     pub default: Option<String>,
     pub first: Option<String>,
     pub even: Option<String>,
-}
-
-/// Paragraph styles: what each is based on, and whether it starts a page.
-#[derive(Debug, Default)]
-pub(super) struct Styles {
-    styles: HashMap<String, (Option<String>, Option<bool>)>,
-    default: Option<String>,
-}
-
-impl Styles {
-    /// The paragraph styles of a styles part, if the file has one.
-    pub fn of(root: Option<&Node>) -> Self {
-        let mut read = Self::default();
-        let Some(list) = root.and_then(|root| root.first(&|n| n.name == "styles")) else {
-            return read;
-        };
-        for style in list.named("style") {
-            if style.attr("type") != Some("paragraph") {
-                continue;
-            }
-            let Some(id) = style.attr("styleId") else {
-                continue;
-            };
-            if style.attr("default").is_some_and(on) {
-                read.default = Some(id.to_owned());
-            }
-            let based_on = style
-                .kid("basedOn")
-                .and_then(|b| b.attr("val"))
-                .map(str::to_owned);
-            let before = style
-                .kid("pPr")
-                .and_then(|p| p.kid("pageBreakBefore"))
-                .map(flag);
-            read.styles.insert(id.to_owned(), (based_on, before));
-        }
-        read
-    }
-
-    /// Whether a paragraph of `style` (else the default style) starts a page.
-    fn breaks_before(&self, style: Option<&str>) -> bool {
-        let mut at = style.or(self.default.as_deref());
-        for _ in 0..MAX_BASED_ON {
-            let Some((based_on, before)) = at.and_then(|id| self.styles.get(id)) else {
-                return false;
-            };
-            if let Some(before) = before {
-                return *before;
-            }
-            at = based_on.as_deref();
-        }
-        false
-    }
-}
-
-/// Whether an on/off value is on.
-fn on(value: &str) -> bool {
-    !matches!(value, "0" | "false" | "off")
-}
-
-fn flag(node: &Node) -> bool {
-    node.attr("val").is_none_or(on)
 }
 
 /// A body as read: its blocks in order and its sections' settings.
@@ -309,6 +252,17 @@ fn section_props(sect: &Node) -> SectionProps {
     props.footer_at = edge("footer");
     props.top = edge("top");
     props.bottom = edge("bottom");
+    let numbers = sect.kid("pgNumType");
+    props.start = numbers
+        .and_then(|n| n.attr("start")?.parse().ok())
+        .filter(|start| *start <= MAX_START);
+    props.format = numbers.and_then(|n| match n.attr("fmt")? {
+        "lowerRoman" => Some("lowerRoman"),
+        "upperRoman" => Some("upperRoman"),
+        "lowerLetter" => Some("lowerLetter"),
+        "upperLetter" => Some("upperLetter"),
+        _ => None,
+    });
 
     props
 }
@@ -323,6 +277,29 @@ mod tests {
             r#"<w:document xmlns:w="w" xmlns:r="r"><w:body>{body}</w:body></w:document>"#
         ))
         .expect("a document")
+    }
+
+    #[test]
+    fn a_section_says_where_its_page_numbers_start_and_how_they_are_written() {
+        let numbered = |attrs: &str| {
+            let (_, sections) = read(
+                &(p("x", "") + &sect(&format!("<w:pgNumType {attrs}/>"))),
+                &Styles::default(),
+            );
+            (sections[0].start, sections[0].format)
+        };
+        assert_eq!(numbered(r#"w:start="0""#), (Some(0), None));
+        assert_eq!(
+            numbered(r#"w:fmt="lowerRoman" w:start="3""#),
+            (Some(3), Some("lowerRoman"))
+        );
+        assert_eq!(
+            numbered(r#"w:fmt="upperLetter""#),
+            (None, Some("upperLetter"))
+        );
+        assert_eq!(numbered(r#"w:fmt="chicago" w:start="-1""#), (None, None));
+        assert_eq!(numbered(r#"w:start="100000""#), (None, None));
+        assert_eq!(numbered(""), (None, None));
     }
 
     fn styles(xml: &str) -> Styles {

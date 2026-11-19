@@ -136,7 +136,7 @@ mod native {
     use super::super::fills::Fills;
     use super::super::layers::{PageBuild, PageLayer};
     use super::super::notes::Notes;
-    use super::super::render::{keep_lines, slide_chars, Emitted};
+    use super::super::render::{keep_lines, slide_chars, Emitted, MAX_LINES};
 
     type Sink = extern "C" fn(
         *mut c_void,
@@ -349,20 +349,57 @@ mod native {
         })
     }
 
+    const FOOTER_CHARS: usize = 240;
+    const FOOTER_LINES: usize = 8;
+
     /// The renderer's lines, `[x, y, w, h, text]` as fractions, kept as the
-    /// PDF renderer keeps them; anything else is skipped.
+    /// PDF renderer keeps them; anything else is skipped. Lines flagged with
+    /// a sixth `1`, a page's footer, come last.
     fn lines(json: &str, chars: usize) -> Vec<super::super::Line> {
         let raw: Vec<serde_json::Value> = serde_json::from_str(json).unwrap_or_default();
-        keep_lines(
-            raw.iter().filter_map(|line| {
-                let [x, y, w, h, text] = line.as_array()?.as_slice() else {
-                    return None;
+        let (tail, body): (Vec<_>, Vec<_>) = raw
+            .iter()
+            .filter_map(|line| {
+                let (fields, foot) = match line.as_array()?.as_slice() {
+                    [x, y, w, h, text] => ([x, y, w, h, text], false),
+                    [x, y, w, h, text, flag] => ([x, y, w, h, text], flag.as_u64() == Some(1)),
+                    _ => return None,
                 };
+                let [x, y, w, h, text] = fields;
                 let at = [x.as_f64()?, y.as_f64()?, w.as_f64()?, h.as_f64()?];
-                Some((at, text.as_str()?.to_owned()))
-            }),
-            chars,
-        )
+                Some((foot, (at, text.as_str()?.to_owned())))
+            })
+            .partition(|(foot, _)| *foot);
+        let tail = keep_lines(tail.into_iter().map(|(_, line)| line), chars);
+        let mut order: Vec<usize> = (0..tail.len()).collect();
+        order.sort_by_key(|&at| tail[at].4.chars().count());
+
+        let mut room = FOOTER_CHARS.min(chars / 4);
+        let mut kept = vec![false; tail.len()];
+        for at in order.into_iter().take(FOOTER_LINES) {
+            let size = tail[at].4.chars().count();
+            if size > room {
+                break;
+            }
+
+            room -= size;
+            kept[at] = true;
+        }
+
+        let tail: Vec<_> = tail
+            .into_iter()
+            .zip(kept)
+            .filter_map(|(line, kept)| kept.then_some(line))
+            .collect();
+        let used: usize = tail.iter().map(|line| line.4.chars().count()).sum();
+        let mut kept = keep_lines(
+            body.into_iter().map(|(_, line)| line),
+            chars.saturating_sub(used),
+        );
+        kept.truncate(MAX_LINES.saturating_sub(tail.len()));
+        kept.extend(tail);
+
+        kept
     }
 
     extern "C" fn deliver(
@@ -500,6 +537,56 @@ mod native {
             assert_eq!(
                 file_name(true, b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"),
                 "document.doc"
+            );
+        }
+
+        #[test]
+        fn a_page_s_footer_lines_outlast_a_full_page_of_text() {
+            let long = "x".repeat(200);
+            let body: Vec<String> = (0..MAX_LINES + 20)
+                .map(|_| format!(r#"[0.1, 0.1, 0.5, 0.01, "{long}"]"#))
+                .collect();
+            let notice: Vec<String> = (0..6)
+                .map(|i| format!(r#"[0.1, 0.9, 0.8, 0.01, "{}{i}", 1]"#, "n".repeat(99)))
+                .collect();
+            let json = format!(
+                r#"[[0.1, 0.04, 0.2, 0.01, "head"], {}, {}, [0.5, 0.92, 0.02, 0.01, "7", 1], [0.5, 0.95, 0.02, 0.01, "end", 1], [0.5, 0.96, 0.02, 0.01, "odd", "1"]]"#,
+                body.join(","),
+                notice.join(",")
+            );
+            let kept = lines(&json, 2000);
+            let texts: Vec<&str> = kept.iter().map(|l| l.4.as_str()).collect();
+            assert_eq!(texts.first(), Some(&"head"));
+            assert_eq!(
+                texts[texts.len() - 2..],
+                ["7", "end"],
+                "a page number after a long notice"
+            );
+            assert!(!texts.contains(&"odd"), "a flag is a number");
+            assert!(kept.len() <= MAX_LINES);
+            let chars = |lines: &[&str]| lines.iter().map(|t| t.chars().count()).sum::<usize>();
+            assert!(chars(&texts) <= 2000);
+            let footer = texts.iter().filter(|t| t.starts_with('n')).count();
+            assert_eq!(footer, 2, "the footer takes a small share");
+            assert!(chars(&texts) - chars(&texts[texts.len() - 4..]) >= 2000 - 240);
+            let wide = "w".repeat(300);
+            let json = format!(
+                r#"[[0.1, 0.9, 0.8, 0.01, "{wide}", 1], [0.1, 0.91, 0.8, 0.01, "{wide}", 1], [0.5, 0.93, 0.02, 0.01, "8", 1]]"#
+            );
+            let kept = lines(&json, 2000);
+            assert_eq!(
+                kept.last().map(|l| l.4.as_str()),
+                Some("8"),
+                "short lines first, so the page number fits"
+            );
+            let many: Vec<String> = (0..MAX_LINES + 20)
+                .map(|_| r#"[0.1, 0.1, 0.5, 0.01, "y"]"#.to_owned())
+                .collect();
+            let json = format!(r#"[{}, [0.5, 0.92, 0.02, 0.01, "9", 1]]"#, many.join(","));
+            let kept = lines(&json, 6000);
+            assert_eq!(
+                (kept.len(), kept[MAX_LINES - 1].4.as_str()),
+                (MAX_LINES, "9")
             );
         }
 

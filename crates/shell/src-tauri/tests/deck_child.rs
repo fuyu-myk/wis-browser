@@ -7,6 +7,10 @@ use std::process::{Command, Stdio};
 use base64::Engine;
 use serde_json::Value;
 
+mod common;
+
+use common::{document_pages, page_lines};
+
 struct Page<'a> {
     text: &'a str,
     rotate: u32,
@@ -300,6 +304,29 @@ fn a_deck_comes_out_as_pictures_lines_and_notes() {
         "slides: {} of {total} pages, {texts} lines, {noted} with notes",
         pages.len()
     );
+    if word {
+        let numbers: Vec<Vec<(u64, u64, &str)>> = pages
+            .iter()
+            .map(|p| {
+                p["lines"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|l| !(0.12..0.8).contains(&l[1].as_f64().unwrap()))
+                    .filter(|l| {
+                        let t = l[4].as_str().unwrap();
+                        t.chars()
+                            .all(|c| c.is_ascii_digit() || "ivxlcdm".contains(c))
+                    })
+                    .map(|l| {
+                        let at = |i: usize| (l[i].as_f64().unwrap() * 100.0).round() as u64;
+                        (at(0), at(1), l[4].as_str().unwrap())
+                    })
+                    .collect()
+            })
+            .collect();
+        println!("page numbers in the margins (x%, y%, text): {numbers:?}");
+    }
     if let Some(want) = std::env::var_os("WIS_SLIDES_TEXT") {
         let lines: Vec<&str> = pages
             .iter()
@@ -497,35 +524,6 @@ fn section(w: u32, h: u32) -> String {
     )
 }
 
-fn document_pages(bytes: &[u8]) -> (Vec<Value>, Value) {
-    let work = std::env::temp_dir().join(format!(
-        "wis-slides-word-test-{}-{}",
-        std::process::id(),
-        bytes.len()
-    ));
-    std::fs::create_dir(&work).unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_wis-browser"))
-        .arg("--wis-render-document")
-        .arg(&work)
-        .env_clear()
-        .current_dir("/")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("start the renderer");
-    child.stdin.take().unwrap().write_all(bytes).unwrap();
-    let out = child.wait_with_output().unwrap();
-    std::fs::remove_dir_all(&work).unwrap();
-    let mut lines: Vec<Value> = String::from_utf8(out.stdout)
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    let end = lines.pop().unwrap();
-    (lines, end)
-}
-
 fn first_line(page: &Value) -> String {
     page["lines"][0][4].as_str().unwrap_or("").to_owned()
 }
@@ -584,16 +582,6 @@ fn a_word_file_comes_out_in_pages_where_its_breaks_say() {
         h > w,
         "pages keep the first section's portrait shape: {w}x{h}"
     );
-}
-
-/// Each page's lines as `(top, text)`.
-fn page_lines(page: &Value) -> Vec<(f64, String)> {
-    page["lines"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|l| (l[1].as_f64().unwrap(), l[4].as_str().unwrap().to_owned()))
-        .collect()
 }
 
 #[test]
