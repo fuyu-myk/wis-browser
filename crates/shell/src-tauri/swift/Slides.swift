@@ -71,16 +71,19 @@ public func wisSlidesRender(
 }
 
 /// A Word file's pages, of the `width` and `height` in points its first
-/// section gives when Rust read them from the file, else 0.
+/// section gives when Rust read them from the file, else 0, with what
+/// Quick Look drops put back by the `layout` Rust read (JSON), if any.
 @_cdecl("wis_document_render")
 public func wisDocumentRender(
     _ file: UnsafePointer<CChar>, _ work: UnsafePointer<CChar>, _ max: Int,
-    _ width: Double, _ height: Double, _ sink: WisSlideSink, _ context: UnsafeMutableRawPointer?
+    _ width: Double, _ height: Double, _ layout: UnsafePointer<CChar>?,
+    _ sink: WisSlideSink, _ context: UnsafeMutableRawPointer?
 ) -> Int32 {
     let file = URL(fileURLWithPath: String(cString: file))
     let work = URL(fileURLWithPath: String(cString: work), isDirectory: true)
+    let layout = layout.map { String(cString: $0) }
     let out = Sink(call: sink, context: context)
-    return waited { await renderDocument(file, work, max, (width, height), out) }
+    return waited { await renderDocument(file, work, max, (width, height), layout, out) }
 }
 
 /// Runs `job` on the main actor, turning the run loop until it is done.
@@ -128,12 +131,12 @@ private func render(_ file: URL, _ work: URL, _ max: Int, _ builds: String?, _ s
 /// 0 when every page went to the sink (or it stopped them), 1 when Quick
 /// Look made nothing of the file, 2 when the web view failed.
 @MainActor
-private func renderDocument(_ file: URL, _ work: URL, _ max: Int, _ size: (Double, Double), _ sink: Sink) async -> Int32 {
+private func renderDocument(_ file: URL, _ work: URL, _ max: Int, _ size: (Double, Double), _ layout: String?, _ sink: Sink) async -> Int32 {
     guard let page = quickLook(file, work) else { return 1 }
     guard let view = await Renderer.made(work), await view.load(page) else { return 2 }
-    guard let laid = await view.paginated(size, max: max), !laid.pages.isEmpty else { return 2 }
+    guard let laid = await view.paginated(size, layout: layout, max: max), !laid.pages.isEmpty else { return 2 }
     for (at, page) in laid.pages.enumerated() {
-        guard let pictures = await view.picture(page, show: PageScripts.showPage) else { return 2 }
+        guard let pictures = await view.picture(page, show: DocumentScripts.showPage) else { return 2 }
         if !send(sink, at, laid.count, pictures, page.lines, nil) { break }
     }
     view.close()
@@ -340,9 +343,9 @@ final class Renderer {
 
     /// A Word document laid out in pages: how many there are, and the first
     /// `max` of them.
-    func paginated(_ size: (Double, Double), max: Int) async -> (count: Int, pages: [Measured])? {
-        let arguments: [String: Any] = ["pageWidth": size.0, "height": size.1, "max": max]
-        guard let text = try? await web.callAsyncJavaScript(PageScripts.pages, arguments: arguments, contentWorld: .defaultClient) as? String,
+    func paginated(_ size: (Double, Double), layout: String?, max: Int) async -> (count: Int, pages: [Measured])? {
+        let arguments: [String: Any] = ["pageWidth": size.0, "height": size.1, "max": max, "layout": layout ?? NSNull()]
+        guard let text = try? await web.callAsyncJavaScript(DocumentScripts.pages, arguments: arguments, contentWorld: .defaultClient) as? String,
               let laid = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
               let count = laid["count"] as? Int, let pages = laid["pages"] as? [[String: Any]] else { return nil }
         return (count: count, pages: fitted(pages.compactMap(measuredOf)))

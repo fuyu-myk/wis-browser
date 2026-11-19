@@ -450,10 +450,13 @@ fn word_file(body: &str) -> Vec<u8> {
         r#"<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>{body}</w:body></w:document>"#
     );
     let parts = [
-        ("[Content_Types].xml", r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#.as_bytes().to_vec()),
+        ("[Content_Types].xml", r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/><Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/></Types>"#.as_bytes().to_vec()),
         ("_rels/.rels", r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#.as_bytes().to_vec()),
-        ("word/_rels/document.xml.rels", r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/></Relationships>"#.as_bytes().to_vec()),
+        ("word/_rels/document.xml.rels", r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/><Relationship Id="rIdS" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rIdH" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/><Relationship Id="rIdF" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/></Relationships>"#.as_bytes().to_vec()),
         ("word/media/image1.png", black_png(16)),
+        ("word/styles.xml", r#"<?xml version="1.0" encoding="UTF-8"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:pPr><w:pageBreakBefore/></w:pPr></w:style></w:styles>"#.as_bytes().to_vec()),
+        ("word/header1.xml", r#"<?xml version="1.0" encoding="UTF-8"?><w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>Running head</w:t></w:r></w:p></w:hdr>"#.as_bytes().to_vec()),
+        ("word/footer1.xml", r#"<?xml version="1.0" encoding="UTF-8"?><w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t xml:space="preserve">Page </w:t></w:r><w:fldSimple w:instr=" PAGE "><w:r><w:t>7</w:t></w:r></w:fldSimple><w:r><w:t xml:space="preserve"> of </w:t></w:r><w:fldSimple w:instr=" NUMPAGES "><w:r><w:t>9</w:t></w:r></w:fldSimple></w:p></w:ftr>"#.as_bytes().to_vec()),
         ("word/document.xml", document.into_bytes()),
     ];
     let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -580,5 +583,87 @@ fn a_word_file_comes_out_in_pages_where_its_breaks_say() {
     assert!(
         h > w,
         "pages keep the first section's portrait shape: {w}x{h}"
+    );
+}
+
+/// Each page's lines as `(top, text)`.
+fn page_lines(page: &Value) -> Vec<(f64, String)> {
+    page["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| (l[1].as_f64().unwrap(), l[4].as_str().unwrap().to_owned()))
+        .collect()
+}
+
+#[test]
+fn a_word_file_keeps_its_headers_footers_and_layout() {
+    if std::env::var_os("WIS_DOCUMENTS_LIVE").is_none() {
+        println!("documents: skipped (set WIS_DOCUMENTS_LIVE to run)");
+        return;
+    }
+    let refs = r#"<w:headerReference w:type="default" r:id="rIdH"/><w:footerReference w:type="default" r:id="rIdF"/>"#;
+    let final_section = format!(
+        r#"<w:sectPr>{refs}<w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708"/></w:sectPr>"#
+    );
+    let table = r#"<w:tbl><w:tblPr><w:tblW w:w="2000" w:type="dxa"/><w:jc w:val="right"/></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>Right cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#;
+    let body = paragraph("Opening", false, false)
+        + r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Chapter</w:t></w:r></w:p>"#
+        + table
+        + &final_section;
+    let (pages, end) = document_pages(&word_file(&body));
+    assert_eq!(
+        end,
+        serde_json::json!({ "kind": "end", "total": 2 }),
+        "the style's page break"
+    );
+    for (at, page) in pages.iter().enumerate() {
+        let lines = page_lines(page);
+        let head = lines
+            .iter()
+            .find(|(_, t)| t == "Running head")
+            .expect("a header");
+        assert!(
+            head.0 < 0.07,
+            "the header sits in the top margin: {lines:?}"
+        );
+        let foot: Vec<&str> = lines
+            .iter()
+            .filter(|(y, _)| *y > 0.9)
+            .map(|(_, t)| t.as_str())
+            .collect();
+        assert_eq!(foot.join(" "), format!("Page {} of 2", at + 1), "{lines:?}");
+        let body: Vec<&(f64, String)> = lines
+            .iter()
+            .filter(|(y, _)| (0.07..0.9).contains(y))
+            .collect();
+        assert!(body[0].0 > 0.08, "the body starts at the top margin");
+    }
+    let second: Vec<String> = page_lines(&pages[1]).into_iter().map(|(_, t)| t).collect();
+    assert_eq!(
+        second[..2],
+        ["Running head", "Chapter"],
+        "the header reads before the body"
+    );
+    let cell = pages[1]["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l[4] == "Right cell")
+        .unwrap();
+    assert!(
+        cell[0].as_f64().unwrap() > 0.5,
+        "the table sits right: {cell}"
+    );
+
+    let runs_on = paragraph("One", false, false)
+        + r#"<w:p><w:pPr><w:sectPr/></w:pPr><w:r><w:t>Two</w:t></w:r></w:p>"#
+        + &paragraph("Three", false, false)
+        + r#"<w:sectPr><w:type w:val="continuous"/></w:sectPr>"#;
+    let (pages, _) = document_pages(&word_file(&runs_on));
+    assert_eq!(
+        pages.len(),
+        1,
+        "a section that starts continuous keeps to its page"
     );
 }

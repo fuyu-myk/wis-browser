@@ -62,9 +62,17 @@ fn child(folder: &std::path::Path, document: bool) -> i32 {
 
     let (delivery, rendered) = if document {
         let size = super::word::page_size(&bytes);
+        let layout = super::word::layout(&bytes).and_then(|l| serde_json::to_string(&l).ok());
         drop(bytes);
         let mut delivery = native::Delivery::new(None, None, None, None, None);
-        let rendered = native::render_document(&file, folder, MAX_SLIDES, size, &mut delivery);
+        let rendered = native::render_document(
+            &file,
+            folder,
+            MAX_SLIDES,
+            size,
+            layout.as_deref(),
+            &mut delivery,
+        );
         (delivery, rendered)
     } else {
         slides(&file, folder, bytes)
@@ -161,6 +169,7 @@ mod native {
             max: usize,
             width: f64,
             height: f64,
+            layout: *const c_char,
             sink: Sink,
             context: *mut c_void,
         ) -> i32;
@@ -439,13 +448,15 @@ mod native {
     }
 
     /// Draws the pages of a Word file, of the `[width, height]` in points
-    /// its first section gives when it gives one; `None` when called off the
-    /// main thread.
+    /// its first section gives when it gives one, putting back what Quick
+    /// Look drops by its `layout` as JSON; `None` when called off the main
+    /// thread.
     pub fn render_document(
         file: &Path,
         work: &Path,
         max: usize,
         size: Option<[f64; 2]>,
+        layout: Option<&str>,
         delivery: &mut Delivery,
     ) -> Option<i32> {
         // SAFETY: a plain query about the calling thread.
@@ -455,8 +466,10 @@ mod native {
         let file = CString::new(file.as_os_str().as_bytes()).ok()?;
         let work = CString::new(work.as_os_str().as_bytes()).ok()?;
         let [width, height] = size.unwrap_or([0.0, 0.0]);
-        // SAFETY: the paths are NUL-terminated and outlive the call, which
-        // returns only once the renderer is done with `delivery`.
+        let layout = layout.and_then(|json| CString::new(json).ok());
+        // SAFETY: the paths and layout are NUL-terminated (or null) and
+        // outlive the call, which returns only once the renderer is done with
+        // `delivery`.
         Some(unsafe {
             wis_document_render(
                 file.as_ptr(),
@@ -464,6 +477,7 @@ mod native {
                 max,
                 width,
                 height,
+                layout.as_ref().map_or(std::ptr::null(), |l| l.as_ptr()),
                 deliver,
                 std::ptr::from_mut(delivery).cast(),
             )

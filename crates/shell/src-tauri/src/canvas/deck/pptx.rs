@@ -281,7 +281,7 @@ fn links(xml: &str) -> Vec<Link> {
 }
 
 /// An element by its local name, with its attributes by local name, its
-/// children, and the text of an `a:t`.
+/// children, and the text of a `t` or `instrText`.
 #[derive(Debug, Default)]
 pub(super) struct Node {
     pub name: String,
@@ -349,6 +349,10 @@ fn node_of(element: &quick_xml::events::BytesStart) -> Node {
     }
 }
 
+fn keeps_text(node: &Node) -> bool {
+    node.name == "t" || node.name == "instrText"
+}
+
 /// A part as a tree, or None when it is broken or too big.
 pub(super) fn tree(xml: &str) -> Option<Node> {
     use quick_xml::events::Event;
@@ -372,10 +376,10 @@ pub(super) fn tree(xml: &str) -> Option<Node> {
                 let done = stack.pop()?;
                 stack.last_mut()?.kids.push(done);
             }
-            Event::Text(text) if stack.last().is_some_and(|n| n.name == "t") => {
+            Event::Text(text) if stack.last().is_some_and(keeps_text) => {
                 stack.last_mut()?.text.push_str(&text.xml10_content());
             }
-            Event::GeneralRef(entity) if stack.last().is_some_and(|n| n.name == "t") => {
+            Event::GeneralRef(entity) if stack.last().is_some_and(keeps_text) => {
                 let resolved = match entity.resolve_char_ref() {
                     Ok(Some(c)) => Some(c.to_string()),
                     _ => quick_xml::escape::resolve_predefined_entity(&entity).map(str::to_owned),

@@ -7,7 +7,11 @@ use std::process::Command;
 const DEFAULT_MACOS_TARGET: &str = "14.0";
 
 const TRANSLATION_BRIDGE: &str = "swift/Translation.swift";
-const SLIDES_RENDERER: [&str; 2] = ["swift/Slides.swift", "swift/SlideScripts.swift"];
+const SLIDES_RENDERER: [&str; 3] = [
+    "swift/Slides.swift",
+    "swift/SlideScripts.swift",
+    "swift/DocumentScripts.swift",
+];
 
 fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
