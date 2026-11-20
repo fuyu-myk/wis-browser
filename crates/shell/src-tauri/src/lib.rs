@@ -33,6 +33,7 @@ use state::AppState;
 pub fn run() {
     canvas::document_text::serve_child();
     canvas::deck::serve_child();
+    canvas::table::serve_child();
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,wis_network=debug"));
     let subscriber = tracing_subscriber::fmt()

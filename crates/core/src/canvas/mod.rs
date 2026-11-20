@@ -2,4 +2,5 @@
 
 pub mod board;
 pub mod image;
+pub mod table;
 pub mod tools;

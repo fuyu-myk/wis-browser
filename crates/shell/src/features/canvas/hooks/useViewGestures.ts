@@ -4,6 +4,7 @@ import { zoomAt, type CanvasView } from '@/features/canvas/lib/canvas'
 import {
   COLUMN_SCROLLERS,
   gestureLatch,
+  GRID_SCROLLERS,
   scrolledTo,
   scrollsBlock,
   SIDE_SCROLLERS,
@@ -16,6 +17,8 @@ const LINE_PX = 16
 interface BlockScroll extends SideScroll {
   block: HTMLElement
   upright: boolean
+  /** The other way, for a block that scrolls both ways in one gesture. */
+  cross?: SideScroll
 }
 
 interface GestureEvent extends UIEvent {
@@ -49,6 +52,14 @@ export function useViewGestures(
       const down = column && { left: column.scrollTop, room: column.scrollHeight - column.clientHeight }
       return column && down && scrollsBlock(dy, dx, down) ? { block: column, upright: true, ...down } : null
     }
+    const bothWays = (picked: BlockScroll | null): BlockScroll | null => {
+      if (!picked?.block.matches(GRID_SCROLLERS)) return picked
+      const { block } = picked
+      const cross = picked.upright
+        ? { left: block.scrollLeft, room: block.scrollWidth - block.clientWidth }
+        : { left: block.scrollTop, room: block.scrollHeight - block.clientHeight }
+      return { ...picked, cross }
+    }
     const onWheel = (e: WheelEvent) => {
       if (!e.ctrlKey && (e.target as Element).closest('textarea')) return
       e.preventDefault()
@@ -56,11 +67,14 @@ export function useViewGestures(
       const dx = e.deltaX * scale
       const dy = e.deltaY * scale
       if (e.ctrlKey) latch = gestureLatch<BlockScroll>()
-      const scrolling = e.ctrlKey ? null : latch(e.timeStamp, () => blockUnder(e.target, dx, dy))
+      const scrolling = e.ctrlKey ? null : latch(e.timeStamp, () => bothWays(blockUnder(e.target, dx, dy)))
       if (scrolling) {
-        scrolling.left = scrolledTo(scrolling, scrolling.upright ? dy : dx, view.current.k)
-        if (scrolling.upright) scrolling.block.scrollTop = scrolling.left
-        else scrolling.block.scrollLeft = scrolling.left
+        const { block, cross, upright } = scrolling
+        scrolling.left = scrolledTo(scrolling, upright ? dy : dx, view.current.k)
+        if (cross) cross.left = scrolledTo(cross, upright ? dx : dy, view.current.k)
+        const [top, left] = upright ? [scrolling.left, cross?.left] : [cross?.left, scrolling.left]
+        if (top !== undefined) block.scrollTop = top
+        if (left !== undefined) block.scrollLeft = left
         return
       }
       const p = local(e.clientX, e.clientY)

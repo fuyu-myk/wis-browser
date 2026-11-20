@@ -76,6 +76,7 @@ const MAX_TOTAL: usize = 100_000;
 const MAX_STORED: usize = 256 * 1024 * 1024;
 /// The renderer's memory before it is stopped.
 const MAX_FOOTPRINT: u64 = 1536 * 1024 * 1024;
+const MEMORY_CHECK: Duration = Duration::from_millis(250);
 /// One deck opens at a time, across every canvas tab.
 static RENDERERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
@@ -383,7 +384,7 @@ async fn rendered(keep: Keeper, kind: DeckKind, bytes: Vec<u8>) -> WisResult<Out
         ended = tokio::time::timeout(TIME_LIMIT, gather(stdout, &mut slides, keep)) => {
             ended.unwrap_or(Err(Stop::Slow))
         }
-        () = over_memory(child.id()) => Err(Stop::Memory),
+        () = over_memory(child.id(), MAX_FOOTPRINT, MEMORY_CHECK) => Err(Stop::Memory),
     };
     if let Err(Stop::Broken(why)) = &ended {
         let status = tokio::time::timeout(Duration::from_millis(500), child.wait()).await;
@@ -524,15 +525,15 @@ where
     }
 }
 
-/// Resolves once the renderer's memory passes `MAX_FOOTPRINT`.
-async fn over_memory(pid: Option<u32>) {
+/// Resolves once a child's memory passes `limit` bytes, read `every` so often.
+pub(crate) async fn over_memory(pid: Option<u32>, limit: u64, every: Duration) {
     let Some(pid) = pid else {
         return std::future::pending().await;
     };
-    let mut tick = tokio::time::interval(Duration::from_millis(250));
+    let mut tick = tokio::time::interval(every);
     loop {
         tick.tick().await;
-        if footprint(pid).is_some_and(|bytes| bytes > MAX_FOOTPRINT) {
+        if footprint(pid).is_some_and(|bytes| bytes > limit) {
             return;
         }
     }

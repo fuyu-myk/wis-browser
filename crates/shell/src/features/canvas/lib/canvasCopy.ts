@@ -24,6 +24,7 @@ import {
 } from '@/features/canvas/lib/canvas'
 import { deckImageIds } from '@/features/canvas/lib/canvasDeck'
 import { GAP, clearShift, type Budget } from '@/features/canvas/lib/canvasLayout'
+import { hasRoom, MAX_DOC_BYTES } from '@/features/canvas/lib/canvasTable'
 
 /** Readable only by canvas pages. */
 export const CLIP_TYPE = 'application/x-wis-canvas+json'
@@ -84,6 +85,7 @@ export function writeClip(clip: Clip): string {
 }
 
 export function readClip(json: string): Clip | null {
+  if (json.length > MAX_DOC_BYTES) return null
   const { cards, edges, frames } = parseDoc(json)
   return cards.length === 0 && frames.length === 0 ? null : { cards, edges, frames }
 }
@@ -167,7 +169,7 @@ export function placeClip(
   return moveClip(moved, shift.dx, shift.dy)
 }
 
-/** The doc with the clip added, or null when it would pass a limit. */
+/** The doc with the clip added, or null when it would pass a limit; one holding tables is measured. */
 export function withClip(doc: CanvasDoc, clip: Clip): CanvasDoc | null {
   if (
     doc.cards.length + clip.cards.length > MAX_CARDS ||
@@ -177,12 +179,13 @@ export function withClip(doc: CanvasDoc, clip: Clip): CanvasDoc | null {
     return null
   }
   const cards = doc.fitAll ? clip.cards.map((c) => ({ ...c, fit: true as const })) : clip.cards
-  return {
+  const next = {
     ...doc,
     cards: [...doc.cards, ...cards],
     edges: [...doc.edges, ...clip.edges],
     frames: [...doc.frames, ...clip.frames],
   }
+  return clip.cards.some((c) => c.table) && !hasRoom(next) ? null : next
 }
 
 /** Copies laid exactly over the items, for an Alt-drag to carry off; null past a limit. */

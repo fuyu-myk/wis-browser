@@ -8,6 +8,7 @@ import type { WireMessage } from '@/features/ai/lib/ai'
 import type { CanvasSummary } from '@/features/canvas/lib/canvas'
 import type { DocumentKind, DocumentOutcome } from '@/features/canvas/lib/canvasAttach'
 import type { DeckKind } from '@/features/canvas/lib/canvasDeck'
+import type { TableKind } from '@/features/canvas/lib/cardTable'
 import { readMicEvent, type MicEvent } from '@/features/canvas/lib/canvasDictation'
 import { readSent, type SentItem } from '@/features/canvas/lib/canvasSent'
 
@@ -74,6 +75,8 @@ export interface CanvasChannel {
   putImage: (data: string, preview?: string) => Promise<string>
   /** Opens a PDF, PowerPoint or Word file, given as base64, as slides whose pictures Rust keeps. */
   openDeck: (kind: DeckKind, data: string) => Promise<unknown>
+  /** Reads a spreadsheet, given as base64, as a table; `partial` when only the file's start was sent. */
+  openTable: (kind: TableKind, partial: boolean, data: string) => Promise<unknown>
   /** The images a copy holds, which a paste in another workspace may take. */
   offerImages: (ids: string[]) => Promise<null>
   /** Brings offered images into this workspace, for a paste to show. */
@@ -199,6 +202,7 @@ export function createCanvasChannel(post: ((text: string) => void) | null): Canv
         return id
       }),
     openDeck: (kind, data) => request<unknown>({ op: 'openDeck', kind, data }),
+    openTable: (kind, partial, data) => request<unknown>({ op: 'openTable', kind, partial, data }),
     loadAgentLog: (canvas) =>
       request<unknown>({ op: 'loadAgentLog', canvas }).then((value) => (typeof value === 'string' ? value : null)),
     saveAgentLog: (canvas, log) => request({ op: 'saveAgentLog', canvas, log }),

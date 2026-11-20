@@ -287,7 +287,7 @@ fn child(kind: DocKind, max: usize) -> i32 {
     }
 }
 
-pub(crate) use native::{close_inherited, confine, limit_cpu};
+pub(crate) use native::{close_inherited, confine, limit_cpu, seal};
 
 #[cfg(target_os = "macos")]
 pub(crate) use native::string;
@@ -375,10 +375,7 @@ mod native {
     /// Readies PDFKit, which looks outside the profile the first time it
     /// runs, then confines this process for good.
     pub fn confine() -> bool {
-        let mut error: *mut c_char = std::ptr::null_mut();
-        // SAFETY: a known one page document only readies PDFKit; the
-        // profile is a literal and its error buffer is freed with the
-        // matching call.
+        // SAFETY: a known one page document only readies PDFKit.
         unsafe {
             autoreleasepool(|_| {
                 let blank: *mut AnyObject = msg_send![
@@ -392,6 +389,16 @@ mod native {
                     let _: () = msg_send![doc, release];
                 }
             });
+        }
+        seal()
+    }
+
+    /// Confines this process for good to the profile above.
+    pub fn seal() -> bool {
+        let mut error: *mut c_char = std::ptr::null_mut();
+        // SAFETY: the profile is a literal and its error buffer is freed with
+        // the matching call.
+        unsafe {
             let code = sandbox_init(PROFILE.as_ptr(), 0, &mut error);
             if !error.is_null() {
                 sandbox_free_error(error);
@@ -578,6 +585,10 @@ mod native {
     pub fn limit_cpu(_seconds: u64) {}
 
     pub fn confine() -> bool {
+        false
+    }
+
+    pub fn seal() -> bool {
         false
     }
 

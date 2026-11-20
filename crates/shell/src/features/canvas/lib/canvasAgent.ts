@@ -314,7 +314,10 @@ function patchOf(card: CanvasCard, change: Record<string, unknown>): Partial<Can
   const html = card.kind === 'html'
   const patch: Partial<CanvasCard> = {}
   if (typeof change.text === 'string') {
-    patch.text = card.image || card.deck ? nameText(change.text, card.deck ? 'Deck' : 'Image') : change.text.slice(0, html ? MAX_HTML_TEXT : MAX_CARD_TEXT)
+    patch.text =
+      card.image || card.deck || card.table
+        ? nameText(change.text, card.deck ? 'Deck' : card.table ? 'Table' : 'Image')
+        : change.text.slice(0, html ? MAX_HTML_TEXT : MAX_CARD_TEXT)
   }
   if (finite(change.x)) patch.x = coord(change.x)
   if (finite(change.y)) patch.y = coord(change.y)

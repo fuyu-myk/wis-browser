@@ -10,12 +10,13 @@ import { imageSrc } from '@/features/canvas/lib/canvasImages'
 import type { Next } from '@/features/canvas/lib/canvasMindMap'
 import { isDrawn } from '@/features/canvas/lib/canvasShapes'
 import { continueTask, toggleTask, type Edit } from '@/features/canvas/lib/canvasTasks'
-import { SIDE_SCROLLERS } from '@/features/canvas/lib/canvasWheel'
+import { COLUMN_SCROLLERS, SIDE_SCROLLERS } from '@/features/canvas/lib/canvasWheel'
 import { cx } from '@/lib/cx'
 import { isWebUrl } from '@/lib/url'
 
 import { DeckView } from '@/features/canvas/components/CanvasDeck'
 import { HtmlFrame, HtmlPaused } from '@/features/canvas/components/CanvasHtml'
+import { TableView } from '@/features/canvas/components/CanvasTable'
 import { ShapeOutline, ShapeText, useShapeHeight } from '@/features/canvas/components/NoteShape'
 import { transformOf } from '@/features/canvas/components/dom'
 import { DeckPresenter } from '@/features/canvas/hooks/useDeckShow'
@@ -39,6 +40,7 @@ export interface CardHandlers {
   flip: (id: string, at: number) => void
   notes: (id: string, slide: number, edit: (notes: string) => string) => void
   marks: (id: string, slide: number, edit: MarkEdit) => void
+  sheet: (id: string, at: number) => void
 }
 
 interface CardProps {
@@ -101,12 +103,10 @@ function openLink(href: string) {
 
 function onBlockScrollbar(e: ReactPointerEvent<HTMLElement>): boolean {
   const el = e.target
-  return (
-    el instanceof HTMLElement &&
-    el.matches(SIDE_SCROLLERS) &&
-    el.scrollWidth > el.clientWidth &&
-    e.nativeEvent.offsetY >= el.clientHeight
-  )
+  if (!(el instanceof HTMLElement)) return false
+  const across = el.matches(SIDE_SCROLLERS) && el.scrollWidth > el.clientWidth && e.nativeEvent.offsetY >= el.clientHeight
+  const down = el.matches(COLUMN_SCROLLERS) && el.scrollHeight > el.clientHeight && e.nativeEvent.offsetX >= el.clientWidth
+  return across || down
 }
 
 export const Card = memo(function Card({ card, selected, alone, editing, live, paused, sharp, handlers }: CardProps) {
@@ -131,6 +131,8 @@ export const Card = memo(function Card({ card, selected, alone, editing, live, p
   const flip = useCallback((slide: number) => handlers.flip(id, slide), [handlers, id])
   const tick = useCallback((line: number) => handlers.notes(id, at, (notes) => toggleTask(notes, line)), [handlers, id, at])
   const marks = useCallback((edit: MarkEdit) => handlers.marks(id, at, edit), [handlers, id, at])
+  const table = folded ? undefined : card.table
+  const sheet = useCallback((to: number) => handlers.sheet(id, to), [handlers, id])
   const presenter = useContext(DeckPresenter)
   const [quoted, setQuoted] = useState(false)
   if (quoted && !editing) setQuoted(false)
@@ -153,12 +155,17 @@ export const Card = memo(function Card({ card, selected, alone, editing, live, p
         'is-collapsed': folded,
         'is-image': image !== undefined,
         'is-deck': deck !== undefined,
+        'is-table': table !== undefined,
       })}
       data-card={card.id}
       data-color={card.color}
       data-shape={shape}
       ref={ref}
-      style={{ width: card.w, height: html || image || deck || folded ? card.h : undefined, transform: transformOf(card.x, card.y) }}
+      style={{
+        width: card.w,
+        height: html || image || deck || table || folded ? card.h : undefined,
+        transform: transformOf(card.x, card.y),
+      }}
       onPointerDown={
         still
           ? (e) => {
@@ -172,7 +179,7 @@ export const Card = memo(function Card({ card, selected, alone, editing, live, p
         if (!still) return
         if (folded) handlers.restore(card.id)
         else if (html) handlers.use(card.id)
-        else if (!image) handlers.edit(card.id)
+        else if (!image && !table) handlers.edit(card.id)
       }}
     >
       {shape && shaped.height !== undefined && <ShapeOutline shape={shape} w={card.w} h={shaped.height} />}
@@ -212,6 +219,8 @@ export const Card = memo(function Card({ card, selected, alone, editing, live, p
           onPresent={presenter ? () => presenter.present(id) : undefined}
           onMenu={presenter ? (at) => presenter.menu(id, at) : undefined}
         />
+      ) : table ? (
+        <TableView name={card.text || 'Table'} table={table} onSheet={sheet} />
       ) : editing ? (
         <CardEditor
           text={card.text}

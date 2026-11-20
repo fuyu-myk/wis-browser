@@ -12,4 +12,5 @@ pub(crate) mod inbox;
 pub(crate) mod page;
 pub(crate) mod send;
 pub(crate) mod store;
+pub(crate) mod table;
 pub(crate) mod webview;

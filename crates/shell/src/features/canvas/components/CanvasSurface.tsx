@@ -605,7 +605,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     },
     fit(id) {
       const card = docRef.current.cards.find((c) => c.id === id)
-      if (card?.image || card?.deck) props.current.onChange(fitImages(docRef.current, [id]))
+      if (card?.image || card?.deck || card?.table) props.current.onChange(fitImages(docRef.current, [id]))
       else if (card?.fit) refit(id)
       else props.current.onChange(setCardsFit(docRef.current, [id], true))
     },

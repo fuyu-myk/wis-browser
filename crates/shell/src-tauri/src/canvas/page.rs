@@ -520,10 +520,13 @@ fn refuse(label: &str, text: &str, message: &str) {
 
 fn receive(label: String, text: String) {
     let deck = crate::canvas::deck::is_deck_request(&text);
+    let table = crate::canvas::table::is_table_request(&text);
     let limit = if crate::canvas::agent::is_document_request(&text) {
         crate::canvas::agent::MAX_DOCUMENT_MESSAGE
     } else if deck {
         crate::canvas::deck::MAX_MESSAGE
+    } else if table {
+        crate::canvas::table::MAX_MESSAGE
     } else if images::is_put_request(&text) {
         images::MAX_PUT_MESSAGE
     } else {
@@ -541,6 +544,13 @@ fn receive(label: String, text: String) {
     if deck {
         match tab_for(&label) {
             Some(tab) => crate::canvas::deck::receive(label, tab, text),
+            None => refuse(&label, &text, "this tab is not a canvas"),
+        }
+        return;
+    }
+    if table {
+        match tab_for(&label) {
+            Some(_) => crate::canvas::table::receive(label, text),
             None => refuse(&label, &text, "this tab is not a canvas"),
         }
         return;

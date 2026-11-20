@@ -69,7 +69,7 @@ const named = (card: CanvasCard | undefined) => (card ? titleOf(card) || 'Untitl
 
 const boxOf = (card: CanvasCard, heightOf: HeightOf): Box => ({ x: card.x, y: card.y, w: card.w, h: heightOf(card) })
 
-const KIND_LABELS = { html: 'Visual', image: 'Image', deck: 'Deck' } as const
+const KIND_LABELS = { html: 'Visual', image: 'Image', deck: 'Deck', table: 'Table' } as const
 
 const labelOf = (card: CanvasCard): string => (card.kind ? KIND_LABELS[card.kind] : 'Note')
 
@@ -103,7 +103,7 @@ export function propsView(
   if (cards.length === 0) return null
   const boxes = cards.map((c) => boxOf(c, heightOf))
   const one = cards.length === 1 ? cards[0] : null
-  const fitting = cards.filter((c) => c.kind !== 'image' && c.kind !== 'deck').length
+  const fitting = cards.filter((c) => c.kind !== 'image' && c.kind !== 'deck' && c.kind !== 'table').length
   const fits = cards.filter((c) => c.fit).length
   return {
     kind: 'cards',

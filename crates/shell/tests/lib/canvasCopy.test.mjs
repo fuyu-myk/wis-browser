@@ -317,3 +317,32 @@ describe('copies an Alt-drag carries off', () => {
   })
 })
 
+
+describe('clips holding tables', () => {
+  const table = (id, chars) => ({
+    id,
+    x: 0,
+    y: 0,
+    w: 400,
+    h: 300,
+    text: 'T',
+    kind: 'table',
+    table: { sheets: [{ name: '', at: [0, 0], rows: [['é'.repeat(chars)]], size: [1, 1] }] },
+  })
+
+  test('a paste that would pass the canvas limit is refused', () => {
+    const bytes = (doc) => new TextEncoder().encode(canvas.serializeDoc(doc)).length
+    const one = bytes({ ...canvas.emptyDoc(), cards: [table('t0000', 1000)] }) - bytes(canvas.emptyDoc())
+    const near = Math.floor((8 * 1024 * 1024 - 4 * one) / one)
+    const doc = { ...canvas.emptyDoc(), cards: Array.from({ length: near }, (_, i) => table(`t${i}`, 1000)) }
+    const clip = (n) => ({ cards: Array.from({ length: n }, (_, i) => table(`n${i}`, 1000)), edges: [], frames: [] })
+    assert.ok(copy.withClip(doc, clip(2)), 'room for two more')
+    assert.equal(copy.withClip(doc, clip(8)) === null, true, 'not for eight')
+  })
+
+  test('a clip longer than any canvas is not read', () => {
+    const json = copy.writeClip({ cards: [table('a', 10)], edges: [], frames: [] })
+    assert.ok(copy.readClip(json))
+    assert.equal(copy.readClip(json + ' '.repeat(8 * 1024 * 1024)), null)
+  })
+})

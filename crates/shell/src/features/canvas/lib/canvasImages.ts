@@ -16,6 +16,7 @@ import {
   type CardImage,
 } from '@/features/canvas/lib/canvas'
 import { deckHeight, MIN_DECK_HEIGHT, shownSlide, slidesNeedFull } from '@/features/canvas/lib/canvasDeck'
+import { tableFit } from '@/features/canvas/lib/canvasTable'
 
 /** The longest side an image is stored at. */
 export const MAX_IMAGE_SIDE = 2560
@@ -138,11 +139,15 @@ function deckFit(card: CanvasCard): number | undefined {
   return deck && clamp(deckHeight(card.w, deck.slides[shownSlide(deck)].image), MIN_DECK_HEIGHT, MAX_CARD_HEIGHT)
 }
 
-/** Fitting an image card gives it back its image's proportions at its width. */
+/** Fitting an image card gives it back its image's proportions at its width; a table fits its sheet. */
 export function fitImages(doc: CanvasDoc, ids: readonly string[]): CanvasDoc {
   const picked = new Set(ids)
-  const fitted = (c: CanvasCard) => (c.deck ? { w: c.w, h: deckFit(c) } : keepRatio(c, 'w', c.w))
-  const takes = (c: CanvasCard) => picked.has(c.id) && !c.collapsed && !!(c.image || c.deck) && fitted(c).h !== c.h
+  const fitted = (c: CanvasCard) => (c.deck ? { w: c.w, h: deckFit(c) } : c.table ? tableFit(c) : keepRatio(c, 'w', c.w))
+  const takes = (c: CanvasCard) => {
+    if (!picked.has(c.id) || c.collapsed || !(c.image || c.deck || c.table)) return false
+    const size = fitted(c)
+    return size.w !== c.w || size.h !== c.h
+  }
   if (!doc.cards.some(takes)) return doc
   return { ...doc, cards: doc.cards.map((c) => (takes(c) ? { ...c, ...fitted(c) } : c)) }
 }

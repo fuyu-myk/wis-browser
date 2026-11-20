@@ -16,6 +16,7 @@ import {
 } from '@/features/canvas/lib/canvas'
 import { openingCanvas, type CanvasChannel, type LoadedCanvas } from '@/features/canvas/lib/canvasChannel'
 import { isDeckFile } from '@/features/canvas/lib/canvasDeck'
+import { isTableFile } from '@/features/canvas/lib/canvasTable'
 import { readInbox } from '@/features/canvas/lib/canvasSent'
 
 import { CanvasAgentHost } from '@/features/canvas/components/CanvasAgent'
@@ -23,6 +24,7 @@ import { CanvasSurface, type SurfaceHandle } from '@/features/canvas/components/
 import { CanvasSwitcher } from '@/features/canvas/components/CanvasSwitcher'
 import { DeckShowLayer } from '@/features/canvas/components/DeckShow'
 import { useCanvasDecks } from '@/features/canvas/hooks/useCanvasDecks'
+import { useCanvasTables } from '@/features/canvas/hooks/useCanvasTables'
 import { useCanvasImages } from '@/features/canvas/hooks/useCanvasImages'
 import { DeckPresenter, useDeckShow } from '@/features/canvas/hooks/useDeckShow'
 import { useSentItems, type Arrived } from '@/features/canvas/hooks/useSentItems'
@@ -204,13 +206,17 @@ export function CanvasApp({ channel }: { channel: CanvasChannel }) {
   )
   const { add: addImages, spoken } = useCanvasImages(channel, openId, docRef, onChange, surface, setNotice)
   const addDecks = useCanvasDecks(channel, openId, docRef, onChange, surface, setNotice)
+  const addTables = useCanvasTables(channel, openId, docRef, onChange, surface, setNotice)
   const addFiles = useCallback(
     (files: readonly File[], at: { x: number; y: number }) => {
       const decks = files.filter(isDeckFile)
+      const tables = files.filter(isTableFile)
+      const rest = files.filter((f) => !isDeckFile(f) && !isTableFile(f))
       if (decks.length > 0) addDecks(decks, at)
-      if (decks.length < files.length) addImages(files.filter((f) => !isDeckFile(f)), at)
+      if (tables.length > 0) addTables(tables, at)
+      if (rest.length > 0) addImages(rest, at)
     },
-    [addDecks, addImages],
+    [addDecks, addTables, addImages],
   )
   const ready = state.kind === 'ready' ? state : null
   useSentItems(channel, ready?.id ?? null, ready?.doc ?? null, docRef, onChange, onFit, surface, arrived)

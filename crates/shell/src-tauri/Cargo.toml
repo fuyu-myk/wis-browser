@@ -94,6 +94,8 @@ ring = "0.17"
 spki = "0.7"
 # Reading the store's update answers; already in the tree through plist.
 quick-xml = "0.42"
+# Spreadsheets opened as canvas tables, read in a confined child.
+calamine = { version = "=0.38.0", default-features = false }
 
 # Windows Hello biometric gate (UserConsentVerifier) for the password vault,
 # plus webview2-com to reach the WebView2 COM handles (mute, print, ...) behind
