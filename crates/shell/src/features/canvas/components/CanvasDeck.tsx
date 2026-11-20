@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom'
 import { AiMarkdown } from '@/features/ai/components/AiMarkdown'
 import { DeckUnit, shownSlide, type CardDeck, type DeckSlide } from '@/features/canvas/lib/canvasDeck'
 import { imageSrc } from '@/features/canvas/lib/canvasImages'
+import type { MarkEdit } from '@/features/canvas/lib/deckMarks'
 
 import { SlideText } from '@/features/canvas/components/SlideText'
 
@@ -18,6 +19,7 @@ interface DeckViewProps {
   quotable: boolean
   onFlip: (at: number) => void
   onQuote: (text: string) => void
+  onMarks: (edit: MarkEdit) => void
   onCheck: (line: number) => void
   onOpenLink: (href: string) => void
   onPresent?: () => void
@@ -72,7 +74,20 @@ const Thumb = memo(function Thumb({ slide, at, shown, noun, onFlip }: ThumbProps
 })
 
 /** A deck card's face: its name, the slide list, the slide shown and that slide's notes. */
-export function DeckView({ name, deck, sharp, editor, quotable, onFlip, onQuote, onCheck, onOpenLink, onPresent, onMenu }: DeckViewProps) {
+export function DeckView({
+  name,
+  deck,
+  sharp,
+  editor,
+  quotable,
+  onFlip,
+  onQuote,
+  onMarks,
+  onCheck,
+  onOpenLink,
+  onPresent,
+  onMenu,
+}: DeckViewProps) {
   const at = shownSlide(deck)
   const slide = deck.slides[at]
   const noun = DeckUnit(deck)
@@ -145,7 +160,7 @@ export function DeckView({ name, deck, sharp, editor, quotable, onFlip, onQuote,
             draggable={false}
             decoding="async"
           />
-          <SlideText key={at} slide={slide} noun={noun} on={quotable} onQuote={quote} />
+          <SlideText key={at} slide={slide} noun={noun} on={quotable} onQuote={quote} onMarks={onMarks} />
         </div>
       </div>
       <div ref={notes} className="canvas-deck-notes" role="region" aria-label={`${noun} notes`}>

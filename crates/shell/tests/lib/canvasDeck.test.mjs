@@ -17,6 +17,7 @@ import {
   MAX_NOTES,
   MAX_SLIDES,
   readDeck,
+  setSlideMarks,
   setSlideNotes,
   shownSlide,
   slidesNeedFull,
@@ -80,6 +81,19 @@ describe('reading a stored deck', () => {
     assert.equal(readDeck({ slides: [] }), null)
     assert.equal(readDeck('deck'), null)
     assert.equal(readDeck(deck(MAX_SLIDES + 4)).slides.length, MAX_SLIDES)
+  })
+
+  test('keeps highlights on a slide with text, sorted and joined', () => {
+    const lines = [[0.1, 0.2, 0.5, 0.05, 'Title text']]
+    const read = readDeck({
+      slides: [slide(1, { lines, marks: [[0, 6, 0, 10], [0, 0, 0, 3], [0, 2, 0, 5]] }), slide(2, { marks: [[0, 0, 0, 1]] })],
+    })
+    assert.deepEqual(read.slides[0].marks, [
+      [0, 0, 0, 5],
+      [0, 6, 0, 10],
+    ])
+    assert.equal('marks' in read.slides[1], false)
+    assert.equal('marks' in readDeck({ slides: [slide(1, { lines, marks: [[0, 9, 0, 40]] })] }).slides[0], false)
   })
 
   test('survives a saved canvas as a card with its own height', () => {
@@ -268,6 +282,25 @@ describe('slide notes', () => {
     const noted = setSlideNotes(doc, 'd', 1, '> Quoted\n\nSaid  \n\n')
     assert.equal(noted.cards[0].deck.slides[1].notes, '> Quoted\n\nSaid')
     assert.equal(setSlideNotes(noted, 'd', 1, '> Quoted\n\nSaid\n\n'), noted)
+  })
+})
+
+describe('slide highlights', () => {
+  const lines = [[0.1, 0.2, 0.5, 0.05, 'Title text']]
+  const doc = docWith(deckCard('d', { x: 0, y: 0 }, 'Deck', { slides: [slide(0, { lines }), slide(1, { lines })] }))
+
+  test('are kept per slide, and cleared when the last goes', () => {
+    const marked = setSlideMarks(doc, 'd', 1, [[0, 0, 0, 5]])
+    assert.deepEqual(marked.cards[0].deck.slides[1].marks, [[0, 0, 0, 5]])
+    assert.equal('marks' in marked.cards[0].deck.slides[0], false)
+    assert.equal('marks' in setSlideMarks(marked, 'd', 1, []).cards[0].deck.slides[1], false)
+  })
+
+  test('the same highlights again change nothing, so make no undo step', () => {
+    const marked = setSlideMarks(doc, 'd', 1, [[0, 0, 0, 5]])
+    assert.equal(setSlideMarks(marked, 'd', 1, [[0, 0, 0, 5]]), marked)
+    assert.equal(setSlideMarks(doc, 'd', 0, []), doc)
+    assert.equal(setSlideMarks(doc, 'd', 5, [[0, 0, 0, 5]]), doc)
   })
 })
 

@@ -53,7 +53,7 @@ import {
   type CanvasView,
 } from '@/features/canvas/lib/canvas'
 import { frameContents } from '@/features/canvas/lib/canvasCopy'
-import { deckStep, flipDeck, setSlideNotes } from '@/features/canvas/lib/canvasDeck'
+import { deckStep } from '@/features/canvas/lib/canvasDeck'
 import { addCards, fitImages, keepRatio, needsFull, type SizeLimits } from '@/features/canvas/lib/canvasImages'
 import { pageCard } from '@/features/canvas/lib/deckPage'
 import { cx } from '@/lib/cx'
@@ -66,6 +66,7 @@ import { CanvasMenu } from '@/features/canvas/components/CanvasMenu'
 import { canvasMenuItems, menuCard, menuState, type CanvasCommands, type MenuCard } from '@/features/canvas/lib/canvasMenu'
 import { CanvasProps } from '@/features/canvas/components/CanvasProps'
 import { PageGhost, usePagePull } from '@/features/canvas/components/PagePull'
+import { deckHandlers } from '@/features/canvas/components/deckHandlers'
 import { follow, thumbSlide, transformOf, typing } from '@/features/canvas/components/dom'
 import { dragBase, paintDrag, type DragBase, type Dragged } from '@/features/canvas/components/paintDrag'
 import { useAwakeCards } from '@/features/canvas/hooks/useAwakeCards'
@@ -624,14 +625,12 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
       const text = current && toggleTask(current.text, line)
       if (current && text !== current.text) props.current.onChange(updateCard(docRef.current, id, { text }))
     },
-    flip(id, at) {
-      props.current.onFit((doc) => flipDeck(doc, id, at))
-    },
-    notes(id, slide, edit) {
-      setEditing(null)
-      const notes = docRef.current.cards.find((c) => c.id === id)?.deck?.slides[slide]?.notes ?? ''
-      props.current.onChange(setSlideNotes(docRef.current, id, slide, edit(notes)))
-    },
+    ...deckHandlers({
+      doc: docRef,
+      change: (next) => props.current.onChange(next),
+      fit: (grow) => props.current.onFit(grow),
+      stopEditing: () => setEditing(null),
+    }),
   }).current
 
   const edgeHandlers = useRef({

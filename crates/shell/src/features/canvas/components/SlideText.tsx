@@ -1,7 +1,16 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  type SyntheticEvent,
+} from 'react'
 
 import type { DeckSlide, SlideLine } from '@/features/canvas/lib/cardDeck'
-import { lineFont, quoteOf, quoteSpot, type Quote, type TextPoint } from '@/features/canvas/lib/deckQuote'
+import { addMark, markAt, markBoxes, markOf, removeMark, sameMark, type MarkEdit, type SlideMark } from '@/features/canvas/lib/deckMarks'
+import { lineFont, quoteOf, quoteSpot, type Quote, type QuoteSpot, type TextPoint } from '@/features/canvas/lib/deckQuote'
 import { cx } from '@/lib/cx'
 
 import { follow } from '@/features/canvas/components/dom'
@@ -57,6 +66,48 @@ function pointIn(layer: HTMLElement, node: Node | null, offset: number, outside:
   return { line, offset: node === host ? (offset === 0 ? 0 : END) : offset }
 }
 
+const ACTIONS_ROOM = 156
+const REMOVE_ROOM = 80
+
+const stop = (e: SyntheticEvent) => e.stopPropagation()
+
+function Actions({ spot, room, children }: { spot: QuoteSpot; room: number; children: ReactNode }) {
+  return (
+    <div
+      className="canvas-deck-actions"
+      data-side={spot.side}
+      style={{ left: `min(${spot.x * 100}%, calc(100% - ${room}px))`, top: `${spot.y * 100}%` }}
+      onPointerDown={stop}
+      onMouseDown={(e) => e.preventDefault()}
+      onDoubleClick={stop}
+    >
+      {children}
+    </div>
+  )
+}
+
+/** A slide's highlights over its picture, `picked` drawn stronger. */
+export function SlideMarks({ slide, picked }: { slide: DeckSlide; picked?: SlideMark | null }) {
+  const drawn = useMemo(
+    () => (slide.marks ?? []).map((mark) => ({ mark, boxes: markBoxes(slide.lines ?? [], mark, widthOf) })),
+    [slide.lines, slide.marks],
+  )
+  if (drawn.length === 0) return null
+  return (
+    <div className="canvas-deck-marks" aria-hidden>
+      {drawn.flatMap(({ mark, boxes }, i) =>
+        boxes.map((b, k) => (
+          <span
+            key={`${i}.${k}`}
+            className={cx('canvas-deck-mark', { 'is-picked': picked != null && sameMark(picked, mark) })}
+            style={{ left: `${b.x * 100}%`, top: `${b.y * 100}%`, width: `${b.w * 100}%`, height: `${b.h * 100}%` }}
+          />
+        )),
+      )}
+    </div>
+  )
+}
+
 const same = (a: Quote | null, b: Quote | null) =>
   a === b || (a !== null && b !== null && a.text === b.text && a.first === b.first && a.last === b.last)
 
@@ -67,21 +118,26 @@ interface SlideTextProps {
   /** Whether the text can be selected and quoted. */
   on: boolean
   onQuote: (text: string) => void
+  onMarks: (edit: MarkEdit) => void
 }
 
-/** A slide's text, invisible over its picture, and the Quote button for what is selected of it. */
-export function SlideText({ slide, noun, on, onQuote }: SlideTextProps) {
+/**
+ * A slide's text, invisible over its picture and its highlights, with Quote and Highlight for
+ * what is selected of it and Remove for a highlight clicked.
+ */
+export function SlideText({ slide, noun, on, onQuote, onMarks }: SlideTextProps) {
   const layer = useRef<HTMLDivElement>(null)
   const [quote, setQuote] = useState<Quote | null>(null)
+  const [picked, setPicked] = useState<SlideMark | null>(null)
   const [selecting, setSelecting] = useState(false)
   /** Whether the press under way began on a line while the text was selectable. */
   const armed = useRef(false)
   const ratio = slide.image.w / slide.image.h
   const shown = useMemo(
     () =>
-      (slide.lines ?? []).flatMap((line): { line: SlideLine; size: number; leading: number }[] => {
+      (slide.lines ?? []).flatMap((line, index): { line: SlideLine; index: number; size: number; leading: number }[] => {
         const font = lineFont(line, ratio, widthOf(line[4]))
-        return font === null ? [] : [{ line, ...font }]
+        return font === null ? [] : [{ line, index, ...font }]
       }),
     [slide.lines, ratio],
   )
@@ -114,6 +170,7 @@ export function SlideText({ slide, noun, on, onQuote }: SlideTextProps) {
       const selection = window.getSelection()
       if (selection?.anchorNode && el.contains(selection.anchorNode)) selection.removeAllRanges()
       setQuote(null)
+      setPicked(null)
     }
   }, [on, lines, ratio])
 
@@ -135,13 +192,39 @@ export function SlideText({ slide, noun, on, onQuote }: SlideTextProps) {
     e.stopPropagation()
     armed.current = true
     setSelecting(true)
+    setPicked(null)
     follow(
       () => {},
-      () => {
+      (ev) => {
         armed.current = false
         setSelecting(false)
+        if (ev.type === 'pointerup') pick(ev)
       },
     )
+  }
+  const pick = (ev: PointerEvent) => {
+    const el = layer.current
+    const marks = slide.marks ?? []
+    if (!el || marks.length === 0 || window.getSelection()?.isCollapsed === false) return
+    const r = el.getBoundingClientRect()
+    const point = { x: (ev.clientX - r.left) / r.width, y: (ev.clientY - r.top) / r.height }
+    const at = markAt(slide.lines ?? [], marks, point, widthOf)
+    setPicked(at < 0 ? null : marks[at])
+  }
+  const highlight = () => {
+    const el = layer.current
+    const selection = window.getSelection()
+    const a = el && selection ? pointIn(el, selection.anchorNode, selection.anchorOffset, false) : null
+    const b = el && a && selection ? pointIn(el, selection.focusNode, selection.focusOffset, true) : null
+    const stored = (p: TextPoint) => ({ line: shown[p.line]?.index ?? p.line, offset: p.offset })
+    const mark = a && b ? markOf(slide.lines ?? [], stored(a), stored(b)) : null
+    selection?.removeAllRanges()
+    if (mark) onMarks((marks) => addMark(marks, mark))
+  }
+  const kept = picked && slide.marks?.some((m) => sameMark(m, picked)) ? picked : null
+  const remove = () => {
+    if (kept) onMarks((marks) => removeMark(marks, kept))
+    setPicked(null)
   }
   const take = () => {
     if (!quote) return
@@ -149,9 +232,11 @@ export function SlideText({ slide, noun, on, onQuote }: SlideTextProps) {
     onQuote(quote.text)
   }
   const spot = quote && quoteSpot(lines, quote.first, quote.last)
+  const keptSpot = !quote && kept && slide.lines ? quoteSpot(slide.lines, kept[0], kept[2]) : null
 
   return (
     <>
+      <SlideMarks slide={slide} picked={on ? kept : null} />
       <div
         ref={layer}
         className={cx('canvas-deck-text', { 'is-on': on, 'is-selecting': selecting })}
@@ -171,19 +256,26 @@ export function SlideText({ slide, noun, on, onQuote }: SlideTextProps) {
         ))}
       </div>
       {on && spot && !selecting && (
-        <button
-          type="button"
-          className="canvas-deck-quote"
-          data-side={spot.side}
-          style={{ left: `min(${spot.x * 100}%, calc(100% - 72px))`, top: `${spot.y * 100}%` }}
-          title={`Add the selected text to this ${noun.toLowerCase()}’s notes`}
-          onPointerDown={(e) => e.stopPropagation()}
-          onMouseDown={(e) => e.preventDefault()}
-          onDoubleClick={(e) => e.stopPropagation()}
-          onClick={take}
-        >
-          Quote
-        </button>
+        <Actions spot={spot} room={ACTIONS_ROOM}>
+          <button
+            type="button"
+            className="canvas-deck-action"
+            title={`Add the selected text to this ${noun.toLowerCase()}’s notes`}
+            onClick={take}
+          >
+            Quote
+          </button>
+          <button type="button" className="canvas-deck-action" title="Highlight the selected text" onClick={highlight}>
+            Highlight
+          </button>
+        </Actions>
+      )}
+      {on && keptSpot && !selecting && (
+        <Actions spot={keptSpot} room={REMOVE_ROOM}>
+          <button type="button" className="canvas-deck-action" title="Remove this highlight" onClick={remove}>
+            Remove
+          </button>
+        </Actions>
       )}
     </>
   )

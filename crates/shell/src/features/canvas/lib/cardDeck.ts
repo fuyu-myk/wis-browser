@@ -1,6 +1,7 @@
 /** A deck card's record: its slides as stored pictures, their text and notes. */
 
 import { readImage, type CardImage } from '@/features/canvas/lib/cardImage'
+import { readMarks, type SlideMark } from '@/features/canvas/lib/deckMarks'
 
 /** A line of a slide's text: left, top, width and height as fractions of the slide, then the text. */
 export type SlideLine = [number, number, number, number, string]
@@ -41,6 +42,7 @@ export interface SlideBuild {
 export interface DeckSlide {
   image: CardImage
   lines?: SlideLine[]
+  marks?: SlideMark[]
   notes?: string
   build?: SlideBuild
   transition?: SlideTransition
@@ -168,6 +170,8 @@ function readSlide(raw: unknown): DeckSlide | null {
   if (Array.isArray(raw.lines)) {
     const lines = raw.lines.slice(0, MAX_LINES).map(readLine).filter((l): l is SlideLine => l !== null)
     if (lines.length > 0) slide.lines = lines
+    const marks = readMarks(raw.marks, lines)
+    if (marks.length > 0) slide.marks = marks
   }
   if (typeof raw.notes === 'string' && raw.notes.trim() !== '') slide.notes = capNotes(raw.notes)
   const build = readBuild(raw.build)

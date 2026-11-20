@@ -1,7 +1,7 @@
 /**
  * Deck cards: a PDF, PowerPoint or Word file opened as pages. Rust draws the pages and keeps their
  * pictures; the card holds their ids, each slide's text and notes, and which
- * slide it shows. Flipping is not an undo step; notes are.
+ * slide it shows. Flipping is not an undo step; notes and highlights are.
  */
 
 import { MAX_CARD_HEIGHT, MAX_IMAGE_NAME, updateCard, type CanvasCard, type CanvasDoc } from '@/features/canvas/lib/canvas'
@@ -17,6 +17,7 @@ import {
   type DeckSlide,
 } from '@/features/canvas/lib/cardDeck'
 import type { Way } from '@/features/canvas/lib/canvasMindMap'
+import type { SlideMark } from '@/features/canvas/lib/deckMarks'
 
 export * from '@/features/canvas/lib/cardDeck'
 
@@ -108,6 +109,19 @@ export function setSlideNotes(doc: CanvasDoc, id: string, slide: number, notes: 
     const next: DeckSlide = { ...current }
     if (kept === undefined) delete next.notes
     else next.notes = kept
+    return { ...deck, slides: deck.slides.map((s, i) => (i === slide ? next : s)) }
+  })
+}
+
+const sameMarks = (a: readonly SlideMark[], b: readonly SlideMark[]) =>
+  a.length === b.length && a.every((m, i) => m.every((n, k) => n === b[i][k]))
+
+export function setSlideMarks(doc: CanvasDoc, id: string, slide: number, marks: readonly SlideMark[]): CanvasDoc {
+  return withDeck(doc, id, (deck) => {
+    const current = deck.slides[slide]
+    if (!current || sameMarks(marks, current.marks ?? [])) return deck
+    const next: DeckSlide = { ...current, marks: [...marks] }
+    if (marks.length === 0) delete next.marks
     return { ...deck, slides: deck.slides.map((s, i) => (i === slide ? next : s)) }
   })
 }

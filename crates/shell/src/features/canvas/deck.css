@@ -196,8 +196,38 @@
 .canvas-viewport.is-panning .canvas-deck-line {
   pointer-events: none;
 }
-.canvas-deck-quote {
+.canvas-deck-marks {
   position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.canvas-deck-mark {
+  position: absolute;
+  border-radius: 2px;
+  background: rgb(255 222 50);
+  mix-blend-mode: multiply;
+}
+.canvas-deck-mark.is-picked {
+  background: rgb(255 186 0);
+}
+.canvas-deck-actions {
+  position: absolute;
+  display: flex;
+  gap: 4px;
+}
+.canvas-deck-actions[data-side='beside'] {
+  margin-left: 8px;
+  transform: translateY(-50%);
+}
+.canvas-deck-actions[data-side='below'] {
+  margin-top: 6px;
+}
+.canvas-deck-actions[data-side='above'] {
+  margin-top: -6px;
+  transform: translateY(-100%);
+}
+.canvas-deck-action {
   height: 24px;
   padding: 0 10px;
   border: 1px solid var(--accent);
@@ -208,22 +238,11 @@
   font: 600 12px var(--font-sans);
   cursor: pointer;
 }
-.canvas-deck-quote[data-side='beside'] {
-  margin-left: 8px;
-  transform: translateY(-50%);
-}
-.canvas-deck-quote[data-side='below'] {
-  margin-top: 6px;
-}
-.canvas-deck-quote[data-side='above'] {
-  margin-top: -6px;
-  transform: translateY(-100%);
-}
-.canvas-deck-quote:hover {
+.canvas-deck-action:hover {
   background: var(--accent);
   color: var(--card-bg);
 }
-.canvas-deck-quote:focus-visible {
+.canvas-deck-action:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }

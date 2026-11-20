@@ -4,6 +4,7 @@ import { AiMarkdown } from '@/features/ai/components/AiMarkdown'
 import { type CanvasCard, type CardImage } from '@/features/canvas/lib/canvas'
 import { titleOf } from '@/features/canvas/lib/canvasAgent'
 import { DeckUnit, shownSlide } from '@/features/canvas/lib/canvasDeck'
+import type { MarkEdit } from '@/features/canvas/lib/deckMarks'
 import { addQuote } from '@/features/canvas/lib/deckQuote'
 import { imageSrc } from '@/features/canvas/lib/canvasImages'
 import type { Next } from '@/features/canvas/lib/canvasMindMap'
@@ -37,6 +38,7 @@ export interface CardHandlers {
   check: (id: string, line: number) => void
   flip: (id: string, at: number) => void
   notes: (id: string, slide: number, edit: (notes: string) => string) => void
+  marks: (id: string, slide: number, edit: MarkEdit) => void
 }
 
 interface CardProps {
@@ -128,6 +130,7 @@ export const Card = memo(function Card({ card, selected, alone, editing, live, p
   const at = deck ? shownSlide(deck) : 0
   const flip = useCallback((slide: number) => handlers.flip(id, slide), [handlers, id])
   const tick = useCallback((line: number) => handlers.notes(id, at, (notes) => toggleTask(notes, line)), [handlers, id, at])
+  const marks = useCallback((edit: MarkEdit) => handlers.marks(id, at, edit), [handlers, id, at])
   const presenter = useContext(DeckPresenter)
   const [quoted, setQuoted] = useState(false)
   if (quoted && !editing) setQuoted(false)
@@ -203,6 +206,7 @@ export const Card = memo(function Card({ card, selected, alone, editing, live, p
           quotable={selected && alone && still}
           onFlip={flip}
           onQuote={quote}
+          onMarks={marks}
           onCheck={tick}
           onOpenLink={openLink}
           onPresent={presenter ? () => presenter.present(id) : undefined}
