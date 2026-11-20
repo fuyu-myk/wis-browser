@@ -176,7 +176,16 @@ export const Card = memo(function Card({ card, selected, alone, editing, live, p
       {folded ? (
         <Folded card={card} />
       ) : image ? (
-        <Picture image={image} name={card.text || 'Image'} full={sharp} className="canvas-image" />
+        card.caption ? (
+          <figure className="canvas-captioned">
+            <Picture image={image} name={card.text || 'Image'} full={sharp} className="canvas-image" />
+            <figcaption className="canvas-caption" aria-hidden>
+              {card.text}
+            </figcaption>
+          </figure>
+        ) : (
+          <Picture image={image} name={card.text || 'Image'} full={sharp} className="canvas-image" />
+        )
       ) : deck ? (
         <DeckView
           name={card.text || 'Deck'}

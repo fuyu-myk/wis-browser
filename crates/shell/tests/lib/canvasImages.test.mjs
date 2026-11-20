@@ -176,6 +176,26 @@ describe('image proportions', () => {
     assert.deepEqual(images.keepRatio(card, 'h', 100), { w: 200, h: 100 })
   })
 
+  test('a captioned card keeps its picture\'s proportions above its caption', () => {
+    const card = { ...pictured('a', 400, 200 + canvas.CAPTION_HEIGHT), caption: true }
+    assert.deepEqual(images.keepRatio(card, 'w', 600), { w: 600, h: 300 + canvas.CAPTION_HEIGHT })
+    assert.deepEqual(images.keepRatio(card, 'h', 100 + canvas.CAPTION_HEIGHT), { w: 200, h: 100 + canvas.CAPTION_HEIGHT })
+    assert.deepEqual(images.cardSize({ w: 2000, h: 1000 }, true), { w: images.IMAGE_BOX, h: images.IMAGE_BOX / 2 + canvas.CAPTION_HEIGHT })
+    const fitted = images.fitImages(canvas.parseDoc(JSON.stringify(docOf({ ...card, h: 999 }))), ['a'])
+    assert.equal(fitted.cards[0].h, 200 + canvas.CAPTION_HEIGHT)
+  })
+
+  test('a captioned card keeps its caption line at the card limits', () => {
+    const card = { ...pictured('a', 400, 200 + canvas.CAPTION_HEIGHT), caption: true }
+    const least = { w: canvas.MIN_CARD_WIDTH, h: canvas.MIN_CARD_WIDTH / 2 + canvas.CAPTION_HEIGHT }
+    assert.deepEqual(images.keepRatio(card, 'w', 10), least)
+    assert.deepEqual(images.keepRatio(card, 'h', 10), least, 'a height below the caption')
+    const most = images.keepRatio(card, 'w', 99_999)
+    assert.equal(most.w, canvas.MAX_CARD_WIDTH)
+    assert.ok(most.h <= canvas.MAX_CARD_HEIGHT)
+    assert.equal(most.h - canvas.CAPTION_HEIGHT, most.w / 2)
+  })
+
   test('proportions hold at the card limits', () => {
     const card = pictured('a', 400, 200)
     assert.deepEqual(images.keepRatio(card, 'h', 10), { w: canvas.MIN_CARD_WIDTH, h: 60 })

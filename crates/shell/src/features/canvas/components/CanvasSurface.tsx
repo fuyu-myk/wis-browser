@@ -54,14 +54,16 @@ import {
 } from '@/features/canvas/lib/canvas'
 import { frameContents } from '@/features/canvas/lib/canvasCopy'
 import { deckStep, flipDeck, setSlideNotes } from '@/features/canvas/lib/canvasDeck'
-import { fitImages, needsFull, withRatio, type SizeLimits } from '@/features/canvas/lib/canvasImages'
+import { addCards, fitImages, keepRatio, needsFull, type SizeLimits } from '@/features/canvas/lib/canvasImages'
+import { pageCard } from '@/features/canvas/lib/deckPage'
 import { cx } from '@/lib/cx'
 
 import { Card, CardEditor, type CardHandlers, type Side } from '@/features/canvas/components/CanvasCard'
 import { CanvasEdges, type Linking } from '@/features/canvas/components/CanvasEdges'
 import { Frame, type FrameHandlers } from '@/features/canvas/components/CanvasFrame'
 import { CanvasGroups, type GroupOutline } from '@/features/canvas/components/CanvasGroups'
-import { canvasMenuItems, CanvasMenu, menuState, type CanvasCommands } from '@/features/canvas/components/CanvasMenu'
+import { CanvasMenu } from '@/features/canvas/components/CanvasMenu'
+import { canvasMenuItems, menuCard, menuState, type CanvasCommands, type MenuCard } from '@/features/canvas/lib/canvasMenu'
 import { CanvasProps } from '@/features/canvas/components/CanvasProps'
 import { follow, transformOf, typing } from '@/features/canvas/components/dom'
 import { dragBase, paintDrag, type DragBase, type Dragged } from '@/features/canvas/components/paintDrag'
@@ -80,6 +82,7 @@ import { chosenBoxes, contentBoxes } from '@/features/canvas/lib/canvasZoom'
 import { foundBoxes } from '@/features/canvas/lib/canvasFind'
 import { toggleTask } from '@/features/canvas/lib/canvasTasks'
 import { useCanvasFind } from '@/features/canvas/hooks/useCanvasFind'
+import { useSurfaceHandle } from '@/features/canvas/hooks/useSurfaceHandle'
 import { useSnapGuides } from '@/features/canvas/hooks/useSnapGuides'
 import { useMindMap } from '@/features/canvas/hooks/useMindMap'
 import { useBoxSelect } from '@/features/canvas/hooks/useBoxSelect'
@@ -115,8 +118,8 @@ type Picked = { kind: 'edge' | 'frame'; id: string } | null
 type Point = { x: number; y: number }
 type Sizing = { kind: 'frame' | 'card' | 'note'; id: string; w: number; h: number }
 interface Limits extends SizeLimits {
-  /** Width over height, kept while resizing. */
-  ratio?: number
+  /** The size an image card keeps at a width while resizing. */
+  keep?: (w: number) => { w: number; h: number }
 }
 const FRAME_LIMITS: Limits = { minW: MIN_FRAME_W, maxW: MAX_FRAME_SIZE, minH: MIN_FRAME_H, maxH: MAX_FRAME_SIZE }
 const CARD_LIMITS: Limits = { minW: MIN_CARD_WIDTH, maxW: MAX_CARD_WIDTH, minH: MIN_CARD_HEIGHT, maxH: MAX_CARD_HEIGHT }
@@ -151,7 +154,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
   const [live, setLive] = useLiveCard(viewportRef, cardEls)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [linking, setLinking] = useState<Linking | null>(null)
-  const [menu, setMenu] = useState<{ x: number; y: number; at: Point; html?: string } | null>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number; at: Point; card?: MenuCard } | null>(null)
   const [panning, setPanning] = useState(false)
   const boxOf = (card: CanvasCard, dx = 0, dy = 0): Box => ({
     x: card.x + dx,
@@ -287,9 +290,9 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     const start = { px: e.clientX, py: e.clientY }
     const item = [...docRef.current.cards, ...docRef.current.frames].find((i) => i.id === target.id)
     const box = { id: target.id, x: item?.x ?? 0, y: item?.y ?? 0, w: target.w, h: target.h }
-    const fit = snapping.resize(box, { x: true, y: kind !== 'note' && !limits.ratio }, (w, h) =>
-      limits.ratio
-        ? withRatio(w, limits.ratio, limits)
+    const fit = snapping.resize(box, { x: true, y: kind !== 'note' && !limits.keep }, (w, h) =>
+      limits.keep
+        ? limits.keep(w)
         : { w: clamp(w, limits.minW, limits.maxW), h: kind === 'note' ? target.h : clamp(h, limits.minH, limits.maxH) },
     )
     follow(
@@ -352,6 +355,13 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     addImage(at) {
       imageInput.pick(at)
     },
+    extractPage(id, place = {}) {
+      const taken = docRef.current.cards.map((c) => ({ x: c.x, y: c.y, w: c.w, h: heightOf(c) }))
+      const made = pageCard(docRef.current, id, place, taken)
+      if (!made) return
+      props.current.onChange(addCards(docRef.current, [made]))
+      select(new Set([made.id]))
+    },
     copy: () => copying.copy(),
     duplicate: () => copying.duplicate(),
     newCard(at) {
@@ -380,22 +390,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     },
   }).current
 
-  useEffect(() => {
-    if (!handle) return
-    handle.current = {
-      selection: () => [...selectedRef.current],
-      view: () => {
-        const a = toCanvas(view.current, 0, 0)
-        const b = toCanvas(view.current, window.innerWidth, window.innerHeight)
-        return { x: a.x, y: a.y, w: b.x - a.x, h: b.y - a.y }
-      },
-      heightOf,
-      select: (ids) => select(new Set(ids)),
-    }
-    return () => {
-      handle.current = null
-    }
-  }, [handle, heightOf, view])
+  useSurfaceHandle(handle, selectedRef, view, heightOf, (ids) => select(new Set(ids)))
 
   const refit = useCardFit(doc, cardEls, sizing, onFit)
 
@@ -481,8 +476,8 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
       select(e.metaKey ? new Set([card]) : expandToGroups(docRef.current, new Set([card])))
     else if (frameId) pick({ kind: 'frame', id: frameId })
     else if (edge) pick({ kind: 'edge', id: edge })
-    const html = docRef.current.cards.find((c) => c.id === card)?.kind === 'html' ? card : undefined
-    setMenu({ x: e.clientX, y: e.clientY, at: canvasPoint(e.clientX, e.clientY), html })
+    const opened = docRef.current.cards.find((c) => c.id === card)
+    setMenu({ x: e.clientX, y: e.clientY, at: canvasPoint(e.clientX, e.clientY), card: opened && menuCard(opened) })
   }
   const closeMenu = useCallback(() => setMenu(null), [])
   const pointer = useViewportPointer(viewportRef)
@@ -596,8 +591,8 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
       select(new Set([target.id]))
       const box = { id: target.id, w: target.w, h: heightOf(target) }
       const kind = hasHeight(target) ? 'card' : 'note'
-      const ratio = target.image && target.image.w / target.image.h
-      const limits = { ...CARD_LIMITS, minH: minHeightOf(target), ratio }
+      const keep = target.image && ((w: number) => keepRatio(target, 'w', w))
+      const limits = { ...CARD_LIMITS, minH: minHeightOf(target), keep }
       resizeFrom(e, box, kind, limits, (doc, w, h) => resizeCard(doc, target.id, w, h))
     },
     restore(id) {
@@ -784,7 +779,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
             menu.at,
             menuState(doc, selected, picked !== null, picked?.kind === 'frame'),
             commands,
-            menu.html,
+            menu.card,
           )}
           onClose={closeMenu}
         />

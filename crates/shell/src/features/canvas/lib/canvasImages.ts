@@ -5,6 +5,7 @@
  */
 
 import {
+  CAPTION_HEIGHT,
   MAX_CARD_HEIGHT,
   MAX_CARD_WIDTH,
   MAX_IMAGE_NAME,
@@ -47,6 +48,11 @@ export interface SizeLimits {
 
 const IMAGE_LIMITS: SizeLimits = { minW: MIN_CARD_WIDTH, maxW: MAX_CARD_WIDTH, minH: MIN_SHAPE_HEIGHT, maxH: MAX_CARD_HEIGHT }
 
+
+/** The limits of a picture with a caption `extra` high below it. */
+const pictureLimits = (extra: number): SizeLimits =>
+  extra === 0 ? IMAGE_LIMITS : { ...IMAGE_LIMITS, minH: Math.max(1, IMAGE_LIMITS.minH - extra), maxH: IMAGE_LIMITS.maxH - extra }
+
 /** The size that keeps `ratio` (width over height) within the limits; when no size can, each side is clamped. */
 export function withRatio(w: number, ratio: number, limits: SizeLimits): { w: number; h: number } {
   const lo = Math.max(limits.minW, limits.minH * ratio)
@@ -61,10 +67,12 @@ export function withRatio(w: number, ratio: number, limits: SizeLimits): { w: nu
 
 const rounded = ({ w, h }: { w: number; h: number }) => ({ w: Math.round(w), h: Math.round(h) })
 
-/** How a new card first shows an image: within `IMAGE_BOX`, never narrower than a card can be. */
-export function cardSize(image: { w: number; h: number }): { w: number; h: number } {
+/** How a new card first shows an image: within `IMAGE_BOX`, never narrower than a card can be, with room for a caption below. */
+export function cardSize(image: { w: number; h: number }, captioned = false): { w: number; h: number } {
+  const extra = captioned ? CAPTION_HEIGHT : 0
   const k = Math.min(1, IMAGE_BOX / Math.max(image.w, image.h))
-  return rounded(withRatio(image.w * k, image.w / image.h, IMAGE_LIMITS))
+  const size = rounded(withRatio(image.w * k, image.w / image.h, pictureLimits(extra)))
+  return { w: size.w, h: size.h + extra }
 }
 
 export function imageName(file: string): string {
@@ -114,12 +122,14 @@ export function needsFull(card: CanvasCard, zoom: number, pixelRatio: number): b
 export const imageSrc = (image: { id: string; w: number; h: number }, full: boolean): string =>
   `/image/${image.id}${full || Math.max(image.w, image.h) <= PREVIEW_SIDE ? '' : '/small'}`
 
-/** Image cards keep their image's proportions: a width sets the height, a height the width. */
+/** Image cards keep their image's proportions: a width sets the height, a height the width; a caption keeps its line. */
 export function keepRatio(card: CanvasCard, field: 'w' | 'h', value: number): { w: number; h: number } {
   const image = card.image
   if (!image) return { w: card.w, h: card.h ?? 0 }
+  const extra = card.caption ? CAPTION_HEIGHT : 0
   const ratio = image.w / image.h
-  return rounded(withRatio(field === 'w' ? value : value * ratio, ratio, IMAGE_LIMITS))
+  const size = rounded(withRatio(field === 'w' ? value : (value - extra) * ratio, ratio, pictureLimits(extra)))
+  return { w: size.w, h: size.h + extra }
 }
 
 /** The height that fits a deck card to its shown slide at its width. */

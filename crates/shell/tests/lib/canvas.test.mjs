@@ -957,3 +957,23 @@ describe('paused HTML cards', () => {
     assert.equal(canvas.htmlTitle(`<title>${'x'.repeat(200)}</title>`).length, 80)
   })
 })
+
+describe('captioned image cards', () => {
+  const ID = '0123456789abcdef0123456789abcdef'
+  const stored = (card) =>
+    JSON.stringify({ version: 1, view: { x: 0, y: 0, k: 1 }, cards: [card], edges: [], frames: [] })
+
+  test('an image card keeps its caption, and its height makes room for it', () => {
+    const image = { id: 'p', x: 0, y: 0, w: 400, kind: 'image', image: { id: ID, w: 800, h: 400 }, text: 'Deck · Page 2', caption: true }
+    const read = canvas.parseDoc(stored(image)).cards[0]
+    assert.equal(read.caption, true)
+    assert.equal(read.h, 200 + 28)
+  })
+
+  test('other cards have no caption', () => {
+    const note = { id: 'n', x: 0, y: 0, w: 200, text: 'Hi', caption: true }
+    assert.equal(canvas.parseDoc(stored(note)).cards[0].caption, undefined)
+    const image = { id: 'p', x: 0, y: 0, w: 400, kind: 'image', image: { id: ID, w: 800, h: 400 }, text: 'x', caption: 'yes' }
+    assert.equal(canvas.parseDoc(stored(image)).cards[0].caption, undefined)
+  })
+})

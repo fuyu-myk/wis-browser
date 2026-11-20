@@ -163,6 +163,30 @@ body,
   object-fit: contain;
   pointer-events: none;
 }
+.canvas-captioned {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  margin: 0;
+}
+.canvas-captioned > .canvas-image {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+  border-radius: 11px 11px 0 0;
+}
+.canvas-caption {
+  flex: none;
+  height: 28px;
+  padding: 0 12px;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 28px;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .canvas-image-missing {
   display: grid;
   place-items: center;
@@ -696,8 +720,12 @@ body,
 }
 .canvas-layer.is-far .canvas-card > .canvas-shape,
 .canvas-layer.is-far .canvas-card > .canvas-image,
+.canvas-layer.is-far .canvas-card > .canvas-captioned,
 .canvas-layer.is-far .canvas-card > .canvas-folded-image {
   visibility: visible;
+}
+.canvas-layer.is-far .canvas-caption {
+  visibility: hidden;
 }
 .canvas-layer.is-far .canvas-edge-hit {
   display: none;

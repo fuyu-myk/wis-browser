@@ -47,6 +47,7 @@ export interface CanvasCard {
   fit?: true
   shape?: NoteShape
   collapsed?: { w: number; h?: number }
+  caption?: true
 }
 
 export interface CanvasFrame {
@@ -106,6 +107,7 @@ export const MAX_CARD_HEIGHT = 4000
 export const HTML_CARD_WIDTH = 480
 export const HTML_CARD_HEIGHT = 320
 export const MIN_SHAPE_HEIGHT = 40
+export const CAPTION_HEIGHT = 28
 export const COLLAPSED_SIZE = 56
 export const SMALL_SQUARE = 120
 export const MAX_CARD_TEXT = 20_000
@@ -152,7 +154,7 @@ function readView(raw: unknown): CanvasView {
 
 function readCard(raw: unknown): CanvasCard | null {
   if (!isRecord(raw)) return null
-  const { id, x, y, w, h, text, group, kind, color, fit, shape, collapsed } = raw
+  const { id, x, y, w, h, text, group, kind, color, fit, shape, collapsed, caption } = raw
   if (typeof id !== 'string' || id === '' || id.length > MAX_ID) return null
   if (!finite(x) || !finite(y) || typeof text !== 'string') return null
   const html = kind === 'html'
@@ -172,7 +174,9 @@ function readCard(raw: unknown): CanvasCard | null {
   if (image) {
     card.kind = 'image'
     card.image = image
-    card.h = clamp(finite(h) ? h : (card.w * image.h) / image.w, MIN_SHAPE_HEIGHT, MAX_CARD_HEIGHT)
+    if (caption === true) card.caption = true
+    const extra = card.caption ? CAPTION_HEIGHT : 0
+    card.h = clamp(finite(h) ? h : (card.w * image.h) / image.w + extra, MIN_SHAPE_HEIGHT, MAX_CARD_HEIGHT)
   }
   if (deck) {
     card.kind = 'deck'
