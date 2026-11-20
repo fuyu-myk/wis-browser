@@ -39,8 +39,8 @@ pub fn definitions() -> Vec<Value> {
         tool(
             "read_cards",
             "Return the full text of cards: Markdown for notes, the HTML source for HTML cards, \
-             and for a deck its name and its slides' text and notes, as many slides as fit \
-             (next_slide says where read_slides goes on).",
+             and for a deck its name and its slides' text, highlights and notes, as many \
+             slides as fit (next_slide says where read_slides goes on).",
             json!({
                 "type": "object",
                 "properties": { "ids": ids("Card ids, at most 20.") },
@@ -167,9 +167,9 @@ pub fn definitions() -> Vec<Value> {
         ),
         tool(
             "read_slides",
-            "Read slides of a deck: each slide's number, its text and its notes. A long deck \
-             comes in parts; next_slide says where to go on. A slide without text is a \
-             picture Wis cannot read.",
+            "Read slides of a deck: each slide's number, its text, its highlights (the text \
+             the user highlighted) and its notes. A long deck comes in parts; next_slide says \
+             where to go on. A slide without text is a picture Wis cannot read.",
             json!({
                 "type": "object",
                 "properties": {

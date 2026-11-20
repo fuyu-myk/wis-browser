@@ -118,3 +118,37 @@ export function markAt(
     ),
   )
 }
+
+/** How much of a box must lie inside a part for the box to go with it. */
+const INSIDE = 0.9
+
+function holds([x, y, w, h]: readonly number[], b: MarkBox): boolean {
+  const across = Math.min(x + w, b.x + b.w) - Math.max(x, b.x)
+  const down = Math.min(y + h, b.y + b.h) - Math.max(y, b.y)
+  return b.w > 0 && b.h > 0 && across > 0 && down > 0 && across * down >= INSIDE * b.w * b.h
+}
+
+/**
+ * Mark boxes split by the build part each lies inside, the smallest that holds it, placed
+ * within that part; the rest stay with the slide.
+ */
+export function marksByPart(
+  boxes: readonly MarkBox[],
+  parts: readonly { at: readonly [number, number, number, number] }[],
+): { base: MarkBox[]; parts: MarkBox[][] } {
+  const base: MarkBox[] = []
+  const placed: MarkBox[][] = parts.map(() => [])
+  for (const b of boxes) {
+    let owner = -1
+    parts.forEach(({ at }, i) => {
+      if (holds(at, b) && (owner < 0 || at[2] * at[3] < parts[owner].at[2] * parts[owner].at[3])) owner = i
+    })
+    if (owner < 0) {
+      base.push(b)
+      continue
+    }
+    const [x, y, w, h] = parts[owner].at
+    placed[owner].push({ x: (b.x - x) / w, y: (b.y - y) / h, w: b.w / w, h: b.h / h })
+  }
+  return { base, parts: placed }
+}

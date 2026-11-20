@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 
 import type { CanvasDoc } from '@/features/canvas/lib/canvas'
 import { DeckUnit, type CardDeck } from '@/features/canvas/lib/canvasDeck'
 import type { DeckSlide } from '@/features/canvas/lib/cardDeck'
 import { imageSrc } from '@/features/canvas/lib/canvasImages'
+import { marksByPart } from '@/features/canvas/lib/deckMarks'
 import { motionFrames, partMotion, transitionFrames } from '@/features/canvas/lib/deckMotion'
 import { partShown, passes, showKey, showMove, stepsOf, type ShowMove, type ShowPlace } from '@/features/canvas/lib/deckShow'
 import { cx } from '@/lib/cx'
 
 import { CanvasMenu } from '@/features/canvas/components/CanvasMenu'
+import { MarkLayer, slideBoxes } from '@/features/canvas/components/SlideText'
 import type { DeckShowState } from '@/features/canvas/hooks/useDeckShow'
 
 /** How long the bar and the pointer stay after the pointer stops. */
@@ -175,7 +177,10 @@ function DeckShow({ name, deck, at, step, full: opensFull, onMove, onLeave }: De
       const motion = partMotion(layer, played)
       if (!part || !motion) return
       const { frames, timing } = motionFrames(motion.motion, layer.at, motion.entering, still)
-      playing.current.push(part.animate(frames, { ...timing, delay: (timing.delay ?? 0) + after }))
+      const marks = face.querySelector<HTMLElement>(`.canvas-deck-marks[data-part="${i}"]`)
+      for (const el of marks ? [part, marks] : [part]) {
+        playing.current.push(el.animate(frames, { ...timing, delay: (timing.delay ?? 0) + after }))
+      }
     })
   }, [shown, played])
 
@@ -273,32 +278,37 @@ interface SlideFaceProps {
 
 /** A slide as it shows once `step` clicks have played; `passing` while a transition takes it away. */
 function SlideFace({ slide, step, label, passing = false }: SlideFaceProps) {
+  const marks = useMemo(() => marksByPart(slideBoxes(slide), slide.build?.layers ?? []), [slide])
   return (
     <div className={cx('canvas-show-face', { 'is-passing': passing })} aria-hidden={passing || undefined}>
       {slide.build ? (
         <>
           <img className="canvas-show-picture" src={imageSrc(slide.build.base, true)} alt={label} draggable={false} />
+          <MarkLayer boxes={marks.base} />
           {slide.build.layers.map((layer, i) => (
-            <img
-              key={i}
-              className={cx('canvas-show-part', { 'is-hidden': !partShown(layer, step) })}
-              style={{
-                left: `${layer.at[0] * 100}%`,
-                top: `${layer.at[1] * 100}%`,
-                width: `${layer.at[2] * 100}%`,
-                height: `${layer.at[3] * 100}%`,
-              }}
-              src={imageSrc(layer.image, true)}
-              alt=""
-              decoding="sync"
-              draggable={false}
-            />
+            <Fragment key={i}>
+              <img
+                className={cx('canvas-show-part', { 'is-hidden': !partShown(layer, step) })}
+                style={{
+                  left: `${layer.at[0] * 100}%`,
+                  top: `${layer.at[1] * 100}%`,
+                  width: `${layer.at[2] * 100}%`,
+                  height: `${layer.at[3] * 100}%`,
+                }}
+                src={imageSrc(layer.image, true)}
+                alt=""
+                decoding="sync"
+                draggable={false}
+              />
+              <MarkLayer boxes={marks.parts[i]} at={layer.at} part={i} hidden={!partShown(layer, step)} />
+            </Fragment>
           ))}
         </>
       ) : (
         <>
           <img className="canvas-show-picture" src={imageSrc(slide.image, false)} alt="" draggable={false} />
           <img className="canvas-show-picture" src={imageSrc(slide.image, true)} alt={label} draggable={false} />
+          <MarkLayer boxes={marks.base} />
         </>
       )}
     </div>

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import { addMark, markAt, markBoxes, markOf, MAX_MARKS, readMarks, removeMark } from '../../src/features/canvas/lib/deckMarks.ts'
+import { addMark, markAt, markBoxes, marksByPart, markOf, MAX_MARKS, readMarks, removeMark } from '../../src/features/canvas/lib/deckMarks.ts'
 
 /** Lines a row apart, as `text` at each top. */
 const rows = (...texts) => texts.map((text, i) => [0.1, 0.1 + i * 0.1, 0.5, 0.05, text])
@@ -148,5 +148,41 @@ describe('markAt', () => {
   test('is -1 off every mark, beside one on its line too', () => {
     assert.equal(markAt(lines, marks, { x: 0.45, y: 0.22 }, mono), -1)
     assert.equal(markAt(lines, marks, { x: 0.5, y: 0.6 }, mono), -1)
+  })
+})
+
+describe('marksByPart', () => {
+  const box = (x, y, w, h) => ({ x, y, w, h })
+  const close = (a, b) => ['x', 'y', 'w', 'h'].every((k) => near(a[k], b[k]))
+
+  test('a box inside a part goes with it, placed in the part', () => {
+    const { base, parts } = marksByPart([box(0.55, 0.6, 0.2, 0.05)], [{ at: [0.5, 0.5, 0.4, 0.2] }])
+    assert.deepEqual(base, [])
+    assert.ok(close(parts[0][0], box(0.125, 0.5, 0.5, 0.25)), JSON.stringify(parts))
+  })
+
+  test('a box outside every part, or only partly in one, stays with the slide', () => {
+    const outside = box(0.1, 0.1, 0.2, 0.05)
+    const across = box(0.4, 0.6, 0.2, 0.05)
+    const { base, parts } = marksByPart([outside, across], [{ at: [0.5, 0.5, 0.4, 0.2] }])
+    assert.deepEqual(base, [outside, across])
+    assert.deepEqual(parts, [[]])
+  })
+
+  test('the smallest part holding a box takes it', () => {
+    const { parts } = marksByPart([box(0.55, 0.6, 0.2, 0.05)], [{ at: [0, 0, 1, 1] }, { at: [0.5, 0.5, 0.4, 0.2] }])
+    assert.equal(parts[0].length, 0)
+    assert.equal(parts[1].length, 1)
+  })
+
+  test('a part much smaller than a box does not take it', () => {
+    const { base, parts } = marksByPart([box(0.5, 0.5, 0.008, 0.005)], [{ at: [0.5, 0.5, 0.001, 0.001] }])
+    assert.equal(base.length, 1)
+    assert.equal(parts[0].length, 0)
+  })
+
+  test('a box just over a part’s edge still counts as inside', () => {
+    const { parts } = marksByPart([box(0.495, 0.6, 0.2, 0.05)], [{ at: [0.5, 0.5, 0.4, 0.2] }])
+    assert.equal(parts[0].length, 1)
   })
 })

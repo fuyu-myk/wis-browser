@@ -201,12 +201,15 @@
   inset: 0;
   overflow: hidden;
   pointer-events: none;
+  mix-blend-mode: multiply;
+}
+.canvas-deck-marks.is-hidden {
+  visibility: hidden;
 }
 .canvas-deck-mark {
   position: absolute;
   border-radius: 2px;
   background: rgb(255 222 50);
-  mix-blend-mode: multiply;
 }
 .canvas-deck-mark.is-picked {
   background: rgb(255 186 0);

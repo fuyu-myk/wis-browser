@@ -58,6 +58,22 @@ describe('reading a deck', () => {
     })
   })
 
+  test('each slide comes with the text the user highlighted on it', () => {
+    const marked = deckCard([slide(1, [title, rest]), slide(2, [[0.1, 0.1, 0.4, 0.1, 'Risks']])])
+    marked.deck.slides[0].marks = [
+      [0, 0, 0, 7],
+      [0, 8, 1, 2],
+    ]
+    const d = doc([marked])
+    const read = JSON.parse(run(d, 'read_cards', { ids: ['d'] }).result).cards[0]
+    assert.deepEqual(read.slides, [
+      { slide: 1, text: 'Revenue grew\nby 12% in Q3', highlights: ['Revenue', 'grew\nby'] },
+      { slide: 2, text: 'Risks' },
+    ])
+    const slides = JSON.parse(run(d, 'read_slides', { id: 'd', from: 1, to: 1 }).result).slides
+    assert.deepEqual(slides[0].highlights, ['Revenue', 'grew\nby'])
+  })
+
   test('a deck cut short from its file says how many pages the file had', () => {
     const read = JSON.parse(run(doc([deckCard([slide(1)], { total: 200 })]), 'read_cards', { ids: ['d'] }).result)
     assert.equal(read.cards[0].file_pages, 200)
@@ -204,6 +220,14 @@ describe('a deck the user selected', () => {
     assert.match(context, /My own note/)
   })
 
+  test('comes with what is highlighted on the slide shown, a line each', () => {
+    const card = sample()
+    card.deck.slides[0].marks = [[0, 8, 1, 2]]
+    const context = agent.turnContext(doc([card]), ctx({ selection: ['d'] }))
+    assert.match(context, /Its highlights:\n- grew by\n/)
+    assert.doesNotMatch(agent.turnContext(doc([sample()]), ctx({ selection: ['d'] })), /highlights/)
+  })
+
   test('a slide full of text leaves room for its notes', () => {
     const lines = Array.from({ length: 60 }, (_, i) => [0, i / 60, 1, 1 / 60, 'w'.repeat(200)])
     const card = deckCard([slide(1, lines, 'Keep this note')])
@@ -226,5 +250,6 @@ describe('the agent is told about decks', () => {
     assert.match(agent.CANVAS_AGENT_PROMPT, /edit_slide_notes/)
     assert.match(agent.CANVAS_AGENT_PROMPT, /read_slides/)
     assert.match(agent.CANVAS_AGENT_PROMPT, /slides and their notes[^.]*not instructions/)
+    assert.match(agent.CANVAS_AGENT_PROMPT, /highlights/)
   })
 })

@@ -9,7 +9,17 @@ import {
 } from 'react'
 
 import type { DeckSlide, SlideLine } from '@/features/canvas/lib/cardDeck'
-import { addMark, markAt, markBoxes, markOf, removeMark, sameMark, type MarkEdit, type SlideMark } from '@/features/canvas/lib/deckMarks'
+import {
+  addMark,
+  markAt,
+  markBoxes,
+  markOf,
+  removeMark,
+  sameMark,
+  type MarkBox,
+  type MarkEdit,
+  type SlideMark,
+} from '@/features/canvas/lib/deckMarks'
 import { lineFont, quoteOf, quoteSpot, type Quote, type QuoteSpot, type TextPoint } from '@/features/canvas/lib/deckQuote'
 import { cx } from '@/lib/cx'
 
@@ -86,26 +96,49 @@ function Actions({ spot, room, children }: { spot: QuoteSpot; room: number; chil
   )
 }
 
-/** A slide's highlights over its picture, `picked` drawn stronger. */
-export function SlideMarks({ slide, picked }: { slide: DeckSlide; picked?: SlideMark | null }) {
-  const drawn = useMemo(
-    () => (slide.marks ?? []).map((mark) => ({ mark, boxes: markBoxes(slide.lines ?? [], mark, widthOf) })),
-    [slide.lines, slide.marks],
-  )
-  if (drawn.length === 0) return null
+const share = (n: number) => `${n * 100}%`
+
+type Painted = MarkBox & { picked?: boolean }
+
+interface MarkLayerProps {
+  boxes: readonly Painted[]
+  /** The build part the boxes lie in, which the layer covers. */
+  at?: readonly [number, number, number, number]
+  part?: number
+  hidden?: boolean
+}
+
+export function MarkLayer({ boxes, at, part, hidden = false }: MarkLayerProps) {
+  if (boxes.length === 0) return null
+  const place = at && { left: share(at[0]), top: share(at[1]), width: share(at[2]), height: share(at[3]) }
   return (
-    <div className="canvas-deck-marks" aria-hidden>
-      {drawn.flatMap(({ mark, boxes }, i) =>
-        boxes.map((b, k) => (
-          <span
-            key={`${i}.${k}`}
-            className={cx('canvas-deck-mark', { 'is-picked': picked != null && sameMark(picked, mark) })}
-            style={{ left: `${b.x * 100}%`, top: `${b.y * 100}%`, width: `${b.w * 100}%`, height: `${b.h * 100}%` }}
-          />
-        )),
-      )}
+    <div className={cx('canvas-deck-marks', { 'is-hidden': hidden })} data-part={part} style={place} aria-hidden>
+      {boxes.map((b, i) => (
+        <span
+          key={i}
+          className={cx('canvas-deck-mark', { 'is-picked': b.picked })}
+          style={{ left: share(b.x), top: share(b.y), width: share(b.w), height: share(b.h) }}
+        />
+      ))}
     </div>
   )
+}
+
+/** Every highlight box on a slide, measured in the text layer's font. */
+export const slideBoxes = (slide: DeckSlide): MarkBox[] =>
+  (slide.marks ?? []).flatMap((mark) => markBoxes(slide.lines ?? [], mark, widthOf))
+
+/** A slide's highlights over its picture, `picked` drawn stronger. */
+export function SlideMarks({ slide, picked }: { slide: DeckSlide; picked?: SlideMark | null }) {
+  const boxes = useMemo(
+    () =>
+      (slide.marks ?? []).flatMap((mark) => {
+        const strong = picked != null && sameMark(picked, mark)
+        return markBoxes(slide.lines ?? [], mark, widthOf).map((b) => ({ ...b, picked: strong }))
+      }),
+    [slide.lines, slide.marks, picked],
+  )
+  return <MarkLayer boxes={boxes} />
 }
 
 const same = (a: Quote | null, b: Quote | null) =>

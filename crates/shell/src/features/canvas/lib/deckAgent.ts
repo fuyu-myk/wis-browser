@@ -1,5 +1,5 @@
 /**
- * A deck card as the canvas agent sees it: its slides' text and notes, read
+ * A deck card as the canvas agent sees it: its slides' text, highlights and notes, read
  * in parts, and notes the agent writes into them. The slides stay as they are.
  */
 
@@ -24,6 +24,7 @@ const QUOTE_SHOWN = 80
 /** A selected deck's shown slide in the request: its text, then its notes. */
 const CONTEXT_TEXT = 2_000
 const CONTEXT_NOTES = 1_500
+const CONTEXT_MARKS = 1_000
 
 /** What is left of a read's characters. */
 export interface Room {
@@ -35,6 +36,7 @@ export const readRoom = (): Room => ({ left: READ_CHARS })
 interface SlideRead {
   slide: number
   text: string
+  highlights?: string[]
   notes?: string
 }
 
@@ -45,6 +47,16 @@ export function slideText(slide: DeckSlide): string {
   const last = lines.length - 1
   const end = { line: last, offset: lines[last][4].length }
   return quoteOf(lines, slide.image.w / slide.image.h, { line: 0, offset: 0 }, end)?.text ?? ''
+}
+
+/** The text of each highlight on a slide, in reading order. */
+export function slideHighlights(slide: DeckSlide): string[] {
+  const lines = slide.lines ?? []
+  const ratio = slide.image.w / slide.image.h
+  return (slide.marks ?? []).flatMap(([line, offset, last, end]) => {
+    const text = quoteOf(lines, ratio, { line, offset }, { line: last, offset: end })?.text
+    return text ? [text] : []
+  })
 }
 
 const deckOf = (card: CanvasCard): CardDeck => card.deck ?? fail(`card ${card.id} is not a deck`)
@@ -59,10 +71,16 @@ function slidesOf(deck: CardDeck, from: number, to: number, room: Room, oneAtLea
   for (let n = from; n <= to; n++) {
     const slide = deck.slides[n - 1]
     const text = slideText(slide)
-    const size = text.length + (slide.notes?.length ?? 0)
+    const highlights = slideHighlights(slide)
+    const size = text.length + highlights.join('').length + (slide.notes?.length ?? 0)
     if (size > room.left && (slides.length > 0 || !oneAtLeast)) return { slides, next_slide: n }
     room.left = Math.max(0, room.left - size)
-    slides.push({ slide: n, text, ...(slide.notes ? { notes: slide.notes } : {}) })
+    slides.push({
+      slide: n,
+      text,
+      ...(highlights.length > 0 ? { highlights } : {}),
+      ...(slide.notes ? { notes: slide.notes } : {}),
+    })
   }
   return { slides }
 }
@@ -180,16 +198,18 @@ export function editSlideNotes(doc: CanvasDoc, args: Record<string, unknown>): T
 const cut = (text: string, max: number) =>
   text.length <= max ? text : `${text.slice(0, max)}… (cut here; read_slides has it all)`
 
-/** A selected deck in the request: its name and the slide shown, with that slide's text and notes. */
+/** A selected deck in the request: its name and the slide shown, with that slide's text, highlights and notes. */
 export function deckContext(card: CanvasCard): string {
   const deck = deckOf(card)
   const at = shownSlide(deck)
   const slide = deck.slides[at]
   const text = slideText(slide)
+  const marks = slideHighlights(slide).map((h) => `- ${h.replace(/\s+/g, ' ')}`)
   return [
     card.text,
     `Shown: slide ${at + 1} of ${deck.slides.length}.`,
     text === '' ? 'It has no text Wis can read.' : `Its text:\n${cut(text, CONTEXT_TEXT)}`,
+    ...(marks.length > 0 ? [`Its highlights:\n${cut(marks.join('\n'), CONTEXT_MARKS)}`] : []),
     slide.notes ? `Its notes:\n${cut(slide.notes, CONTEXT_NOTES)}` : 'It has no notes.',
   ].join('\n')
 }
