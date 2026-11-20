@@ -51,6 +51,7 @@ const Thumb = memo(function Thumb({ slide, at, shown, noun, onFlip }: ThumbProps
         className="canvas-deck-thumb"
         aria-current={shown || undefined}
         aria-label={`${noun} ${at + 1}`}
+        data-slide={at}
         onClick={() => onFlip(at)}
         onDoubleClick={(e) => e.stopPropagation()}
       >

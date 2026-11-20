@@ -10,6 +10,12 @@ export const presenting = (): boolean => document.querySelector('.canvas-show') 
 export const slideButton = (target: EventTarget | null): boolean =>
   target instanceof Element && target.closest('.canvas-deck-thumb') !== null
 
+/** The slide whose button `target` is in, if any. */
+export function thumbSlide(target: EventTarget | null): number | undefined {
+  const slide = target instanceof Element ? target.closest<HTMLElement>('.canvas-deck-thumb')?.dataset.slide : undefined
+  return slide === undefined ? undefined : Number(slide)
+}
+
 /** Whether text is selected on a deck's slide, which Delete and Backspace leave alone. */
 export function slideTextSelected(): boolean {
   const selection = window.getSelection()

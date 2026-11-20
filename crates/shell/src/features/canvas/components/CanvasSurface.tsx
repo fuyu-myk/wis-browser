@@ -65,7 +65,8 @@ import { CanvasGroups, type GroupOutline } from '@/features/canvas/components/Ca
 import { CanvasMenu } from '@/features/canvas/components/CanvasMenu'
 import { canvasMenuItems, menuCard, menuState, type CanvasCommands, type MenuCard } from '@/features/canvas/lib/canvasMenu'
 import { CanvasProps } from '@/features/canvas/components/CanvasProps'
-import { follow, transformOf, typing } from '@/features/canvas/components/dom'
+import { PageGhost, usePagePull } from '@/features/canvas/components/PagePull'
+import { follow, thumbSlide, transformOf, typing } from '@/features/canvas/components/dom'
 import { dragBase, paintDrag, type DragBase, type Dragged } from '@/features/canvas/components/paintDrag'
 import { useAwakeCards } from '@/features/canvas/hooks/useAwakeCards'
 import { useCardHealth, type CardPulse } from '@/features/canvas/hooks/useCardHealth'
@@ -459,6 +460,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     const p = localPoint(clientX, clientY)
     return toCanvas(view.current, p.x, p.y)
   }
+  const pull = usePagePull(viewportRef, docRef, canvasPoint, commands.extractPage)
 
   const onBackgroundDoubleClick = (e: ReactMouseEvent<HTMLDivElement>) => {
     if ((e.target as Element).closest('.canvas-card, .canvas-frame')) return
@@ -574,7 +576,9 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
       const settle = () => {
         if (moving === current && !sameSet(current, own)) select(own)
       }
-      drag(e, moving, NONE, settle, e.altKey)
+      const slide = card.deck && thumbSlide(e.target)
+      if (slide !== undefined) pull.start(card.id, slide, e, settle)
+      else drag(e, moving, NONE, settle, e.altKey)
     },
     edit(id) {
       commands.editCard(id)
@@ -735,6 +739,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
               <CardEditor text="" onDone={(text) => mind.commit(text)} onNext={(text, way) => mind.commit(text, way)} />
             </div>
           )}
+          {pull.ghost && <PageGhost card={pull.ghost} ghostRef={pull.ghostRef} />}
           <svg className="canvas-guides" ref={snapping.layer} aria-hidden />
         </div>
         {marquee && (
