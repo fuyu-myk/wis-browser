@@ -3,7 +3,7 @@
  * in parts, and notes the agent writes into them. The slides stay as they are.
  */
 
-import { fail, finite, records } from '@/features/canvas/lib/agentTool'
+import { fail, finite, readRoom, records, type Room } from '@/features/canvas/lib/agentTool'
 import type { CanvasCard, CanvasDoc } from '@/features/canvas/lib/canvas'
 import {
   capNotes,
@@ -17,21 +17,12 @@ import {
 import type { ToolOutcome } from '@/features/canvas/lib/canvasAgent'
 import { addQuote, quoteOf } from '@/features/canvas/lib/deckQuote'
 
-/** How much slide text and notes one read hands back, across every deck in it. */
-const READ_CHARS = 30_000
 const MAX_EDITS = 120
 const QUOTE_SHOWN = 80
 /** A selected deck's shown slide in the request: its text, then its notes. */
 const CONTEXT_TEXT = 2_000
 const CONTEXT_NOTES = 1_500
 const CONTEXT_MARKS = 1_000
-
-/** What is left of a read's characters. */
-export interface Room {
-  left: number
-}
-
-export const readRoom = (): Room => ({ left: READ_CHARS })
 
 interface SlideRead {
   slide: number

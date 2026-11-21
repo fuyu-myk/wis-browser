@@ -115,6 +115,8 @@ export function openedNotice(name: string, table: CardTable, skipped: number, pa
 
 export const shownSheet = (table: CardTable): number => clamp(table.at ?? 0, 0, table.sheets.length - 1)
 
+export const sheetName = (sheet: TableSheet, at: number): string => sheet.name || `Sheet ${at + 1}`
+
 export function numbersWidth(sheet: TableSheet): number {
   const last = sheet.at[0] + sheet.rows.length
   return String(last).length * DIGIT + NUMBERS_PAD

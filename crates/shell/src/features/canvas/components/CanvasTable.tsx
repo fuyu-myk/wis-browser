@@ -6,6 +6,7 @@ import {
   gridSize,
   isNumberCell,
   numbersWidth,
+  sheetName,
   shownSheet,
   TABLE_ROW,
   widthsOf,
@@ -191,7 +192,6 @@ interface TableViewProps {
 export function TableView({ name, table, onSheet }: TableViewProps) {
   const at = shownSheet(table)
   const sheet = table.sheets[at]
-  const sheetName = (s: TableSheet, i: number) => s.name || `Sheet ${i + 1}`
   return (
     <div className={cx('canvas-table', { 'has-tabs': table.sheets.length > 1 })}>
       <div className="canvas-table-head">

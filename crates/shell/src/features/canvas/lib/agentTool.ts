@@ -23,3 +23,13 @@ export const records = (v: unknown): Record<string, unknown>[] | null =>
   Array.isArray(v) && v.every((r) => typeof r === 'object' && r !== null && !Array.isArray(r))
     ? (v as Record<string, unknown>[])
     : null
+
+/** How much slide text, notes and table rows one read hands back, across every card in it. */
+const READ_CHARS = 30_000
+
+/** What is left of a read's characters. */
+export interface Room {
+  left: number
+}
+
+export const readRoom = (): Room => ({ left: READ_CHARS })

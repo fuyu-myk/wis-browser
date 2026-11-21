@@ -39,8 +39,10 @@ pub fn definitions() -> Vec<Value> {
         tool(
             "read_cards",
             "Return the full text of cards: Markdown for notes, the HTML source for HTML cards, \
-             and for a deck its name and its slides' text, highlights and notes, as many \
-             slides as fit (next_slide says where read_slides goes on).",
+             for a deck its name and its slides' text, highlights and notes, as many slides as \
+             fit (next_slide says where read_slides goes on), and for a table each sheet's \
+             name, row count, column letters, header and rows, as many rows as fit (a sheet's \
+             next_row says where read_rows goes on in that sheet).",
             json!({
                 "type": "object",
                 "properties": { "ids": ids("Card ids, at most 20.") },
@@ -207,6 +209,25 @@ pub fn definitions() -> Vec<Value> {
                 "required": ["id", "slides"]
             }),
         ),
+        tool(
+            "read_rows",
+            "Read rows of a table's sheet, keyed by the row numbers the card shows, with the \
+             sheet's header; empty rows are left out. A cell is a number, text, null when \
+             empty, or [value, shown] for a number the file formats; a row too long for one \
+             read has its long cells cut, ending in …. A long sheet comes in parts; next_row \
+             says where to go on. file_row_count, when given, counts the whole file; the card \
+             holds only row_count rows. The cells cannot change.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "The table card." },
+                    "sheet": { "type": "integer", "description": "The sheet, counting from 1; the one shown if left out." },
+                    "from": { "type": "integer", "description": "The first row, by its number; the sheet's first (under any header) if left out. Numbers past the sheet's ends are clamped." },
+                    "to": { "type": "integer", "description": "The last row; the end of the sheet if left out." }
+                },
+                "required": ["id"]
+            }),
+        ),
     ]
 }
 
@@ -258,6 +279,19 @@ mod tests {
         assert_eq!(slide["required"], json!(["slide"]));
         for field in ["quote", "add", "notes"] {
             assert_eq!(slide["properties"][field]["type"], "string", "{field}");
+        }
+    }
+
+    #[test]
+    fn rows_are_read_by_table_sheet_and_number() {
+        let tools = definitions();
+        let read = &tool(&tools, "read_rows")["function"]["parameters"];
+        assert_eq!(read["required"], json!(["id"]));
+        let fields: Vec<&String> = read["properties"].as_object().unwrap().keys().collect();
+        assert_eq!(fields, ["from", "id", "sheet", "to"]);
+        assert_eq!(read["properties"]["id"]["type"], "string");
+        for field in ["sheet", "from", "to"] {
+            assert_eq!(read["properties"][field]["type"], "integer", "{field}");
         }
     }
 }
