@@ -228,6 +228,61 @@ pub fn definitions() -> Vec<Value> {
                 "required": ["id"]
             }),
         ),
+        tool(
+            "query_table",
+            "Answer questions about a table's sheet without reading every row: keep the rows \
+             that pass every filter, sort them by a column, add up columns and group the rows \
+             by one column's values. It starts from all the rows the card holds, whatever the \
+             user's own sort and filters on the card; empty rows are left out and matching \
+             counts the rows that pass. file_row_count, when given, counts the whole file, so \
+             answers cover only row_count rows. A column is its letter or its header's text. \
+             stats gives, by column letter, each column's count of filled cells, then the sum, \
+             average, min and max of its numbers, written as the column writes them (dates, \
+             times and mixed formats get no sum or average). rows lists the matching rows in \
+             order as [row, cells] pairs, by the row numbers the card shows, as many as fit or \
+             up to limit, and more_rows counts the rest; with stats, rows are listed only when \
+             limit is given. With group_by, groups take the place of rows: each value of that \
+             column (case ignored, null for empty cells) in the order first met, with its row \
+             count and stats, as many as fit or up to limit; more_groups counts those left out.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "The table card." },
+                    "sheet": { "type": "integer", "description": "The sheet, counting from 1; the one shown if left out." },
+                    "filters": {
+                        "type": "array",
+                        "description": "At most 20, all of which a row must pass.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "column": { "type": "string", "description": "A column's letter, or its header's text." },
+                                "test": {
+                                    "type": "string",
+                                    "enum": ["contains", "is", "=", "!=", "<", "<=", ">", ">=", "between", "empty", "filled"],
+                                    "description": "contains and is compare text, ignoring case; the signs and between compare numbers, a formatted cell by its value, and != also keeps cells without a number; empty and filled need nothing more."
+                                },
+                                "text": { "type": "string", "description": "For contains and is." },
+                                "value": { "type": "number", "description": "For the signs and between: a number; for a formatted cell (a date, percentage or amount) the value in its [value, shown], such as 0.15 for 15%." },
+                                "to": { "type": "number", "description": "For between: the other end." }
+                            },
+                            "required": ["column", "test"]
+                        }
+                    },
+                    "sort": {
+                        "type": "object",
+                        "properties": {
+                            "column": { "type": "string" },
+                            "down": { "type": "boolean", "description": "Largest or Z first." }
+                        },
+                        "required": ["column"]
+                    },
+                    "stats": { "type": "array", "items": { "type": "string" }, "description": "Columns to add up, at most 20." },
+                    "group_by": { "type": "string", "description": "A column whose values group the rows." },
+                    "limit": { "type": "integer", "description": "The most rows to list, or groups when grouping; 0 lists none." }
+                },
+                "required": ["id"]
+            }),
+        ),
     ]
 }
 
@@ -292,6 +347,38 @@ mod tests {
         assert_eq!(read["properties"]["id"]["type"], "string");
         for field in ["sheet", "from", "to"] {
             assert_eq!(read["properties"][field]["type"], "integer", "{field}");
+        }
+    }
+
+    #[test]
+    fn tables_are_queried_by_filters_sort_stats_and_group() {
+        let tools = definitions();
+        let query = &tool(&tools, "query_table")["function"]["parameters"];
+        assert_eq!(query["required"], json!(["id"]));
+        let fields: Vec<&String> = query["properties"].as_object().unwrap().keys().collect();
+        assert_eq!(
+            fields,
+            ["filters", "group_by", "id", "limit", "sheet", "sort", "stats"]
+        );
+        let filter = &query["properties"]["filters"]["items"];
+        assert_eq!(filter["required"], json!(["column", "test"]));
+        assert_eq!(
+            filter["properties"]["test"]["enum"],
+            json!([
+                "contains", "is", "=", "!=", "<", "<=", ">", ">=", "between", "empty", "filled"
+            ])
+        );
+        assert_eq!(filter["properties"]["text"]["type"], "string");
+        for field in ["value", "to"] {
+            assert_eq!(filter["properties"][field]["type"], "number", "{field}");
+        }
+        let sort = &query["properties"]["sort"];
+        assert_eq!(sort["required"], json!(["column"]));
+        assert_eq!(sort["properties"]["down"]["type"], "boolean");
+        assert_eq!(query["properties"]["stats"]["items"]["type"], "string");
+        assert_eq!(query["properties"]["group_by"]["type"], "string");
+        for field in ["sheet", "limit"] {
+            assert_eq!(query["properties"][field]["type"], "integer", "{field}");
         }
     }
 }

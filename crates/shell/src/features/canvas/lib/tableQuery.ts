@@ -107,7 +107,7 @@ function sorted(sheet: TableSheet, rows: readonly number[], { column, down }: Ta
   return [...filled, ...empty]
 }
 
-function queryRows(sheet: TableSheet, query: SheetQuery): number[] {
+export function queryRows(sheet: TableSheet, query: SheetQuery): number[] {
   const tests = (query.filters ?? []).map((f) => ({ column: f.column, test: matcher(f) }))
   const rows: number[] = []
   for (let i = headerOf(sheet); i < sheet.rows.length; i++) {

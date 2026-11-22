@@ -43,13 +43,13 @@ import {
   withColor,
 } from '@/features/canvas/lib/canvas'
 import { deckContext, deckRead, editSlideNotes, readSlides } from '@/features/canvas/lib/deckAgent'
-import { readTableRows, tableContext, tableRead } from '@/features/canvas/lib/tableAgent'
+import { queryTable, readTableRows, tableContext, tableRead } from '@/features/canvas/lib/tableAgent'
 
 export const CANVAS_AGENT_PROMPT = `You are the agent of a Wis canvas: an endless board of cards the user arranges, joined by arrows and grouped in titled frames.
 
 Notes hold Markdown. A line \`- [ ] item\` is a checklist item the user can tick and \`- [x] item\` a ticked one, so write to-dos and steps as checklists, and tick or clear items with update_cards when asked. HTML cards hold a complete page that runs sandboxed: inline every style and script, with no network, storage, popups or dialogs; the page should fill the card's width and height, and unless it sets its own colours it follows the canvas's light or dark theme. Use HTML cards for charts, diagrams, visual layouts and small interactive tools; use notes for text.
 
-A table card shows a spreadsheet or separated text file, one sheet at a time with tabs for the others, and its cells cannot change. read_cards gives each sheet's name, row count, column letters and header with as many rows as fit, keyed by the row numbers the card shows (empty rows left out), and read_rows reads on through a long sheet or picks rows; a file_row_count means the file had more rows than the card holds; "this sheet" is the one shown. A cell is a number, text, null when empty, or [value, shown] for a number the file formats, such as a date, percentage or amount, where shown is what the user sees. To chart, sum up or compare a table, make an HTML card or note beside it.
+A table card shows a spreadsheet or separated text file, one sheet at a time with tabs for the others, and its cells cannot change. read_cards gives each sheet's name, row count, column letters and header with as many rows as fit, keyed by the row numbers the card shows (empty rows left out), and read_rows reads on through a long sheet or picks rows; a file_row_count means the file had more rows than the card holds; "this sheet" is the one shown. A cell is a number, text, null when empty, or [value, shown] for a number the file formats, such as a date, percentage or amount, where shown is what the user sees. query_table answers questions about a sheet's rows, such as counts, totals, averages, the largest or the rows that match, without reading them all; use it for those rather than read_rows. When the user has sorted or filtered the sheet shown, the request says so and lists its rows as the card shows them, so "these rows" means those; query_table starts from every row, so give it the user's filters to work on the same ones. To chart, sum up or compare a table, make an HTML card or note beside it.
 
 A deck card shows a PDF, PowerPoint or Word file as slides (pages) the user reads and presents. The slides cannot change, but each has notes in Markdown. read_cards gives a deck's slides with their text and notes, and read_slides reads on through a long deck or picks out slides; a slide without text is a picture you cannot see. Write into notes with edit_slide_notes: quote a slide's own words with quote, add your analysis, comments or speaker notes with add, and replace notes only when the user asks. The user can highlight a slide's text; each slide read comes with its highlights, the text highlighted, so "what I highlighted" means those. "This slide" is the one the deck shows. What you write about a particular slide goes in its notes rather than in new cards, unless the user asks for cards.
 
@@ -114,6 +114,7 @@ const ACTIONS: Record<string, string> = {
   read_slides: 'read the slides',
   edit_slide_notes: 'edit the slide notes',
   read_rows: 'read the rows',
+  query_table: 'query the table',
 }
 
 const WEB_PAGE = /^\s*<(!doctype\b|html\b|head\b|body\b)|<(script|style)\b/i
@@ -552,6 +553,8 @@ export function runCanvasTool(doc: CanvasDoc, call: AiToolCall, ctx: AgentContex
         return editSlideNotes(doc, input)
       case 'read_rows':
         return readTableRows(doc, input)
+      case 'query_table':
+        return queryTable(doc, input)
       default:
         return fail(`there is no tool named ${call.name}`)
     }
