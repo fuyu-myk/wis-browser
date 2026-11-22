@@ -3,7 +3,8 @@
  * sheet's sort and filters are not undo steps.
  */
 
-import type { CanvasDoc } from '@/features/canvas/lib/canvas'
+import { MAX_CARD_HEIGHT, MIN_TABLE_HEIGHT, type CanvasDoc } from '@/features/canvas/lib/canvas'
+import { hasChips, shownSheet, TABLE_CHIPS } from '@/features/canvas/lib/canvasTable'
 import {
   cellText,
   columnName,
@@ -29,10 +30,10 @@ const NEAR = 1e-9
 const PLAIN_NUMBER = /^([-+]?)[£$€¥]?(\d{1,3}(?:,\d{3})+(?:\.\d*)?|\d+\.?\d*|\.\d+)(e[-+]?\d+)?[£$€¥]?$/
 
 const headerOf = (sheet: TableSheet) => (sheet.header ? 1 : 0)
-const cellOf = (sheet: TableSheet, row: number, column: number): TableCell => sheet.rows[row][column] ?? null
-const valueOf = (cell: TableCell): number | null =>
+export const cellOf = (sheet: TableSheet, row: number, column: number): TableCell => sheet.rows[row][column] ?? null
+export const numberOf = (cell: TableCell): number | null =>
   typeof cell === 'number' ? cell : Array.isArray(cell) ? cell[0] : null
-const blank = (cell: TableCell): boolean => cell === null || (typeof cell === 'string' && cell.trim() === '')
+export const blank = (cell: TableCell): boolean => cell === null || (typeof cell === 'string' && cell.trim() === '')
 const fold = (text: string) => text.trim().toLowerCase()
 const near = (a: number, b: number) => Math.abs(a - b) <= NEAR * Math.max(1, Math.abs(a), Math.abs(b))
 
@@ -66,14 +67,14 @@ function matcher(rule: FilterRule): (cell: TableCell) => boolean {
     case 'between': {
       const { value, to } = rule
       return (cell) => {
-        const n = valueOf(cell)
+        const n = numberOf(cell)
         return n !== null && COMPARE['>='](n, value) && COMPARE['<='](n, to)
       }
     }
     case '!=': {
       const { value } = rule
       return (cell) => {
-        const n = valueOf(cell)
+        const n = numberOf(cell)
         return n === null || !near(n, value)
       }
     }
@@ -81,7 +82,7 @@ function matcher(rule: FilterRule): (cell: TableCell) => boolean {
       const { value } = rule
       const test = COMPARE[rule.test]
       return (cell) => {
-        const n = valueOf(cell)
+        const n = numberOf(cell)
         return n !== null && test(n, value)
       }
     }
@@ -90,8 +91,8 @@ function matcher(rule: FilterRule): (cell: TableCell) => boolean {
 
 /** Numbers by value before text; equal cells keep their order. */
 function compare(a: TableCell, b: TableCell): number {
-  const x = valueOf(a)
-  const y = valueOf(b)
+  const x = numberOf(a)
+  const y = numberOf(b)
   if (x !== null && y !== null) return x - y
   if (x !== null || y !== null) return x !== null ? -1 : 1
   return collator.compare(cellText(a), cellText(b))
@@ -118,6 +119,12 @@ function queryRows(sheet: TableSheet, query: SheetQuery): number[] {
 export const rowOrder = (sheet: TableSheet): number[] | null =>
   sheet.sort || sheet.filters?.length ? queryRows(sheet, sheet) : null
 
+function chipsHeight(h: number, shown: boolean, was: TableSheet, next: TableSheet): number {
+  if (!shown || hasChips(was) === hasChips(next)) return h
+  const grown = hasChips(next) ? h + TABLE_CHIPS : h - TABLE_CHIPS
+  return Math.min(MAX_CARD_HEIGHT, Math.max(MIN_TABLE_HEIGHT, grown))
+}
+
 function requery(doc: CanvasDoc, id: string, at: number, change: (query: SheetQuery) => SheetQuery): CanvasDoc {
   const table = doc.cards.find((c) => c.id === id)?.table
   const sheet = table?.sheets[at]
@@ -128,7 +135,15 @@ function requery(doc: CanvasDoc, id: string, at: number, change: (query: SheetQu
   const { sort: _sort, filters: _filters, ...rest } = sheet
   const next: TableSheet = { ...rest, ...(sort && { sort }), ...(kept && { filters: [...kept] }) }
   const sheets = table.sheets.map((s, i) => (i === at ? next : s))
-  return { ...doc, cards: doc.cards.map((c) => (c.id === id ? { ...c, table: { ...table, sheets } } : c)) }
+  const shown = shownSheet(table) === at
+  return {
+    ...doc,
+    cards: doc.cards.map((c) =>
+      c.id === id
+        ? { ...c, ...(c.h !== undefined && { h: chipsHeight(c.h, shown, sheet, next) }), table: { ...table, sheets } }
+        : c,
+    ),
+  }
 }
 
 export const sortSheet = (doc: CanvasDoc, id: string, at: number, sort: TableSort | null): CanvasDoc =>
@@ -155,7 +170,7 @@ export function columnKind(sheet: TableSheet, column: number): ColumnKind {
   let texts = 0
   for (let i = headerOf(sheet); i < sheet.rows.length; i++) {
     const cell = cellOf(sheet, i, column)
-    if (valueOf(cell) !== null) numbers++
+    if (numberOf(cell) !== null) numbers++
     else if (!blank(cell)) texts++
   }
   return numbers > 0 && numbers >= texts ? 'number' : 'text'

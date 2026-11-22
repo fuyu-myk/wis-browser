@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import { emptyDoc, parseDoc, serializeDoc } from '../../src/features/canvas/lib/canvas.ts'
+import { emptyDoc, MAX_CARD_HEIGHT, MIN_TABLE_HEIGHT, parseDoc, serializeDoc } from '../../src/features/canvas/lib/canvas.ts'
 import { gridSize, readTable, TABLE_CHIPS, TABLE_ROW, tableFit } from '../../src/features/canvas/lib/canvasTable.ts'
 import {
   columnKind,
@@ -124,6 +124,24 @@ describe('changing a sheet’s sort and filters', () => {
     ])
     d = filterSheet(filterSheet(d, 't', 0, 1, null), 't', 0, 0, null)
     assert.equal('filters' in sheets(d)[0], false)
+  })
+
+  test('the first chip grows the card by its row, and the last one going shrinks it back', () => {
+    const height = (d) => d.cards[0].h
+    let d = sortSheet(two(), 't', 0, { column: 0 })
+    assert.equal(height(d), 400 + TABLE_CHIPS)
+    d = filterSheet(d, 't', 0, 1, { test: 'empty' })
+    d = sortSheet(d, 't', 0, null)
+    assert.equal(height(d), 400 + TABLE_CHIPS)
+    assert.equal(height(filterSheet(d, 't', 0, 1, null)), 400)
+  })
+
+  test('a sheet behind another, or a card at its tallest or shortest, keeps its size', () => {
+    const sized = (h, at = 0) => doc([{ ...card([samples(), sheet([['x']])]), h, table: { sheets: [samples(), sheet([['x']])], at } }])
+    assert.equal(sortSheet(sized(400, 1), 't', 0, { column: 0 }).cards[0].h, 400)
+    assert.equal(sortSheet(sized(MAX_CARD_HEIGHT), 't', 0, { column: 0 }).cards[0].h, MAX_CARD_HEIGHT)
+    const short = sortSheet(sized(MIN_TABLE_HEIGHT), 't', 0, { column: 0 })
+    assert.equal(sortSheet({ ...short, cards: [{ ...short.cards[0], h: MIN_TABLE_HEIGHT }] }, 't', 0, null).cards[0].h, MIN_TABLE_HEIGHT)
   })
 
   test('a card or sheet that is not there leaves the canvas as it was', () => {

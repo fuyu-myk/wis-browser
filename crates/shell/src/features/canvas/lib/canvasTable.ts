@@ -116,6 +116,8 @@ export function openedNotice(name: string, table: CardTable, skipped: number, pa
 
 export const shownSheet = (table: CardTable): number => clamp(table.at ?? 0, 0, table.sheets.length - 1)
 
+export const hasChips = (sheet: TableSheet): boolean => sheet.sort !== undefined || (sheet.filters?.length ?? 0) > 0
+
 export const sheetName = (sheet: TableSheet, at: number): string => sheet.name || `Sheet ${at + 1}`
 
 export function numbersWidth(sheet: TableSheet): number {
@@ -140,8 +142,7 @@ export function tableFit(card: Pick<CanvasCard, 'table'>): { w: number; h: numbe
   const grids = table.sheets.map((sheet) => gridSize(sheet))
   const grid = { w: Math.max(...grids.map((g) => g.w)), h: Math.max(...grids.map((g) => g.h)) }
   const tabs = table.sheets.length > 1 ? TABLE_TABS : 0
-  const shown = table.sheets[shownSheet(table)]
-  const chips = shown.sort || shown.filters?.length ? TABLE_CHIPS : 0
+  const chips = hasChips(table.sheets[shownSheet(table)]) ? TABLE_CHIPS : 0
   const w = 2 * TABLE_PAD + grid.w
   const h = TABLE_HEAD + chips + Math.min(grid.h, TABLE_BORDER + TABLE_ROW * (1 + SHOWN_ROWS)) + tabs + TABLE_PAD
   return {

@@ -18,6 +18,8 @@ import {
   type TableSort,
 } from '@/features/canvas/lib/canvasTable'
 import { columnLabel, filterLabel, rowOrder, sortLabel } from '@/features/canvas/lib/tableQuery'
+import { columnStats, STATS, statsText } from '@/features/canvas/lib/tableStats'
+import { announce } from '@/lib/announce'
 import { cx } from '@/lib/cx'
 
 import { ColumnMenu } from '@/features/canvas/components/TableColumnMenu'
@@ -66,14 +68,15 @@ interface CellProps {
   left: number
   width: number
   end: boolean
+  selected: boolean
 }
 
-function Cell({ cell, column, left, width, end }: CellProps) {
+function Cell({ cell, column, left, width, end, selected }: CellProps) {
   return (
     <span
       role="gridcell"
       aria-colindex={column + 1}
-      className={cx('canvas-table-cell', { 'is-number': isNumberCell(cell), 'is-end': end })}
+      className={cx('canvas-table-cell', { 'is-number': isNumberCell(cell), 'is-end': end, 'is-selected': selected })}
       style={{ left, width }}
     >
       {cellText(cell)}
@@ -88,11 +91,13 @@ interface HeadProps extends Omit<CellProps, 'cell'> {
   filtered: boolean
   open: boolean
   onMenu: OpenMenu
+  onSelect: (column: number) => void
 }
 
-/** A column's label or letter, with the button for its sort and filter. */
-function Head({ sheet, column, left, width, end, filtered, open, onMenu }: HeadProps) {
+/** A column's label or letter, which selects it, with the button for its sort and filter. */
+function Head({ sheet, column, left, width, end, selected, filtered, open, onMenu, onSelect }: HeadProps) {
   const label = sheet.header ? (sheet.rows[0][column] ?? null) : null
+  const name = columnLabel(sheet, column)
   const sorted = sheet.sort?.column === column ? (sheet.sort.down ? 'descending' : 'ascending') : undefined
   return (
     <span
@@ -104,14 +109,25 @@ function Head({ sheet, column, left, width, end, filtered, open, onMenu }: HeadP
         'is-number': isNumberCell(label),
         'is-end': end,
         'is-active': sorted !== undefined || filtered,
+        'is-selected': selected,
       })}
       style={{ left, width }}
     >
-      <span className="canvas-table-label">{sheet.header ? cellText(label) : columnName(sheet.at[1] + column)}</span>
+      <button
+        type="button"
+        className="canvas-table-label"
+        aria-label={`Select column ${name}`}
+        aria-pressed={selected}
+        onPointerDown={stop}
+        onDoubleClick={stop}
+        onClick={() => onSelect(column)}
+      >
+        {sheet.header ? cellText(label) : columnName(sheet.at[1] + column)}
+      </button>
       <button
         type="button"
         className="canvas-table-column-button"
-        aria-label={`Sort and filter ${columnLabel(sheet, column)}`}
+        aria-label={`Sort and filter ${name}`}
         aria-haspopup="dialog"
         aria-expanded={open}
         onPointerDown={stop}
@@ -140,11 +156,13 @@ interface SheetGridProps {
   label: string
   /** The column whose menu is open. */
   open: number | null
+  selected: number | null
   onMenu: OpenMenu
+  onSelect: (column: number) => void
 }
 
 /** One sheet's cells, drawing only the rows and columns in view. */
-function SheetGrid({ sheet, order, label, open, onMenu }: SheetGridProps) {
+function SheetGrid({ sheet, order, label, open, selected, onMenu, onSelect }: SheetGridProps) {
   const body = useRef<HTMLDivElement>(null)
   const across = useRef<HTMLDivElement>(null)
   const down = useRef<HTMLDivElement>(null)
@@ -209,9 +227,11 @@ function SheetGrid({ sheet, order, label, open, onMenu }: SheetGridProps) {
               left={starts[c]}
               width={widths[c]}
               end={c === endColumn}
+              selected={selected === c}
               filtered={filtered.has(c)}
               open={open === c}
               onMenu={onMenu}
+              onSelect={onSelect}
             />
           ))}
         </div>
@@ -239,7 +259,15 @@ function SheetGrid({ sheet, order, label, open, onMenu }: SheetGridProps) {
                 style={{ top: r * TABLE_ROW, width: total }}
               >
                 {columns.map((c) => (
-                  <Cell key={c} cell={row[c] ?? null} column={c} left={starts[c]} width={widths[c]} end={c === endColumn} />
+                  <Cell
+                    key={c}
+                    cell={row[c] ?? null}
+                    column={c}
+                    left={starts[c]}
+                    width={widths[c]}
+                    end={c === endColumn}
+                    selected={selected === c}
+                  />
                 ))}
               </div>
             )
@@ -292,9 +320,40 @@ function Chips({ sheet, onSort, onFilter }: ChipsProps) {
   )
 }
 
-interface MenuAt {
+interface StatsProps {
+  sheet: TableSheet
+  column: number
+  order: readonly number[] | null
+}
+
+/** The selected column's count, sum, average, min and max over the rows shown. */
+function Stats({ sheet, column, order }: StatsProps) {
+  const stats = useMemo(() => columnStats(sheet, column, order), [sheet, column, order])
+  return (
+    <div className="canvas-table-stats" role="group" aria-label={`Summary of ${columnLabel(sheet, column)}`}>
+      <span className="canvas-table-stat">
+        <span className="canvas-table-stat-name">Count</span> {count(stats.count)}
+      </span>
+      {STATS.map(([key, name]) => {
+        const value = stats[key]
+        return (
+          value !== undefined && (
+            <span key={key} className="canvas-table-stat">
+              <span className="canvas-table-stat-name">{name}</span> {value}
+            </span>
+          )
+        )
+      })}
+    </div>
+  )
+}
+
+interface ColumnAt {
   sheet: number
   column: number
+}
+
+interface MenuAt extends ColumnAt {
   button: HTMLButtonElement
 }
 
@@ -306,7 +365,7 @@ interface TableViewProps {
   onFilter: (at: number, column: number, rule: FilterRule | null) => void
 }
 
-/** A table card's face: its name, the shown sheet's sort and filters and cells, and tabs for its other sheets. */
+/** A table card's face: its name, the shown sheet's sort and filters, cells and selected column's stats, and tabs for its other sheets. */
 export function TableView({ name, table, onSheet, onSort, onFilter }: TableViewProps) {
   const at = shownSheet(table)
   const sheet = table.sheets[at]
@@ -314,6 +373,20 @@ export function TableView({ name, table, onSheet, onSort, onFilter }: TableViewP
   const [menu, setMenu] = useState<MenuAt | null>(null)
   if (menu && menu.sheet !== at) setMenu(null)
   const open = menu?.sheet === at ? menu : null
+  const [chosen, setChosen] = useState<ColumnAt | null>(null)
+  if (chosen && chosen.sheet !== at) setChosen(null)
+  const selected = chosen?.sheet === at ? chosen.column : null
+  const onSelect = useCallback(
+    (column: number) => {
+      if (selected === column) {
+        setChosen(null)
+        return
+      }
+      setChosen({ sheet: at, column })
+      announce(statsText(columnLabel(sheet, column), columnStats(sheet, column, order)))
+    },
+    [at, selected, sheet, order],
+  )
   const onMenu = useCallback<OpenMenu>(
     (column, button) => setMenu((was) => (was?.sheet === at && was.column === column ? null : { sheet: at, column, button })),
     [at],
@@ -340,8 +413,11 @@ export function TableView({ name, table, onSheet, onSort, onFilter }: TableViewP
         order={order}
         label={table.sheets.length > 1 ? `${name}, ${sheetName(sheet, at)}` : name}
         open={open?.column ?? null}
+        selected={selected}
         onMenu={onMenu}
+        onSelect={onSelect}
       />
+      {selected !== null && <Stats sheet={sheet} column={selected} order={order} />}
       {table.sheets.length > 1 && (
         <div className="canvas-table-tabs" role="group" aria-label="Sheets">
           {table.sheets.map((s, i) => (
