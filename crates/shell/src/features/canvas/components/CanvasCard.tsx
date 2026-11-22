@@ -4,6 +4,7 @@ import { AiMarkdown } from '@/features/ai/components/AiMarkdown'
 import { type CanvasCard, type CardImage } from '@/features/canvas/lib/canvas'
 import { titleOf } from '@/features/canvas/lib/canvasAgent'
 import { DeckUnit, shownSlide } from '@/features/canvas/lib/canvasDeck'
+import type { FilterRule, TableSort } from '@/features/canvas/lib/canvasTable'
 import type { MarkEdit } from '@/features/canvas/lib/deckMarks'
 import { addQuote } from '@/features/canvas/lib/deckQuote'
 import { imageSrc } from '@/features/canvas/lib/canvasImages'
@@ -41,6 +42,8 @@ export interface CardHandlers {
   notes: (id: string, slide: number, edit: (notes: string) => string) => void
   marks: (id: string, slide: number, edit: MarkEdit) => void
   sheet: (id: string, at: number) => void
+  sort: (id: string, sheet: number, sort: TableSort | null) => void
+  filter: (id: string, sheet: number, column: number, rule: FilterRule | null) => void
 }
 
 interface CardProps {
@@ -133,6 +136,11 @@ export const Card = memo(function Card({ card, selected, alone, editing, live, p
   const marks = useCallback((edit: MarkEdit) => handlers.marks(id, at, edit), [handlers, id, at])
   const table = folded ? undefined : card.table
   const sheet = useCallback((to: number) => handlers.sheet(id, to), [handlers, id])
+  const sort = useCallback((on: number, by: TableSort | null) => handlers.sort(id, on, by), [handlers, id])
+  const filter = useCallback(
+    (on: number, column: number, rule: FilterRule | null) => handlers.filter(id, on, column, rule),
+    [handlers, id],
+  )
   const presenter = useContext(DeckPresenter)
   const [quoted, setQuoted] = useState(false)
   if (quoted && !editing) setQuoted(false)
@@ -220,7 +228,7 @@ export const Card = memo(function Card({ card, selected, alone, editing, live, p
           onMenu={presenter ? (at) => presenter.menu(id, at) : undefined}
         />
       ) : table ? (
-        <TableView name={card.text || 'Table'} table={table} onSheet={sheet} />
+        <TableView name={card.text || 'Table'} table={table} onSheet={sheet} onSort={sort} onFilter={filter} />
       ) : editing ? (
         <CardEditor
           text={card.text}

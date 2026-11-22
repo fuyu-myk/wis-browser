@@ -1,5 +1,5 @@
-/** Card parts that scroll sideways: a note's fenced code and tables, a table card's cells and sheet tabs. */
-export const SIDE_SCROLLERS = '.kb-ai-md-pre, .kb-ai-md-tablewrap, .canvas-table-body, .canvas-table-tabs'
+/** Card parts that scroll sideways: a note's fenced code and tables, a table card's cells, chips and sheet tabs. */
+export const SIDE_SCROLLERS = '.kb-ai-md-pre, .kb-ai-md-tablewrap, .canvas-table-body, .canvas-table-chips, .canvas-table-tabs'
 /** Card parts that scroll up and down: a deck's slide list and notes, a table card's cells. */
 export const COLUMN_SCROLLERS = '.canvas-deck-list, .canvas-deck-notes, .canvas-table-body'
 /** Of those, the parts one gesture scrolls both ways. */

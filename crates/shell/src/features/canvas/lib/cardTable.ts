@@ -6,6 +6,21 @@ export type TableCell = null | number | string | [number, string]
 /** The kind of file a table came from; Excel's macro and template variants read as `xlsx`. */
 export type TableKind = 'xlsx' | 'xlsb' | 'xls' | 'ods' | 'csv'
 
+export type NumberTest = '=' | '!=' | '<' | '<=' | '>' | '>='
+
+export type FilterRule =
+  | { test: 'contains' | 'is'; text: string }
+  | { test: NumberTest; value: number }
+  | { test: 'between'; value: number; to: number }
+  | { test: 'empty' | 'filled' }
+
+export type TableFilter = FilterRule & { column: number }
+
+export interface TableSort {
+  column: number
+  down?: true
+}
+
 export interface TableSheet {
   name: string
   /** The row and column of its first cell, A1 being `[0, 0]`. */
@@ -17,6 +32,8 @@ export interface TableSheet {
   header?: true
   /** Each column's width in pixels. */
   widths?: number[]
+  sort?: TableSort
+  filters?: TableFilter[]
 }
 
 export interface CardTable {
@@ -32,6 +49,7 @@ export const MAX_CELL_CHARS = 1_000
 export const MAX_SHEETS = 32
 export const MAX_SHEET_NAME = 64
 export const MAX_TABLE_BYTES = 1_500_000
+export const MAX_FILTER_TEXT = 200
 const SHEET_ROWS = 1_048_576
 const SHEET_COLUMNS = 16_384
 
@@ -45,6 +63,7 @@ const SAMPLED_ROWS = 200
 const HEADER_LOOK = 20
 
 const KINDS: readonly TableKind[] = ['xlsx', 'xlsb', 'xls', 'ods', 'csv']
+export const NUMBER_TESTS: readonly NumberTest[] = ['=', '!=', '<', '<=', '>', '>=']
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n))
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n)
@@ -90,6 +109,39 @@ function readRows(raw: readonly unknown[], left: { bytes: number }): TableCell[]
   return rows
 }
 
+function readRule(raw: Record<string, unknown>): FilterRule | null {
+  const { test, value, to } = raw
+  if (test === 'contains' || test === 'is') {
+    const text = typeof raw.text === 'string' ? cut(raw.text.trim(), MAX_FILTER_TEXT) : ''
+    return text === '' ? null : { test, text }
+  }
+  if (NUMBER_TESTS.includes(test as NumberTest)) return finite(value) ? { test: test as NumberTest, value } : null
+  if (test === 'between') {
+    return finite(value) && finite(to) ? { test, value: Math.min(value, to), to: Math.max(value, to) } : null
+  }
+  return test === 'empty' || test === 'filled' ? { test } : null
+}
+
+const inColumns = (n: unknown, width: number): n is number => Number.isInteger(n) && (n as number) >= 0 && (n as number) < width
+
+function readSort(raw: unknown, width: number): TableSort | undefined {
+  if (!isRecord(raw) || !inColumns(raw.column, width)) return undefined
+  return raw.down === true ? { column: raw.column, down: true } : { column: raw.column }
+}
+
+/** Filters that can apply to `width` columns, the first for each column. */
+function readFilters(raw: unknown, width: number): TableFilter[] {
+  if (!Array.isArray(raw)) return []
+  const filters: TableFilter[] = []
+  for (const entry of raw.slice(0, MAX_COLUMNS)) {
+    if (!isRecord(entry) || !inColumns(entry.column, width)) continue
+    const { column } = entry
+    const rule = readRule(entry)
+    if (rule && !filters.some((f) => f.column === column)) filters.push({ ...rule, column })
+  }
+  return filters
+}
+
 function readSheet(raw: unknown, left: { bytes: number }): TableSheet | null {
   if (!isRecord(raw) || !Array.isArray(raw.rows)) return null
   const rows = readRows(raw.rows, left)
@@ -109,6 +161,10 @@ function readSheet(raw: unknown, left: { bytes: number }): TableSheet | null {
       .slice(0, widest)
       .map((w: unknown) => (finite(w) ? clamp(Math.round(w), MIN_COLUMN, MAX_COLUMN) : DEFAULT_COLUMN))
   }
+  const sort = readSort(raw.sort, widest)
+  if (sort) sheet.sort = sort
+  const filters = readFilters(raw.filters, widest)
+  if (filters.length > 0) sheet.filters = filters
   return sheet
 }
 

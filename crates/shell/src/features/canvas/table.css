@@ -1,4 +1,4 @@
-/* Table cards: a sheet's cells under its name, with tabs for its other sheets. Sizes match canvasTable.ts. */
+/* Table cards: a sheet's cells under its name, sort and filters, with tabs for its other sheets. Sizes match canvasTable.ts. */
 
 .canvas-card.is-table {
   --table-line: color-mix(in srgb, var(--text-muted) 22%, transparent);
@@ -9,14 +9,12 @@
   inset: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 34px minmax(0, 1fr);
+  grid-template-rows: 34px auto minmax(0, 1fr) auto;
   padding: 0 10px 10px;
-}
-.canvas-table.has-tabs {
-  grid-template-rows: 34px minmax(0, 1fr) 30px;
 }
 
 .canvas-table-head {
+  grid-row: 1;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -41,6 +39,7 @@
 }
 
 .canvas-table-grid {
+  grid-row: 3;
   display: grid;
   grid-template-columns: var(--numbers) minmax(0, 1fr);
   grid-template-rows: 24px minmax(0, 1fr);
@@ -129,6 +128,67 @@
   font-weight: 500;
   text-align: center;
 }
+.canvas-table-columns .canvas-table-cell.is-active {
+  padding-right: 34px;
+}
+.canvas-table-label {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.canvas-table-column-button {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--surface-raised);
+  color: var(--text-muted);
+  opacity: 0;
+  cursor: pointer;
+}
+.canvas-table-columns .canvas-table-cell:hover .canvas-table-column-button,
+.canvas-table-column-button:focus-visible,
+.canvas-table-column-button[aria-expanded='true'],
+.canvas-table-cell.is-active .canvas-table-column-button {
+  opacity: 1;
+}
+.canvas-table-column-button:hover,
+.canvas-table-column-button[aria-expanded='true'],
+.canvas-table-cell.is-active .canvas-table-column-button {
+  color: var(--accent);
+}
+.canvas-table-column-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.canvas-table-column-button svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.canvas-table-column-button svg:empty {
+  display: none;
+}
+.canvas-table-none {
+  position: absolute;
+  top: 0;
+  left: 0;
+  margin: 0;
+  padding: 0 8px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
 .canvas-table-number {
   position: absolute;
   left: 0;
@@ -142,7 +202,73 @@
   font-variant-numeric: tabular-nums;
 }
 
+.canvas-table-chips {
+  grid-row: 2;
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  height: 28px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.canvas-table-chips::-webkit-scrollbar {
+  display: none;
+}
+.canvas-table-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  max-width: 240px;
+  height: 22px;
+  box-sizing: border-box;
+  padding: 0 2px 0 9px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--text-primary);
+  font: 500 11.5px var(--font-sans);
+}
+.canvas-table-chip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.canvas-table-chip button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.canvas-table-chip button:hover {
+  background: var(--overlay);
+  color: var(--text-primary);
+}
+.canvas-table-chip button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.canvas-table-chip svg {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
 .canvas-table-tabs {
+  grid-row: 4;
+  height: 30px;
   display: flex;
   align-items: flex-end;
   gap: 2px;
@@ -180,4 +306,88 @@
 .canvas-table-tab:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
+}
+
+.canvas-table-menu {
+  width: 240px;
+}
+.canvas-table-filter {
+  display: grid;
+  gap: 6px;
+  padding: 4px 6px 6px;
+}
+.canvas-table-filter-label {
+  overflow: hidden;
+  color: var(--text-secondary);
+  font: 500 12px var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.canvas-table-field {
+  box-sizing: border-box;
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  outline: none;
+  background: var(--overlay);
+  color: var(--text-primary);
+  font: 13px var(--font-sans);
+  box-shadow: var(--edge-off);
+  transition:
+    border-color var(--edge-fade),
+    box-shadow var(--edge-fade);
+}
+.canvas-table-field:focus {
+  border-color: var(--accent);
+  box-shadow: var(--edge-on);
+}
+.canvas-table-field[aria-invalid='true'] {
+  border-color: var(--danger);
+  box-shadow: inset 0 0 0 1px var(--danger);
+}
+.canvas-table-select {
+  position: relative;
+  display: block;
+}
+.canvas-table-select select {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 30px;
+  cursor: pointer;
+}
+.canvas-table-select::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid var(--text-muted);
+  border-bottom: 1.5px solid var(--text-muted);
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+}
+.canvas-table-filter-error {
+  margin: 0;
+  color: var(--danger);
+  font: 12px var(--font-sans);
+}
+.canvas-table-filter-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.canvas-menu .canvas-table-filter-actions button {
+  justify-content: center;
+  width: auto;
+  min-width: 64px;
+}
+.canvas-menu .canvas-table-filter-actions .is-primary {
+  background: var(--accent);
+  color: #fff;
+}
+.canvas-menu .canvas-table-filter-actions .is-primary:hover {
+  background: color-mix(in srgb, var(--accent) 85%, #000);
 }

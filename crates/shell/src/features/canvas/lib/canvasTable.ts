@@ -26,6 +26,7 @@ export const MAX_DOC_BYTES = 8 * 1024 * 1024
 export const TABLE_HEAD = 34
 export const TABLE_ROW = 24
 export const TABLE_TABS = 30
+export const TABLE_CHIPS = 28
 const TABLE_PAD = 10
 const TABLE_BORDER = 2
 const DIGIT = 8
@@ -127,21 +128,22 @@ export const widthsOf = (sheet: TableSheet): number[] => {
   return Array.from({ length: widest }, (_, i) => sheet.widths?.[i] ?? DEFAULT_COLUMN)
 }
 
-/** A sheet's grid with every row: its row numbers, columns, header row and border. */
-export function gridSize(sheet: TableSheet): { w: number; h: number } {
+/** A sheet's grid with `body` rows, every row by default: its row numbers, columns, header row and border. */
+export function gridSize(sheet: TableSheet, body = sheet.rows.length - (sheet.header ? 1 : 0)): { w: number; h: number } {
   const columns = widthsOf(sheet).reduce((sum, w) => sum + w, 0)
-  const body = sheet.rows.length - (sheet.header ? 1 : 0)
   return { w: TABLE_BORDER + numbersWidth(sheet) + columns, h: TABLE_BORDER + TABLE_ROW * (1 + body) }
 }
 
 export function tableFit(card: Pick<CanvasCard, 'table'>): { w: number; h: number } {
   const table = card.table
   if (!table) return { w: MIN_TABLE_WIDTH, h: MIN_TABLE_HEIGHT }
-  const grids = table.sheets.map(gridSize)
+  const grids = table.sheets.map((sheet) => gridSize(sheet))
   const grid = { w: Math.max(...grids.map((g) => g.w)), h: Math.max(...grids.map((g) => g.h)) }
   const tabs = table.sheets.length > 1 ? TABLE_TABS : 0
+  const shown = table.sheets[shownSheet(table)]
+  const chips = shown.sort || shown.filters?.length ? TABLE_CHIPS : 0
   const w = 2 * TABLE_PAD + grid.w
-  const h = TABLE_HEAD + Math.min(grid.h, TABLE_BORDER + TABLE_ROW * (1 + SHOWN_ROWS)) + tabs + TABLE_PAD
+  const h = TABLE_HEAD + chips + Math.min(grid.h, TABLE_BORDER + TABLE_ROW * (1 + SHOWN_ROWS)) + tabs + TABLE_PAD
   return {
     w: clamp(w, MIN_TABLE_WIDTH, MAX_TABLE_WIDTH),
     h: clamp(h, MIN_TABLE_HEIGHT, MAX_CARD_HEIGHT),

@@ -1,4 +1,5 @@
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react'
+import { createPortal } from 'react-dom'
 
 import {
   cellText,
@@ -11,10 +12,15 @@ import {
   TABLE_ROW,
   widthsOf,
   type CardTable,
+  type FilterRule,
   type TableCell,
   type TableSheet,
+  type TableSort,
 } from '@/features/canvas/lib/canvasTable'
+import { columnLabel, filterLabel, rowOrder, sortLabel } from '@/features/canvas/lib/tableQuery'
 import { cx } from '@/lib/cx'
+
+import { ColumnMenu } from '@/features/canvas/components/TableColumnMenu'
 
 const OVERSCAN = 6
 const OVERSCAN_COLUMNS = 1
@@ -22,13 +28,14 @@ const OVERSCAN_COLUMNS = 1
 const stop = (e: SyntheticEvent) => e.stopPropagation()
 const count = (n: number) => n.toLocaleString('en-GB')
 
-/** The rows a sheet shows below its header, and how many it had. */
-function rowsLabel(sheet: TableSheet): string {
+/** The rows a sheet shows below its header, and how many it had or, filtered, has. */
+function rowsLabel(sheet: TableSheet, order: readonly number[] | null): string {
   const header = sheet.header ? 1 : 0
   const kept = sheet.rows.length - header
-  const total = sheet.size[0] - header
+  const total = order && sheet.filters?.length ? kept : sheet.size[0] - header
+  const shown = order && sheet.filters?.length ? order.length : kept
   const noun = total === 1 ? 'row' : 'rows'
-  return kept < total ? `${count(kept)} of ${count(total)} ${noun}` : `${count(kept)} ${noun}`
+  return shown < total ? `${count(shown)} of ${count(total)} ${noun}` : `${count(shown)} ${noun}`
 }
 
 /** The first index whose start is past `x`. */
@@ -59,13 +66,12 @@ interface CellProps {
   left: number
   width: number
   end: boolean
-  head?: boolean
 }
 
-function Cell({ cell, column, left, width, end, head }: CellProps) {
+function Cell({ cell, column, left, width, end }: CellProps) {
   return (
     <span
-      role={head ? 'columnheader' : 'gridcell'}
+      role="gridcell"
       aria-colindex={column + 1}
       className={cx('canvas-table-cell', { 'is-number': isNumberCell(cell), 'is-end': end })}
       style={{ left, width }}
@@ -75,14 +81,80 @@ function Cell({ cell, column, left, width, end, head }: CellProps) {
   )
 }
 
+type OpenMenu = (column: number, button: HTMLButtonElement) => void
+
+interface HeadProps extends Omit<CellProps, 'cell'> {
+  sheet: TableSheet
+  filtered: boolean
+  open: boolean
+  onMenu: OpenMenu
+}
+
+/** A column's label or letter, with the button for its sort and filter. */
+function Head({ sheet, column, left, width, end, filtered, open, onMenu }: HeadProps) {
+  const label = sheet.header ? (sheet.rows[0][column] ?? null) : null
+  const sorted = sheet.sort?.column === column ? (sheet.sort.down ? 'descending' : 'ascending') : undefined
+  return (
+    <span
+      role="columnheader"
+      aria-colindex={column + 1}
+      aria-sort={sorted}
+      className={cx('canvas-table-cell', {
+        'is-letter': !sheet.header,
+        'is-number': isNumberCell(label),
+        'is-end': end,
+        'is-active': sorted !== undefined || filtered,
+      })}
+      style={{ left, width }}
+    >
+      <span className="canvas-table-label">{sheet.header ? cellText(label) : columnName(sheet.at[1] + column)}</span>
+      <button
+        type="button"
+        className="canvas-table-column-button"
+        aria-label={`Sort and filter ${columnLabel(sheet, column)}`}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onPointerDown={stop}
+        onDoubleClick={stop}
+        onClick={(e) => onMenu(column, e.currentTarget)}
+      >
+        <svg viewBox="0 0 12 12" aria-hidden>
+          {sorted === 'ascending' && <path d="M6 9.5v-7M3.5 5 6 2.5 8.5 5" />}
+          {sorted === 'descending' && <path d="M6 2.5v7M3.5 7 6 9.5 8.5 7" />}
+          {!sorted && !filtered && <path d="M3 4.5l3 3 3-3" />}
+        </svg>
+        {filtered && (
+          <svg viewBox="0 0 12 12" aria-hidden>
+            <path d="M2 2.5h8L7 6.2v3.3L5 8.5V6.2z" />
+          </svg>
+        )}
+      </button>
+    </span>
+  )
+}
+
+interface SheetGridProps {
+  sheet: TableSheet
+  /** The rows shown, by index in `sheet.rows`; null for all as they are. */
+  order: readonly number[] | null
+  label: string
+  /** The column whose menu is open. */
+  open: number | null
+  onMenu: OpenMenu
+}
+
 /** One sheet's cells, drawing only the rows and columns in view. */
-function SheetGrid({ sheet, label }: { sheet: TableSheet; label: string }) {
+function SheetGrid({ sheet, order, label, open, onMenu }: SheetGridProps) {
   const body = useRef<HTMLDivElement>(null)
   const across = useRef<HTMLDivElement>(null)
   const down = useRef<HTMLDivElement>(null)
   const [view, setView] = useState<View>({ top: 0, left: 0, width: 0, height: 0 })
+  const header = sheet.header ? 1 : 0
+  const rows = order ? order.length : sheet.rows.length - header
+  const none = order !== null && rows === 0
   const widths = useMemo(() => widthsOf(sheet), [sheet])
-  const size = useMemo(() => gridSize(sheet), [sheet])
+  const size = useMemo(() => gridSize(sheet, none ? 1 : rows), [sheet, none, rows])
+  const filtered = useMemo(() => new Set(sheet.filters?.map((f) => f.column)), [sheet])
   const starts = useMemo(() => {
     const out = [0]
     for (const w of widths) out.push(out[out.length - 1] + w)
@@ -108,8 +180,6 @@ function SheetGrid({ sheet, label }: { sheet: TableSheet; label: string }) {
     }
   }, [])
 
-  const header = sheet.header ? 1 : 0
-  const rows = sheet.rows.length - header
   const total = starts[widths.length]
   const firstRow = Math.max(0, Math.floor(view.top / TABLE_ROW) - OVERSCAN)
   const lastRow = Math.min(rows, Math.ceil((view.top + view.height) / TABLE_ROW) + OVERSCAN)
@@ -117,7 +187,6 @@ function SheetGrid({ sheet, label }: { sheet: TableSheet; label: string }) {
   const lastColumn = Math.min(widths.length, after(starts, view.left + view.width) + OVERSCAN_COLUMNS)
   const columns = Array.from({ length: Math.max(0, lastColumn - firstColumn) }, (_, i) => firstColumn + i)
   const shown = Array.from({ length: Math.max(0, lastRow - firstRow) }, (_, i) => firstRow + i)
-  const labels = sheet.rows[0] ?? []
   const endColumn = widths.length - 1
 
   return (
@@ -132,36 +201,35 @@ function SheetGrid({ sheet, label }: { sheet: TableSheet; label: string }) {
       <div className="canvas-table-corner" aria-hidden />
       <div className="canvas-table-columns" role="row" aria-rowindex={1}>
         <div ref={across} className="canvas-table-strip" style={{ width: total, transform: `translateX(${-view.left}px)` }}>
-          {columns.map((c) =>
-            header ? (
-              <Cell key={c} cell={labels[c] ?? null} column={c} left={starts[c]} width={widths[c]} end={c === endColumn} head />
-            ) : (
-              <span
-                key={c}
-                role="columnheader"
-                aria-colindex={c + 1}
-                className={cx('canvas-table-cell is-letter', { 'is-end': c === endColumn })}
-                style={{ left: starts[c], width: widths[c] }}
-              >
-                {columnName(sheet.at[1] + c)}
-              </span>
-            ),
-          )}
+          {columns.map((c) => (
+            <Head
+              key={c}
+              sheet={sheet}
+              column={c}
+              left={starts[c]}
+              width={widths[c]}
+              end={c === endColumn}
+              filtered={filtered.has(c)}
+              open={open === c}
+              onMenu={onMenu}
+            />
+          ))}
         </div>
       </div>
       <div className="canvas-table-numbers" aria-hidden>
         <div ref={down} className="canvas-table-strip" style={{ height: rows * TABLE_ROW, transform: `translateY(${-view.top}px)` }}>
           {shown.map((r) => (
             <span key={r} className={cx('canvas-table-number', { 'is-end': r === rows - 1 })} style={{ top: r * TABLE_ROW }}>
-              {sheet.at[0] + header + r + 1}
+              {sheet.at[0] + (order ? order[r] : header + r) + 1}
             </span>
           ))}
         </div>
       </div>
       <div ref={body} className="canvas-table-body">
         <div className="canvas-table-space" style={{ width: total, height: rows * TABLE_ROW }}>
+          {none && <p className="canvas-table-none">No rows match.</p>}
           {shown.map((r) => {
-            const row = sheet.rows[header + r]
+            const row = sheet.rows[order ? order[r] : header + r]
             return (
               <div
                 key={r}
@@ -182,23 +250,98 @@ function SheetGrid({ sheet, label }: { sheet: TableSheet; label: string }) {
   )
 }
 
+interface ChipProps {
+  text: string
+  clear: string
+  onClear: () => void
+}
+
+function Chip({ text, clear, onClear }: ChipProps) {
+  return (
+    <span className="canvas-table-chip" title={text}>
+      <span className="canvas-table-chip-text">{text}</span>
+      <button type="button" aria-label={clear} onPointerDown={stop} onDoubleClick={stop} onClick={onClear}>
+        <svg viewBox="0 0 12 12" aria-hidden>
+          <path d="M3.5 3.5l5 5M8.5 3.5l-5 5" />
+        </svg>
+      </button>
+    </span>
+  )
+}
+
+interface ChipsProps {
+  sheet: TableSheet
+  onSort: (sort: TableSort | null) => void
+  onFilter: (column: number, rule: FilterRule | null) => void
+}
+
+function Chips({ sheet, onSort, onFilter }: ChipsProps) {
+  const sorted = useMemo(() => sheet.sort && sortLabel(sheet, sheet.sort), [sheet])
+  const filters = useMemo(
+    () => sheet.filters?.map((f) => ({ column: f.column, text: filterLabel(sheet, f), name: columnLabel(sheet, f.column) })) ?? [],
+    [sheet],
+  )
+  if (!sorted && filters.length === 0) return null
+  return (
+    <div className="canvas-table-chips" role="group" aria-label="Sort and filters">
+      {sorted && <Chip text={sorted} clear="Clear the sort" onClear={() => onSort(null)} />}
+      {filters.map((f) => (
+        <Chip key={f.column} text={f.text} clear={`Clear the filter on ${f.name}`} onClear={() => onFilter(f.column, null)} />
+      ))}
+    </div>
+  )
+}
+
+interface MenuAt {
+  sheet: number
+  column: number
+  button: HTMLButtonElement
+}
+
 interface TableViewProps {
   name: string
   table: CardTable
   onSheet: (at: number) => void
+  onSort: (at: number, sort: TableSort | null) => void
+  onFilter: (at: number, column: number, rule: FilterRule | null) => void
 }
 
-/** A table card's face: its name, the shown sheet's cells, and tabs for its other sheets. */
-export function TableView({ name, table, onSheet }: TableViewProps) {
+/** A table card's face: its name, the shown sheet's sort and filters and cells, and tabs for its other sheets. */
+export function TableView({ name, table, onSheet, onSort, onFilter }: TableViewProps) {
   const at = shownSheet(table)
   const sheet = table.sheets[at]
+  const order = useMemo(() => rowOrder(sheet), [sheet])
+  const [menu, setMenu] = useState<MenuAt | null>(null)
+  if (menu && menu.sheet !== at) setMenu(null)
+  const open = menu?.sheet === at ? menu : null
+  const onMenu = useCallback<OpenMenu>(
+    (column, button) => setMenu((was) => (was?.sheet === at && was.column === column ? null : { sheet: at, column, button })),
+    [at],
+  )
+  const close = useCallback(
+    (refocus: boolean) => {
+      if (refocus && open?.button.isConnected) open.button.focus()
+      setMenu(null)
+    },
+    [open],
+  )
+  const sortShown = useCallback((sort: TableSort | null) => onSort(at, sort), [onSort, at])
+  const filterShown = useCallback((column: number, rule: FilterRule | null) => onFilter(at, column, rule), [onFilter, at])
   return (
-    <div className={cx('canvas-table', { 'has-tabs': table.sheets.length > 1 })}>
+    <div className="canvas-table">
       <div className="canvas-table-head">
         <span className="canvas-table-name">{name}</span>
-        <span className="canvas-table-count">{rowsLabel(sheet)}</span>
+        <span className="canvas-table-count">{rowsLabel(sheet, order)}</span>
       </div>
-      <SheetGrid key={at} sheet={sheet} label={table.sheets.length > 1 ? `${name}, ${sheetName(sheet, at)}` : name} />
+      <Chips sheet={sheet} onSort={sortShown} onFilter={filterShown} />
+      <SheetGrid
+        key={at}
+        sheet={sheet}
+        order={order}
+        label={table.sheets.length > 1 ? `${name}, ${sheetName(sheet, at)}` : name}
+        open={open?.column ?? null}
+        onMenu={onMenu}
+      />
       {table.sheets.length > 1 && (
         <div className="canvas-table-tabs" role="group" aria-label="Sheets">
           {table.sheets.map((s, i) => (
@@ -216,6 +359,19 @@ export function TableView({ name, table, onSheet }: TableViewProps) {
           ))}
         </div>
       )}
+      {open &&
+        createPortal(
+          <ColumnMenu
+            key={open.column}
+            sheet={sheet}
+            column={open.column}
+            anchor={open.button}
+            onSort={sortShown}
+            onFilter={(rule) => filterShown(open.column, rule)}
+            onClose={close}
+          />,
+          document.body,
+        )}
     </div>
   )
 }
