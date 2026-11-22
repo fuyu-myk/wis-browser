@@ -407,8 +407,8 @@ fn append_user_text(wire: &mut Vec<serde_json::Value>, text: &str) {
 /// Build the JSON request body for `provider`. `stream` is always set; the
 /// system prompt (the first `System` message, if any) is placed where each
 /// provider expects it. Extra `System` messages after the first are folded
-/// in as-is (OpenAI) or dropped (Anthropic, which allows only a top-level
-/// system field).
+/// in as-is (OpenAI) or ride the latest user turn as text (Anthropic, which
+/// allows only a top-level system field).
 pub fn chat_body(provider: AiProvider, req: &ChatRequest) -> serde_json::Value {
     let system = req
         .messages
@@ -418,14 +418,20 @@ pub fn chat_body(provider: AiProvider, req: &ChatRequest) -> serde_json::Value {
 
     match provider {
         AiProvider::Anthropic => {
+            let closed = req.tools_closed || req.thinking == ThinkingMode::Disabled;
             let mut body = serde_json::json!({
                 "model": req.model,
                 "max_tokens": req.max_tokens,
                 "stream": true,
                 "messages": anthropic_messages(&req.messages),
             });
-            if let Some(system) = system {
-                body["system"] = serde_json::Value::String(system);
+            if !closed {
+                body["cache_control"] = serde_json::json!({ "type": "ephemeral" });
+            }
+            if let Some(system) = system.filter(|s| !s.trim().is_empty()) {
+                body["system"] = serde_json::json!([
+                    { "type": "text", "text": system, "cache_control": { "type": "ephemeral" } }
+                ]);
             }
             match req.thinking {
                 ThinkingMode::ProviderDefault => {}
@@ -443,7 +449,7 @@ pub fn chat_body(provider: AiProvider, req: &ChatRequest) -> serde_json::Value {
             let tools = declared_tools(req);
             if !tools.is_empty() {
                 body["tools"] = tools.into_iter().map(anthropic_tool).collect();
-                if req.tools_closed || req.thinking == ThinkingMode::Disabled {
+                if closed {
                     body["tool_choice"] = serde_json::json!({ "type": "none" });
                 }
             }
@@ -1090,7 +1096,7 @@ data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}
             system("Answer now."),
         ]);
         let body = chat_body(AiProvider::Anthropic, &req);
-        assert_eq!(body["system"], "prompt");
+        assert_eq!(body["system"][0]["text"], "prompt");
         let wire = body["messages"].as_array().unwrap();
         assert_eq!(wire.len(), 3);
         assert_eq!(
@@ -1737,7 +1743,18 @@ data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"tex
             ],
         };
         let body = chat_body(AiProvider::Anthropic, &req);
-        assert_eq!(body["system"], "be brief");
+        assert_eq!(
+            body["system"],
+            serde_json::json!([
+                {"type": "text", "text": "be brief", "cache_control": {"type": "ephemeral"}}
+            ]),
+            "tools and the system prompt are cached across conversations"
+        );
+        assert_eq!(
+            body["cache_control"],
+            serde_json::json!({"type": "ephemeral"}),
+            "the conversation so far is cached for the next round"
+        );
         assert_eq!(body["stream"], true);
         assert_eq!(body["max_tokens"], 1024);
         let messages = body["messages"].as_array().unwrap();
@@ -1910,6 +1927,73 @@ data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"tex
     }
 
     #[test]
+    fn anthropic_body_without_a_system_prompt_still_caches_the_conversation() {
+        let body = chat_body(
+            AiProvider::Anthropic,
+            &anthropic_req(vec![ChatMessage::user("hi")]),
+        );
+        assert!(body.get("system").is_none());
+        assert_eq!(
+            body["cache_control"],
+            serde_json::json!({"type": "ephemeral"})
+        );
+    }
+
+    #[test]
+    fn a_closing_round_caches_only_the_tools_and_system_prompt() {
+        let system = ChatMessage {
+            role: Role::System,
+            ..ChatMessage::user("prompt")
+        };
+        let mut req = anthropic_req(vec![system, ChatMessage::user("hi")]);
+        req.tools_closed = true;
+        let body = chat_body(AiProvider::Anthropic, &req);
+        assert!(
+            body.get("cache_control").is_none(),
+            "no round follows to read the conversation"
+        );
+        assert_eq!(
+            body["system"][0]["cache_control"],
+            serde_json::json!({"type": "ephemeral"})
+        );
+    }
+
+    #[test]
+    fn an_empty_system_prompt_is_left_out() {
+        let system = ChatMessage {
+            role: Role::System,
+            ..ChatMessage::user(" ")
+        };
+        let body = chat_body(
+            AiProvider::Anthropic,
+            &anthropic_req(vec![system, ChatMessage::user("hi")]),
+        );
+        assert!(body.get("system").is_none());
+    }
+
+    #[test]
+    fn a_tool_round_uses_two_of_the_four_cache_points() {
+        let system = ChatMessage {
+            role: Role::System,
+            ..ChatMessage::user("prompt")
+        };
+        let req = anthropic_req(vec![
+            system,
+            ChatMessage::user("what tabs"),
+            assistant_calls(
+                vec![call("toolu_1", "list_tabs", "{}")],
+                vec![
+                    serde_json::json!({"type": "thinking", "thinking": "t", "signature": "s"}),
+                    serde_json::json!({"type": "tool_use", "id": "toolu_1", "name": "list_tabs", "input": {}}),
+                ],
+            ),
+            tool_result("toolu_1", "No open tabs."),
+        ]);
+        let body = chat_body(AiProvider::Anthropic, &req).to_string();
+        assert_eq!(body.matches("cache_control").count(), 2);
+    }
+
+    #[test]
     fn openai_body_keeps_system_as_leading_message() {
         let req = ChatRequest {
             model: "gpt-x".into(),
@@ -1934,6 +2018,7 @@ data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"tex
         };
         let body = chat_body(AiProvider::OpenAiCompatible, &req);
         assert!(body.get("system").is_none());
+        assert!(!body.to_string().contains("cache_control"));
         let messages = body["messages"].as_array().unwrap();
         assert_eq!(messages.len(), 2);
         assert_eq!(messages[0]["role"], "system");
