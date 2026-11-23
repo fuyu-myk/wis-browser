@@ -6683,6 +6683,13 @@ body.motion-off .kb-wpanel-backdrop { animation-duration: 0s !important; }
 .kb-side.kb-rail:not(.is-expanded) .kb-ws-picker-arrow,
 .kb-side.kb-rail:not(.is-expanded) .kb-ws-picker-add,
 .kb-side.kb-rail:not(.is-expanded) .kb-ws-item:not(.is-active) { display: none; }
+.kb-window.collapsible .kb-side .kb-ws-picker-row,
+.kb-side.kb-rail .kb-ws-picker-row { flex: none; width: 32px; align-self: flex-start; }
+.kb-window.collapsible .kb-side.is-expanded .kb-ws-picker-row,
+.kb-window.focus-mode .kb-side .kb-ws-picker-row,
+.kb-side.kb-rail.is-expanded .kb-ws-picker-row { width: calc(var(--sb-w) - 20px); }
+.kb-window.collapsible.layout-sidebar-right .kb-side .kb-ws-picker-row,
+.kb-side.kb-rail.is-right .kb-ws-picker-row { align-self: flex-end; }
 
 .kb-ws-addmenu { padding: 4px; gap: 2px; }
 .kb-ws-addmenu [role="menuitem"] {
