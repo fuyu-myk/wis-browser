@@ -30,6 +30,7 @@ const PANE_FOCUS_EVENT = 'wis-pane-focus'
 
 export function useIslandMenu(): {
   openIslandMenu: (e: ReactMouseEvent, target: IslandMenuTarget) => void
+  open: boolean
 } {
   const ensuredRef = useRef(false)
   const pendingRef = useRef<IslandMenuTarget | null>(null)
@@ -122,5 +123,5 @@ export function useIslandMenu(): {
     setOpen(true)
   }
 
-  return { openIslandMenu }
+  return { openIslandMenu, open }
 }

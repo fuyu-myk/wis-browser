@@ -1453,10 +1453,11 @@ body[data-platform="linux"].glass-chrome .kb-window {
 }
 
 .kb-window.focus-mode .kb-side:not(.is-expanded) {
-  width: 0;
-  padding-inline: 0;
+  width: 10px;
   overflow: clip;
 }
+.kb-window.focus-mode.layout-sidebar-left  .kb-side:not(.is-expanded) { padding-right: 0; }
+.kb-window.focus-mode.layout-sidebar-right .kb-side:not(.is-expanded) { padding-left: 0; }
 .kb-window.focus-mode.layout-sidebar-left  .kb-main { padding-left: 10px; }
 .kb-window.focus-mode.layout-sidebar-right .kb-main { padding-right: 8px; }
 
@@ -2883,6 +2884,7 @@ body.is-tab-dragging .kb-loose { min-height: 30px; border-radius: var(--radius-m
   max-width: none;
   margin: 0;
   overflow: hidden;
+  overflow: clip;
 }
 /* The strip itself never scrolls: pinned circles keep their slots, and
    folders + loose tabs scroll together inside .h-strip-run. */
@@ -3005,6 +3007,24 @@ body.is-tab-dragging .kb-loose { min-height: 30px; border-radius: var(--radius-m
 
 .kb-window:not(.glass-chrome) .kb-side.kb-rail { background: transparent; }
 .glass-chrome .kb-side.kb-rail { background: transparent; }
+
+.kb-window.layout-top-tabs.focus-mode .kb-side.kb-rail:not(.is-expanded) { display: none; }
+.kb-window.layout-top-tabs.focus-mode .kb-main,
+.kb-window.layout-top-tabs.focus-mode .kb-topbar { padding-left: 10px; padding-right: 10px; }
+.kb-window.layout-top-tabs.focus-mode .kb-topbar-row.primary { padding-left: 70px; }
+.kb-window.layout-top-tabs.focus-mode .kb-topbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 0fr;
+  row-gap: 0;
+  transition:
+    grid-template-rows var(--dur-slow) var(--ease-standard),
+    row-gap var(--dur-slow) var(--ease-standard),
+    padding var(--dur-slow) var(--ease-standard);
+}
+.kb-window.layout-top-tabs.focus-mode .kb-topbar.is-revealed { grid-template-rows: auto 1fr; row-gap: 6px; }
+.kb-window.layout-top-tabs.focus-mode .kb-topbar-row.tabs { min-height: 0; }
+.kb-window.layout-top-tabs.focus-mode .kb-topbar:not(.is-revealed) .kb-topbar-row.tabs { overflow: clip; }
 
 /* ─── main content viewport ───────────────────────────────────── */
 .kb-main {
@@ -6671,14 +6691,14 @@ body.motion-off .kb-wpanel-backdrop { animation-duration: 0s !important; }
   flex-shrink: 0;
 }
 
-.kb-window.collapsible .kb-side:not(.is-expanded) .kb-ws-picker-row,
+.kb-window.collapsible:not(.focus-mode) .kb-side:not(.is-expanded) .kb-ws-picker-row,
 .kb-side.kb-rail:not(.is-expanded) .kb-ws-picker-row { justify-content: center; padding: 0; }
-.kb-window.collapsible .kb-side:not(.is-expanded) .kb-ws-picker,
+.kb-window.collapsible:not(.focus-mode) .kb-side:not(.is-expanded) .kb-ws-picker,
 .kb-side.kb-rail:not(.is-expanded) .kb-ws-picker { flex: none; }
-.kb-window.collapsible .kb-side:not(.is-expanded) .kb-ws-picker-edit,
-.kb-window.collapsible .kb-side:not(.is-expanded) .kb-ws-picker-arrow,
-.kb-window.collapsible .kb-side:not(.is-expanded) .kb-ws-picker-add,
-.kb-window.collapsible .kb-side:not(.is-expanded) .kb-ws-item:not(.is-active),
+.kb-window.collapsible:not(.focus-mode) .kb-side:not(.is-expanded) .kb-ws-picker-edit,
+.kb-window.collapsible:not(.focus-mode) .kb-side:not(.is-expanded) .kb-ws-picker-arrow,
+.kb-window.collapsible:not(.focus-mode) .kb-side:not(.is-expanded) .kb-ws-picker-add,
+.kb-window.collapsible:not(.focus-mode) .kb-side:not(.is-expanded) .kb-ws-item:not(.is-active),
 .kb-side.kb-rail:not(.is-expanded) .kb-ws-picker-edit,
 .kb-side.kb-rail:not(.is-expanded) .kb-ws-picker-arrow,
 .kb-side.kb-rail:not(.is-expanded) .kb-ws-picker-add,

@@ -96,7 +96,11 @@ export function LayoutSection({ settings, onUpdate }: LayoutSectionProps) {
           <div className="row">
             <div className="l">
               <span>Focus mode</span>
-              <span>Hide the tabs, leaving the address bar; point at the window's edge to expand</span>
+              <span>
+                {settings.layout === 'top_tabs'
+                  ? "Hide the tabs and rail, leaving the address bar; rest on the bar's empty space to expand"
+                  : "Hide the tabs, leaving the address bar; point at the window's edge to expand"}
+              </span>
             </div>
             <Switch
               checked={settings.focus_mode}

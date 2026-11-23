@@ -139,7 +139,7 @@ export function Window({ state, settings }: WindowProps) {
     <div
       className={cx('kb-window', layoutClass, railClass, {
         collapsible,
-        'focus-mode': isSidebar && mode === 'hidden',
+        'focus-mode': mode === 'hidden',
         'glass-on': glassOn,
         'has-window-top-url': showWindowTopUrl,
         'has-window-top': isSidebar,

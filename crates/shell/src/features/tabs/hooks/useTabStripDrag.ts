@@ -42,6 +42,7 @@ interface TabStripDragArgs {
   pinnedTabs: Tab[]
   pinnedSet: Set<TabId>
   folderGroups: FolderGroup[]
+  onMenuOpenChange?: (open: boolean) => void
 }
 
 interface TabStripDrag {
@@ -99,6 +100,7 @@ export function useTabStripDrag(d: TabStripDragArgs): TabStripDrag {
   const { startTabDrag, draggedRef, openSplitMenu } = useTabSplit({
     workspaceId: d.workspaceId,
     activeTabId: d.activeTabId,
+    onMenuOpenChange: d.onMenuOpenChange,
   })
 
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null)

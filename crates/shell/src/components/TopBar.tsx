@@ -1,10 +1,13 @@
+import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { commands } from '@/bindings/commands'
 import type { BrowserState, Tab } from '@/bindings/types'
 import { FOLDER_ACCENTS } from '@/lib/accents'
+import { cx } from '@/lib/cx'
 import { FolderPlusIcon, PlusIcon } from '@/lib/icons'
 import { BROWSER_STATE_KEY } from '@/hooks/useBrowserState'
+import { useStripReveal } from '@/hooks/useStripReveal'
 
 import { HorizontalTabs } from '@/features/tabs/components/HorizontalTabs'
 import { NavRow } from '@/components/NavRow'
@@ -24,6 +27,7 @@ interface TopBarProps {
  *   row 1: traffic-light reserve | nav circles | URL pill | +
  *   row 2: centered compact tab strip (Safari-style: proportional,
  *           shrink, then horizontal-scroll)
+ * In focus mode row 2 folds away until revealed.
  */
 export function TopBar({ state }: TopBarProps) {
   const qc = useQueryClient()
@@ -35,6 +39,8 @@ export function TopBar({ state }: TopBarProps) {
         .filter((t): t is Tab => t !== undefined)
     : []
   const activeTab = tabs.find((t) => t.id === activeWorkspace?.active_tab_id) ?? null
+  const [menuOpen, setMenuOpen] = useState(false)
+  const reveal = useStripReveal(state.settings.focus_mode, menuOpen)
 
   const createTab = useMutation({
     // The explicit "+ New tab" button always makes a loose, top-level tab; only
@@ -62,8 +68,14 @@ export function TopBar({ state }: TopBarProps) {
   })
 
   return (
-    <div className="kb-topbar" role="group" aria-label="Toolbar">
-      <div className="kb-topbar-row primary" data-tauri-drag-region>
+    <div
+      ref={reveal.barRef}
+      className={cx('kb-topbar', { 'is-revealed': reveal.shown })}
+      role="group"
+      aria-label="Toolbar"
+      {...reveal.barHandlers}
+    >
+      <div className="kb-topbar-row primary" data-tauri-drag-region {...reveal.rowHandlers}>
         <NavRow activeTab={activeTab} circular />
         <div className="kb-urlpill-wrap">
           <FloatingUrlBar
@@ -93,7 +105,7 @@ export function TopBar({ state }: TopBarProps) {
         </button>
         <WindowControls />
       </div>
-      <div className="kb-topbar-row tabs">
+      <div ref={reveal.stripRef} className="kb-topbar-row tabs" {...reveal.stripHandlers}>
         <HorizontalTabs
           workspaceId={activeWorkspace?.id ?? ('' as never)}
           tabs={tabs}
@@ -108,6 +120,7 @@ export function TopBar({ state }: TopBarProps) {
           compact
           maxExpandedFolders={state.settings.top_tabs_max_expanded_folders}
           paneTree={activeWorkspace?.pane_tree ?? null}
+          onMenuOpenChange={setMenuOpen}
         />
       </div>
     </div>

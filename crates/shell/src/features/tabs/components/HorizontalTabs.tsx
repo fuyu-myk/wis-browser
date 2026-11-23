@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -106,6 +107,8 @@ interface HorizontalTabsProps {
    * the tab-order neighbour).
    */
   paneTree?: PaneNode | null
+  /** Whether a tab or island menu or an island rename is open. */
+  onMenuOpenChange?: (open: boolean) => void
 }
 
 /**
@@ -128,6 +131,7 @@ export function HorizontalTabs({
   compact = false,
   maxExpandedFolders = 0,
   paneTree = null,
+  onMenuOpenChange,
 }: HorizontalTabsProps) {
   const qc = useQueryClient()
   const invalidate = () => qc.invalidateQueries({ queryKey: BROWSER_STATE_KEY })
@@ -150,7 +154,8 @@ export function HorizontalTabs({
       commands.renameTabFolder(workspaceId, a.folderId, a.name),
     onSuccess: invalidate,
   })
-  const { openIslandMenu } = useIslandMenu()
+  const { openIslandMenu, open: islandMenuOpen } = useIslandMenu()
+  const [tabMenuOpen, setTabMenuOpen] = useState(false)
 
   const discardedTabs = useDiscardedTabs()
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -262,10 +267,15 @@ export function HorizontalTabs({
     pinnedTabs,
     pinnedSet,
     folderGroups,
+    onMenuOpenChange: setTabMenuOpen,
   })
   useLayoutEffect(() => {
     runPendingGlide(stripRef.current, pendingGlideRef)
   })
+  const menuOpen = tabMenuOpen || islandMenuOpen || renamingId !== null
+  useEffect(() => {
+    onMenuOpenChange?.(menuOpen)
+  }, [menuOpen, onMenuOpenChange])
   const { closingIslandId, openingIslandId, openingArmed, expandIsland, collapseIsland } =
     useIslandAccordion({ workspaceId, folderGroups, maxExpandedFolders, folderReorderRef })
 
