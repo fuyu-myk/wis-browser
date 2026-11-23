@@ -220,6 +220,13 @@ describe('actions', () => {
     assert.deepEqual(row.titleMatches, [0, 1, 2, 3, 4, 5, 6])
   })
 
+  test('focus mode toggles from the palette on Cmd+Shift+S', () => {
+    const [row] = makeActionsSource({ keymap: DEFAULT_KEYMAP, onDispatch: recorder() })('focus mode')
+    assert.equal(row.id, 'action:toggle_focus_mode')
+    assert.equal(row.title, 'Toggle focus mode')
+    assert.equal(row.accessory, 'Cmd+Shift+S')
+  })
+
   test('an unbound action shows a dash', () => {
     const [row] = makeActionsSource({ keymap: {}, onDispatch: recorder() })('new tab')
     assert.equal(row.accessory, '—')
@@ -390,6 +397,7 @@ describe('settings toggles', () => {
   const settings = {
     glass_enabled: true,
     sidebar_collapsible: false,
+    focus_mode: false,
     url_bar_focus_glow: true,
     filter_list_auto_update: false,
   }
@@ -401,6 +409,7 @@ describe('settings toggles', () => {
       {
         'settings:glass_enabled': 'On',
         'settings:sidebar_collapsible': 'Off',
+        'settings:focus_mode': 'Off',
         'settings:url_bar_focus_glow': 'On',
         'settings:filter_list_auto_update': 'Off',
       },
@@ -412,12 +421,17 @@ describe('settings toggles', () => {
     const source = makeSettingsTogglesSource({ settings, onChange })
     await source('liquid glass')[0].activate()
     await source('collapsible')[0].activate()
-    assert.deepEqual(onChange.calls, [[{ glass_enabled: false }], [{ sidebar_collapsible: true }]])
+    await source('focus mode')[0].activate()
+    assert.deepEqual(onChange.calls, [
+      [{ glass_enabled: false }],
+      [{ sidebar_collapsible: true }],
+      [{ focus_mode: true }],
+    ])
   })
 
   test('the verb "toggle" finds every toggle without marking the label', () => {
     const rows = makeSettingsTogglesSource({ settings, onChange: recorder() })('toggle')
-    assert.equal(rows.length, 4)
+    assert.equal(rows.length, 5)
     const glass = rows.find((it) => it.id === 'settings:glass_enabled')
     assert.equal(glass.titleMatches, undefined)
   })

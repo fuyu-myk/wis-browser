@@ -182,6 +182,7 @@ export type KeyAction =
   | 'copy_url'
   | 'print'
   | 'toggle_sidebar'
+  | 'toggle_focus_mode'
   | 'element_picker'
   | 'pop_out_video'
   | 'inspect'
@@ -718,6 +719,8 @@ export interface UserSettings {
   accent: AccentColor
   glass_enabled: boolean
   sidebar_collapsible: boolean
+  /** Hides the tabs and the sidebar or rail, leaving the top row. */
+  focus_mode: boolean
   compact: boolean
   default_privacy_mode: PrivacyMode
   doh_resolver: string | null
@@ -840,6 +843,7 @@ export interface UserSettingsPatch {
   accent?: AccentColor
   glass_enabled?: boolean
   sidebar_collapsible?: boolean
+  focus_mode?: boolean
   compact?: boolean
   default_privacy_mode?: PrivacyMode
   doh_resolver?: string

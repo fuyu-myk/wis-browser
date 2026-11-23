@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query'
 
 import type { BrowserState, Tab, TabId, UserSettings } from '@/bindings/types'
 import { cx } from '@/lib/cx'
+import { sidebarMode } from '@/lib/sidebarMode'
 import { showToast } from '@/lib/toast'
 import { HISTORY_URL, SETTINGS_URL, USAGE_URL } from '@/lib/url'
 import { BROWSER_STATE_KEY } from '@/hooks/useBrowserState'
@@ -77,7 +78,8 @@ export function Window({ state, settings }: WindowProps) {
 
   const layoutClass = `layout-${settings.layout.replace('_', '-')}`
   const isSidebar = settings.layout !== 'top_tabs'
-  const collapsible = isSidebar && settings.sidebar_collapsible
+  const mode = sidebarMode(settings)
+  const collapsible = isSidebar && mode !== 'fixed'
   const glassOn = settings.glass_enabled
   const showWindowTopUrl = isSidebar
   const railSide = settings.top_tabs_rail_side
@@ -137,6 +139,7 @@ export function Window({ state, settings }: WindowProps) {
     <div
       className={cx('kb-window', layoutClass, railClass, {
         collapsible,
+        'focus-mode': isSidebar && mode === 'hidden',
         'glass-on': glassOn,
         'has-window-top-url': showWindowTopUrl,
         'has-window-top': isSidebar,

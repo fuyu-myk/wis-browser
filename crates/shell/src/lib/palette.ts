@@ -165,6 +165,7 @@ const DEFAULT_KEYMAP_MAC: Partial<Record<KeyAction, string>> = {
   copy_url: 'Cmd+Shift+C',
   print: 'Cmd+P',
   toggle_sidebar: 'Cmd+S',
+  toggle_focus_mode: 'Cmd+Shift+S',
   element_picker: 'Cmd+Shift+X',
   pop_out_video: 'Cmd+Shift+O',
   inspect: 'Alt+Cmd+I',
@@ -242,6 +243,7 @@ const ACTION_LABELS: Record<KeyAction, string> = {
   copy_url: 'Copy current URL',
   print: 'Print page',
   toggle_sidebar: 'Toggle floating sidebar',
+  toggle_focus_mode: 'Toggle focus mode',
   element_picker: 'Hide element (picker)',
   pop_out_video: 'Pop out video',
   inspect: 'Inspect',
@@ -599,6 +601,7 @@ interface ToggleSpec {
   key:
     | 'glass_enabled'
     | 'sidebar_collapsible'
+    | 'focus_mode'
     | 'url_bar_focus_glow'
     | 'filter_list_auto_update'
   label: string
@@ -607,6 +610,7 @@ interface ToggleSpec {
 const SETTINGS_TOGGLES: ToggleSpec[] = [
   { key: 'glass_enabled', label: 'Liquid glass' },
   { key: 'sidebar_collapsible', label: 'Collapsible sidebar' },
+  { key: 'focus_mode', label: 'Focus mode' },
   { key: 'url_bar_focus_glow', label: 'URL bar focus glow' },
   { key: 'filter_list_auto_update', label: 'Auto-update filter lists' },
 ]

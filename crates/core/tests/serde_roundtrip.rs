@@ -103,6 +103,7 @@ fn settings_patch_round_trips_when_all_fields_set() {
         accent: Some(wis_core::AccentColor::Mint),
         glass_enabled: Some(true),
         sidebar_collapsible: Some(false),
+        focus_mode: Some(true),
         compact: Some(true),
         default_privacy_mode: Some(PrivacyMode::Strict),
         doh_resolver: Some("https://dns.example/dns-query".into()),

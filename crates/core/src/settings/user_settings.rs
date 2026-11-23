@@ -40,6 +40,9 @@ pub struct UserSettings {
     pub accent: AccentColor,
     pub glass_enabled: bool,
     pub sidebar_collapsible: bool,
+    /// Hides the tabs and the sidebar or rail, leaving the top row.
+    #[serde(default)]
+    pub focus_mode: bool,
     pub compact: bool,
     pub default_privacy_mode: PrivacyMode,
     pub doh_resolver: Option<String>,
@@ -490,6 +493,7 @@ impl Default for UserSettings {
             accent: AccentColor::Primary,
             glass_enabled: true,
             sidebar_collapsible: true,
+            focus_mode: false,
             compact: false,
             default_privacy_mode: PrivacyMode::Balanced,
             doh_resolver: Some(DEFAULT_DOH_RESOLVER.to_string()),
@@ -575,6 +579,8 @@ pub struct UserSettingsPatch {
     pub glass_enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_collapsible: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus_mode: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compact: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -737,6 +743,7 @@ impl UserSettings {
             sidebar_collapsible: patch
                 .sidebar_collapsible
                 .unwrap_or(self.sidebar_collapsible),
+            focus_mode: patch.focus_mode.unwrap_or(self.focus_mode),
             compact: patch.compact.unwrap_or(self.compact),
             default_privacy_mode: patch
                 .default_privacy_mode
@@ -923,6 +930,26 @@ mod tests {
             ..Default::default()
         });
         assert!(!off.extension_store_search);
+    }
+
+    #[test]
+    fn focus_mode_is_off_until_switched_on() {
+        let mut older = serde_json::to_value(UserSettings::default()).unwrap();
+        older.as_object_mut().unwrap().remove("focus_mode");
+        let read: UserSettings = serde_json::from_value(older).unwrap();
+        assert!(!read.focus_mode);
+
+        let on = read.with_patch(UserSettingsPatch {
+            focus_mode: Some(true),
+            ..Default::default()
+        });
+        assert!(on.focus_mode);
+        assert!(on.with_patch(UserSettingsPatch::default()).focus_mode);
+        let off = on.with_patch(UserSettingsPatch {
+            focus_mode: Some(false),
+            ..Default::default()
+        });
+        assert!(!off.focus_mode);
     }
 
     #[test]

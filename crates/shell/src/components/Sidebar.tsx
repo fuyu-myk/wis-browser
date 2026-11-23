@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type MouseEvent } from 'react'
+import { useEffect, useRef, useState, type FocusEvent, type MouseEvent } from 'react'
 
 import type { BrowserState, Tab, UserSettings } from '@/bindings/types'
 import { cx } from '@/lib/cx'
+import { sidebarMode } from '@/lib/sidebarMode'
 import { AssistantIcon, CanvasIcon, HistoryIcon, SettingsIcon, UsageIcon } from '@/lib/icons'
 
 import { BookmarksButton } from '@/features/bookmarks/components/BookmarksButton'
@@ -33,7 +34,8 @@ interface SidebarProps {
 }
 
 // Expands on edge hover, empty-area click, or URL bar activation when
-// `sidebar_collapsible` is on.
+// `sidebar_collapsible` is on. In focus mode it takes no room until revealed,
+// which keyboard focus entering it also does.
 export function Sidebar({
   state,
   settings,
@@ -56,7 +58,8 @@ export function Sidebar({
     : []
   const activeTab = tabs.find((t) => t.id === activeWorkspace?.active_tab_id) ?? null
 
-  const collapsible = settings.sidebar_collapsible
+  const mode = sidebarMode(settings)
+  const collapsible = mode !== 'fixed'
 
   const asideRef = useRef<HTMLElement>(null)
 
@@ -72,10 +75,21 @@ export function Sidebar({
     if (keepOpen) setExpanded(true)
   }, [keepOpen, setExpanded])
 
+  useEffect(() => {
+    setExpanded(false)
+  }, [mode, setExpanded])
+
   // Broadcast collapse so open folder edit popovers discard and close.
   useEffect(() => {
     if (!expanded) window.dispatchEvent(new CustomEvent('wis-sidebar-collapsed'))
   }, [expanded])
+
+  useEffect(() => {
+    const active = document.activeElement
+    if (mode === 'hidden' && !expanded && active instanceof HTMLElement && asideRef.current?.contains(active)) {
+      active.blur()
+    }
+  }, [mode, expanded])
 
   const sidebarSide: 'left' | 'right' =
     settings.layout === 'sidebar_right' ? 'right' : 'left'
@@ -131,6 +145,12 @@ export function Sidebar({
     }
   }, [collapsible, expanded, setExpanded])
 
+  const handleAsideBlur = (e: FocusEvent<HTMLElement>) => {
+    const next = e.relatedTarget
+    if (mode !== 'hidden' || keepOpenRef.current || !next) return
+    if (!e.currentTarget.contains(next)) setExpanded(false)
+  }
+
   const handleAsideClick = (e: MouseEvent<HTMLElement>) => {
     if (!collapsible || expanded) return
     if (e.target === e.currentTarget) {
@@ -145,6 +165,8 @@ export function Sidebar({
       className={cx('kb-side', { 'is-expanded': expanded })}
       onMouseLeave={() => collapsible && !keepOpen && setExpanded(false)}
       onClick={handleAsideClick}
+      onFocus={() => mode === 'hidden' && setExpanded(true)}
+      onBlur={handleAsideBlur}
     >
       {collapsible && (
         <div

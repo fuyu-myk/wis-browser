@@ -270,6 +270,12 @@ fn build_menu(
         .item(&action_item(
             app,
             keymap,
+            KeyAction::ToggleFocusMode,
+            "Toggle Focus Mode",
+        )?)
+        .item(&action_item(
+            app,
+            keymap,
             KeyAction::ElementPicker,
             "Hide Element…",
         )?)

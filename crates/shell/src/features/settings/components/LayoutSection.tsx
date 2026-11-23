@@ -93,6 +93,17 @@ export function LayoutSection({ settings, onUpdate }: LayoutSectionProps) {
               label="Collapsible sidebar"
             />
           </div>
+          <div className="row">
+            <div className="l">
+              <span>Focus mode</span>
+              <span>Hide the tabs, leaving the address bar; point at the window's edge to expand</span>
+            </div>
+            <Switch
+              checked={settings.focus_mode}
+              onChange={(focus_mode) => onUpdate({ focus_mode })}
+              label="Focus mode"
+            />
+          </div>
         </SettingsGroup>
         <SettingsGroup caption="Video">
           <div className="row">

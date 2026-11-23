@@ -108,6 +108,8 @@ pub enum KeyAction {
     Print,
     /// Toggle the fixed/floating (auto-collapsing) sidebar mode.
     ToggleSidebar,
+    /// Hide the tabs and the sidebar or rail, leaving the top row.
+    ToggleFocusMode,
     /// Start the element picker ("zapper") on the active tab.
     ElementPicker,
     /// Float the active tab's video as the popout mini player (toggles back
@@ -193,6 +195,7 @@ impl KeyAction {
             Self::CopyUrl => "copy_url",
             Self::Print => "print",
             Self::ToggleSidebar => "toggle_sidebar",
+            Self::ToggleFocusMode => "toggle_focus_mode",
             Self::ElementPicker => "element_picker",
             Self::PopOutVideo => "pop_out_video",
             Self::Inspect => "inspect",
@@ -215,7 +218,7 @@ impl KeyAction {
     }
 }
 
-const ALL_ACTIONS: [KeyAction; 67] = [
+const ALL_ACTIONS: [KeyAction; 68] = [
     KeyAction::NewTab,
     KeyAction::NewWorkspace,
     KeyAction::CloseTab,
@@ -277,6 +280,7 @@ const ALL_ACTIONS: [KeyAction; 67] = [
     KeyAction::CopyUrl,
     KeyAction::Print,
     KeyAction::ToggleSidebar,
+    KeyAction::ToggleFocusMode,
     KeyAction::ElementPicker,
     KeyAction::PopOutVideo,
     KeyAction::Inspect,
@@ -366,6 +370,7 @@ pub fn default_keymap_for(mac: bool) -> HashMap<KeyAction, String> {
         (KeyAction::CopyUrl, "Cmd+Shift+C"),
         (KeyAction::Print, "Cmd+P"),
         (KeyAction::ToggleSidebar, "Cmd+S"),
+        (KeyAction::ToggleFocusMode, "Cmd+Shift+S"),
         (KeyAction::ElementPicker, "Cmd+Shift+X"),
         (KeyAction::PopOutVideo, "Cmd+Shift+O"),
         (KeyAction::Inspect, "Alt+Cmd+I"),
@@ -440,6 +445,13 @@ mod tests {
             mac.get(&KeyAction::TogglePrivateWorkspace).unwrap(),
             "Cmd+Shift+N"
         );
+    }
+
+    #[test]
+    fn focus_mode_toggles_on_the_sidebar_key_with_shift() {
+        let toggle = KeyAction::from_id("toggle_focus_mode").expect("focus mode action");
+        assert_eq!(default_keymap_for(true)[&toggle], "Cmd+Shift+S");
+        assert_eq!(default_keymap_for(false)[&toggle], "Ctrl+Shift+S");
     }
 
     #[test]

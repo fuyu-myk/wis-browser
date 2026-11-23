@@ -1452,6 +1452,14 @@ body[data-platform="linux"].glass-chrome .kb-window {
   padding-right: var(--sb-w);
 }
 
+.kb-window.focus-mode .kb-side:not(.is-expanded) {
+  width: 0;
+  padding-inline: 0;
+  overflow: clip;
+}
+.kb-window.focus-mode.layout-sidebar-left  .kb-main { padding-left: 10px; }
+.kb-window.focus-mode.layout-sidebar-right .kb-main { padding-right: 8px; }
+
 .kb-side .kb-brand > svg {
   width: 20px;
   height: 20px;

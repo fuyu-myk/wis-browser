@@ -466,6 +466,13 @@ async function handle(action: KeyAction, ctx: DispatchContext): Promise<void> {
       ctx.invalidate()
       return
     }
+    case 'toggle_focus_mode': {
+      const settings = ctx.state?.settings
+      if (!settings) return
+      await commands.updateSettings({ focus_mode: !settings.focus_mode })
+      ctx.invalidate()
+      return
+    }
     case 'toggle_private_workspace': {
       const st = ctx.state
       if (!st || !ctx.activeWorkspace) return
