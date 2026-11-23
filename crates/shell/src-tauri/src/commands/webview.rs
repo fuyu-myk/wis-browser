@@ -434,6 +434,8 @@ pub async fn create_tab_webview(
                     page_url.as_str(),
                 );
                 crate::protection::page_blocks::forget(&label_for_load);
+                #[cfg(target_os = "macos")]
+                crate::tabs::sending::forget(&label_for_load);
                 crate::translation::forget(&label_for_load);
                 crate::canvas::inbox::forgotten(&label_for_load);
                 {
@@ -778,7 +780,7 @@ pub async fn create_tab_webview(
             let ns: *mut AnyObject =
                 msg_send![objc2::class!(NSString), stringWithUTF8String: c.as_ptr()];
             let _: () = msg_send![wk, setAccessibilityIdentifier: ns];
-            crate::protection::page_blocks::watch_failed_loads(wk.cast());
+            crate::platform::resource_loads::watch(wk.cast());
         });
     }
 

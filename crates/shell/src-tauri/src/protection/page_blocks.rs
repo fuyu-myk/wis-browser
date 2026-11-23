@@ -108,28 +108,10 @@ pub fn install(app: tauri::AppHandle) {
     }));
 }
 
-/// # Safety
-///
-/// Main thread only; `webview` is a live `WKWebView`.
+/// A load that failed on a tab's page, which counts when the workspace proxy
+/// refused it.
 #[cfg(target_os = "macos")]
-pub unsafe fn watch_failed_loads(webview: *mut std::ffi::c_void) {
-    if let Some(webview) = webview.cast::<objc2_06::runtime::AnyObject>().as_ref() {
-        imp::watch(webview);
-    }
-}
-
-/// # Safety
-///
-/// Main thread only; `webview` is a live `WKWebView`.
-#[cfg(target_os = "macos")]
-pub unsafe fn stop_watching(webview: *mut std::ffi::c_void) {
-    if let Some(webview) = webview.cast::<objc2_06::runtime::AnyObject>().as_ref() {
-        imp::stop_watching(webview);
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn record_failed_load(label: &str, url: &str) {
+pub(crate) fn record_failed_load(label: &str, url: &str) {
     use tauri::Manager;
 
     let (Some(app), Some(host)) = (APP.get(), host_of(url)) else {
@@ -148,119 +130,16 @@ fn record_failed_load(label: &str, url: &str) {
     }
 }
 
-#[cfg(target_os = "macos")]
-mod imp {
-    use std::cell::OnceCell;
+#[cfg(all(test, target_os = "macos"))]
+mod webkit_tests {
+    use objc2_06::runtime::Bool;
+    use objc2_06::{class, sel};
 
-    use objc2_06::rc::Retained;
-    use objc2_06::runtime::{AnyObject, NSObject, NSObjectProtocol};
-    use objc2_06::{define_class, msg_send, sel, MainThreadMarker, MainThreadOnly};
-    use objc2_foundation::{NSError, NSURL};
-
-    define_class!(
-        #[unsafe(super(NSObject))]
-        #[thread_kind = MainThreadOnly]
-        #[name = "WisPageBlocksLoadDelegate"]
-        struct LoadDelegate;
-
-        unsafe impl NSObjectProtocol for LoadDelegate {}
-
-        impl LoadDelegate {
-            #[unsafe(method(webView:resourceLoad:didCompleteWithError:response:))]
-            fn did_complete(
-                &self,
-                webview: &AnyObject,
-                load: &AnyObject,
-                error: Option<&NSError>,
-                _response: Option<&AnyObject>,
-            ) {
-                if error.is_none() {
-                    return;
-                }
-                // SAFETY: WebKit passes the live webview and load info on the
-                // main thread.
-                let (label, url) = unsafe {
-                    let url: Option<Retained<NSURL>> = msg_send![load, originalURL];
-                    let webview: *const AnyObject = webview;
-                    (
-                        crate::platform::native_webview::label(webview.cast()),
-                        url.and_then(|u| u.absoluteString()),
-                    )
-                };
-                if let (Some(label), Some(url)) = (label, url) {
-                    super::record_failed_load(&label, &url.to_string());
-                }
-            }
-        }
-    );
-
-    thread_local! {
-        static DELEGATE: OnceCell<Retained<LoadDelegate>> = const { OnceCell::new() };
-    }
-
-    /// `_resourceLoadDelegate` is weak, so one delegate lives for the app.
-    pub fn watch(webview: &AnyObject) {
-        let Some(mtm) = MainThreadMarker::new() else {
-            return;
-        };
-        // SAFETY: on the main thread with a live WKWebView; the SPI setter is
-        // checked before it is sent.
-        unsafe {
-            let supported: bool =
-                msg_send![webview, respondsToSelector: sel!(_setResourceLoadDelegate:)];
-            if !supported {
-                return;
-            }
-            DELEGATE.with(|cell| {
-                let delegate = cell.get_or_init(|| {
-                    let this = LoadDelegate::alloc(mtm).set_ivars(());
-                    msg_send![super(this), init]
-                });
-                let _: () = msg_send![webview, _setResourceLoadDelegate: &**delegate];
-            });
-        }
-    }
-
-    pub fn stop_watching(webview: &AnyObject) {
-        // SAFETY: on the main thread with a live WKWebView; the SPI setter is
-        // checked before it is sent.
-        unsafe {
-            let supported: bool =
-                msg_send![webview, respondsToSelector: sel!(_setResourceLoadDelegate:)];
-            if supported {
-                let none: *mut AnyObject = std::ptr::null_mut();
-                let _: () = msg_send![webview, _setResourceLoadDelegate: none];
-            }
-        }
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use objc2_06::runtime::{AnyObject, Bool};
-        use objc2_06::{class, sel, ClassType};
-        use objc2_foundation::NSError;
-
-        #[test]
-        fn the_delegate_registers_webkit_s_completion_method() {
-            super::LoadDelegate::class()
-                .verify_sel::<(&AnyObject, &AnyObject, Option<&NSError>, Option<&AnyObject>), ()>(
-                    sel!(webView:resourceLoad:didCompleteWithError:response:),
-                )
-                .unwrap();
-        }
-
-        #[test]
-        fn every_send_matches_its_method() {
-            class!(_WKContentRuleListAction)
-                .verify_sel::<(), Bool>(sel!(blockedLoad))
-                .unwrap();
-            class!(WKWebView)
-                .verify_sel::<(*mut AnyObject,), ()>(sel!(_setResourceLoadDelegate:))
-                .unwrap();
-            class!(_WKResourceLoadInfo)
-                .verify_sel::<(), *mut AnyObject>(sel!(originalURL))
-                .unwrap();
-        }
+    #[test]
+    fn every_send_matches_its_method() {
+        class!(_WKContentRuleListAction)
+            .verify_sel::<(), Bool>(sel!(blockedLoad))
+            .unwrap();
     }
 }
 

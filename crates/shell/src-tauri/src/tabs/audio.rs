@@ -3,7 +3,9 @@
 //! Detection polls WebKit's `_isPlayingAudio` (guarded SPI, the same signal
 //! Safari's tab audio icon uses) every couple of seconds across live tab
 //! webviews: unlike script-side media tracking it also catches iframe
-//! players and Web Audio. Muting uses `_setPageMuted:` (guarded SPI), which
+//! players and Web Audio. On macOS the same pass reads whether the page uses
+//! the camera, microphone or screen ([`crate::tabs::capture`]), which keeps
+//! the tab awake. Muting uses `_setPageMuted:` (guarded SPI), which
 //! silences the whole page engine-side, so a site cannot un-mute itself.
 //!
 //! Mute state is session-scoped and lives on [`AppState`] keyed by tab uuid
@@ -271,9 +273,10 @@ fn poll_once(app: &AppHandle) {
             continue;
         };
         let uuid = label[TAB_LABEL_PREFIX.len()..].to_string();
+        let tab = crate::tabs::busy::tab_of_label(&label);
         let app = app.clone();
         let _ = webview.with_webview(move |w| {
-            let playing = unsafe {
+            let (playing, capturing) = unsafe {
                 use objc2::runtime::AnyObject;
                 use objc2::{msg_send, sel};
 
@@ -286,8 +289,11 @@ fn poll_once(app: &AppHandle) {
                     return;
                 }
                 let playing: bool = msg_send![wk, _isPlayingAudio];
-                playing
+                (playing, crate::tabs::capture::capturing(wk.cast()))
             };
+            if let Some(tab) = tab {
+                crate::tabs::busy::set_capturing(&app, tab, capturing);
+            }
 
             let state = app.state::<AppState>();
             let changed = {

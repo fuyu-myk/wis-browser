@@ -1280,7 +1280,7 @@ export const commands = {
   },
 
   /** Tabs doing work in the background right now, which sleep spares. */
-  async tabBusyState(): Promise<TabId[]> {
+  async tabBusyState(): Promise<{ seq: number; ids: TabId[] }> {
     return invoke('tab_busy_state')
   },
 

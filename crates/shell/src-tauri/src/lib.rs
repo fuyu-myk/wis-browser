@@ -442,6 +442,8 @@ pub fn run() {
             tabs::archive::start(app.handle().clone());
             #[cfg(target_os = "macos")]
             data::downloads::engine::watch(app.handle());
+            #[cfg(target_os = "macos")]
+            tabs::busy::start(app.handle().clone());
             data::usage::start(app.handle().clone());
             canvas::page::start(app.handle().clone());
             #[cfg(target_os = "macos")]

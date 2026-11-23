@@ -11,6 +11,8 @@ pub(crate) mod page_message;
 #[cfg(any(not(target_os = "macos"), test))]
 pub(crate) mod proxied_folder;
 #[cfg(target_os = "macos")]
+pub(crate) mod resource_loads;
+#[cfg(target_os = "macos")]
 pub(crate) mod user_scripts;
 #[cfg(target_os = "macos")]
 pub(crate) mod webkit_features;

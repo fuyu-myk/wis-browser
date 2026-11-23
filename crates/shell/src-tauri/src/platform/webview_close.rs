@@ -19,6 +19,7 @@ pub fn terminate_page(webview: &tauri::Webview) {
     let dispatched = webview.with_webview(move |w| {
         crate::extensions::tab_closed(&app, &label);
         crate::protection::page_blocks::forget(&label);
+        crate::tabs::sending::forget(&label);
         crate::system::http_auth::forget(&app, &label);
         let wk = w.inner() as *mut objc2::runtime::AnyObject;
         if wk.is_null() {
@@ -28,7 +29,7 @@ pub fn terminate_page(webview: &tauri::Webview) {
         // SAFETY: `wk` is the live WKWebView handed over by `with_webview` on
         // the main thread; `_close` is gated on `respondsToSelector`.
         unsafe {
-            crate::protection::page_blocks::stop_watching(wk.cast());
+            crate::platform::resource_loads::stop_watching(wk.cast());
             let responds: bool = msg_send![wk, respondsToSelector: sel!(_close)];
             if responds {
                 let _: () = msg_send![wk, _close];
