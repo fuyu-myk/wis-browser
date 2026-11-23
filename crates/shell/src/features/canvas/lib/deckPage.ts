@@ -1,4 +1,4 @@
-/** A deck's page made into an image card of its own, captioned with the deck's name and the page. */
+/** A deck's page made into an image card of its own, captioned with the deck's name and the page, keeping its text. */
 
 import { MAX_IMAGE_NAME, type Box, type CanvasCard, type CanvasDoc } from '@/features/canvas/lib/canvas'
 import { DeckUnit, shownSlide } from '@/features/canvas/lib/canvasDeck'
@@ -36,5 +36,7 @@ export function pageCard(
   const spot = place.at
     ? { x: place.at.x - w / 2, y: place.at.y - h / 2 }
     : freeSpot({ x: card.x + card.w + GAP, y: card.y, w, h }, taken, { probes: MAX_PROBES })
-  return { id: newId(), kind: 'image', image: page.image, text: pageCaption(card, slide), caption: true, ...spot, w, h }
+  const text = pageCaption(card, slide)
+  const lines = page.lines && { lines: page.lines }
+  return { id: newId(), kind: 'image', image: page.image, text, caption: true, ...spot, w, h, ...lines }
 }

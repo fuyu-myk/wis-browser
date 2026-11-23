@@ -9,7 +9,7 @@ export interface Found {
   id: string
 }
 
-const spansText = (spans: readonly Span[]) => spans.map((s) => s.text).join('')
+export const spansText = (spans: readonly Span[]): string => spans.map((s) => s.text).join('')
 
 function blockText(block: Block): string {
   switch (block.kind) {

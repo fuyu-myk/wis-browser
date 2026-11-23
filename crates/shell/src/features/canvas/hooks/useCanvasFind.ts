@@ -1,15 +1,25 @@
 /**
- * Cmd+F on the canvas, or inside the table selected when it was pressed: the
- * find bar's state, each canvas match marked on the elements that draw it
- * (`data-found`), and the view taken to each in turn.
+ * Cmd+F on the canvas, or inside the table, reader or extracted page selected
+ * when it was pressed: the find bar's state, each canvas match marked on the
+ * elements that draw it (`data-found`), and the view taken to each in turn.
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { isKeyFrom } from '@/features/canvas/components/CanvasHtml'
 import type { CanvasCard, CanvasDoc } from '@/features/canvas/lib/canvas'
+import { deckUnit, shownSlide } from '@/features/canvas/lib/canvasDeck'
 import { findOnCanvas, type Found } from '@/features/canvas/lib/canvasFind'
 import { shownSheet } from '@/features/canvas/lib/canvasTable'
+import {
+  findInDeck,
+  findInLines,
+  pageCache,
+  pageStart,
+  type PageAt,
+  type PageCache,
+  type PageFinds,
+} from '@/features/canvas/lib/deckFind'
 import {
   findCache,
   findInTable,
@@ -18,6 +28,7 @@ import {
   type CellFinds,
   type FindCache,
 } from '@/features/canvas/lib/tableFind'
+import { foldQuery } from '@/features/canvas/lib/textFind'
 
 export interface FindHost {
   els: {
@@ -27,6 +38,7 @@ export interface FindHost {
   }
   go: (found: Found) => void
   sheet: (id: string, at: number) => void
+  flip: (id: string, at: number) => void
   show: (id: string) => void
   /** Gives the keys back to the canvas. */
   done: () => void
@@ -40,9 +52,9 @@ export interface CanvasFind {
   html: boolean
   /** Whether the canvas has HTML cards to search. */
   hasHtml: boolean
-  scope: { id: string; name: string } | null
+  scope: { id: string; name: string; noun: string } | null
   matches: readonly Found[]
-  inCard: CellFinds | null
+  inCard: CellFinds | PageFinds | null
   count: number
   more: boolean
   hidden: number
@@ -57,32 +69,55 @@ export interface CanvasFind {
   widen: () => void
 }
 
-interface Results {
-  canvas: readonly Found[]
+interface InCard {
   cells: readonly CellAt[]
+  pages: readonly PageAt[]
   hidden: number
   more: boolean
 }
 
+type Results = InCard & { canvas: readonly Found[] }
+
+interface Caches {
+  table: FindCache
+  pages: PageCache
+}
+
+type Searched = Pick<CanvasCard, 'table' | 'deck' | 'image' | 'lines'>
+
 const NO_MATCHES: readonly Found[] = []
-const NOTHING: Results = { canvas: NO_MATCHES, cells: [], hidden: 0, more: false }
+const NOTHING: Results = { canvas: NO_MATCHES, cells: [], pages: [], hidden: 0, more: false }
+const caches = (): Caches => ({ table: findCache(), pages: pageCache() })
 
 /** The card with `id`, when find can search inside it. */
 function inside(doc: CanvasDoc, id: string | null | undefined): CanvasCard | undefined {
   const card = id ? doc.cards.find((c) => c.id === id) : undefined
-  return card?.table && card.collapsed === undefined ? card : undefined
+  const searchable = card?.table || card?.deck || (card?.image && card.caption && card.lines)
+  return searchable && card.collapsed === undefined ? card : undefined
 }
 
-function resultsOf(
-  doc: CanvasDoc,
-  card: CanvasCard | undefined,
-  query: string,
-  html: boolean,
-  cache: FindCache,
-): Results {
-  if (!card?.table) return { ...NOTHING, canvas: findOnCanvas(doc, query, html) }
-  const { cells, hidden, more } = findInTable(card.table, query, cache)
-  return { canvas: [], cells, hidden, more }
+function nounOf(card: CanvasCard): string {
+  if (card.table) return 'table'
+  if (card.deck) return deckUnit(card.deck) === 'slide' ? 'deck' : 'document'
+  return 'page'
+}
+
+function scopeOf(card: CanvasCard): { id: string; name: string; noun: string } {
+  const noun = nounOf(card)
+  return { id: card.id, name: card.text || `${noun[0].toUpperCase()}${noun.slice(1)}`, noun }
+}
+
+function searchInside({ table, deck, image, lines }: Searched, query: string, cache: Caches): InCard {
+  if (table) return { ...findInTable(table, query, cache.table), pages: [] }
+  const { found, more } = deck
+    ? findInDeck(deck, query, cache.pages)
+    : findInLines(lines ?? [], image ? image.w / image.h : 1, query, cache.pages)
+  return { cells: [], pages: found, hidden: 0, more }
+}
+
+function resultsOf(doc: CanvasDoc, card: CanvasCard | undefined, query: string, html: boolean, cache: Caches): Results {
+  if (card) return { ...searchInside(card, query, cache), canvas: NO_MATCHES }
+  return { ...NOTHING, canvas: findOnCanvas(doc, query, html) }
 }
 
 function elementsOf(els: FindHost['els'], found: Found): ReadonlyArray<HTMLElement | SVGGraphicsElement> {
@@ -102,24 +137,28 @@ export function useCanvasFind(doc: CanvasDoc, host: FindHost): CanvasFind {
   const [scope, setScope] = useState<string | null>(null)
   const [widened, setWidened] = useState<string | null>(null)
   const [seq, setSeq] = useState(0)
-  const [cache, setCache] = useState<FindCache>(findCache)
+  const [cache, setCache] = useState<Caches>(caches)
   const hasHtml = doc.cards.some((c) => c.kind === 'html')
   const searched = html && hasHtml
   const scoped = inside(doc, scope)
   if (scope !== null && !scoped) setScope(null)
-  const table = scoped?.table
-  const inTable = useMemo(() => (open && table ? findInTable(table, query, cache) : null), [open, table, query, cache])
+  const { table, deck, image, lines } = scoped ?? {}
+  const within = useMemo(
+    () => (open && (table || deck || image) ? searchInside({ table, deck, image, lines }, query, cache) : null),
+    [open, table, deck, image, lines, query, cache],
+  )
   const onCanvas = useMemo(
-    () => (open && !table ? findOnCanvas(doc, query, searched) : NO_MATCHES),
-    [open, table, doc, query, searched],
+    () => (open && !within ? findOnCanvas(doc, query, searched) : NO_MATCHES),
+    [open, within, doc, query, searched],
   )
-  const results: Results = inTable ? { canvas: NO_MATCHES, ...inTable } : { ...NOTHING, canvas: onCanvas }
-  const count = inTable ? inTable.cells.length : onCanvas.length
+  const results: Results = within ? { ...within, canvas: NO_MATCHES } : { ...NOTHING, canvas: onCanvas }
+  const count = within ? within.cells.length + within.pages.length : onCanvas.length
   const current = count === 0 ? -1 : Math.min(index, count - 1)
-  const inCard = useMemo(
-    () => (inTable ? { cells: inTable.cells, current: inTable.cells[current] ?? null, seq } : null),
-    [inTable, current, seq],
-  )
+  const inCard = useMemo((): CellFinds | PageFinds | null => {
+    if (!within) return null
+    if (table) return { cells: within.cells, current: within.cells[current] ?? null, seq }
+    return { found: within.pages, current: within.pages[current] ?? null, query: foldQuery(query), seq }
+  }, [within, table, current, query, seq])
 
   useEffect(() => {
     const marked = onCanvas.flatMap((found) => elementsOf(latest.current.els, found))
@@ -148,20 +187,27 @@ export function useCanvasFind(doc: CanvasDoc, host: FindHost): CanvasFind {
   }, [])
 
   const goTo = (found: Results, at: number, card: CanvasCard | undefined) => {
-    if (!card?.table) {
-      if (found.canvas[at]) latest.current.go(found.canvas[at])
+    const host = latest.current
+    if (!card) {
+      if (found.canvas[at]) host.go(found.canvas[at])
       return
     }
     const cell = found.cells[at]
-    if (!cell) return
-    if (shownSheet(card.table) !== cell.sheet) latest.current.sheet(card.id, cell.sheet)
-    latest.current.show(card.id)
+    const page = found.pages[at]
+    if (!cell && !page) return
+    if (cell && card.table && shownSheet(card.table) !== cell.sheet) host.sheet(card.id, cell.sheet)
+    if (page && card.deck && shownSlide(card.deck) !== page.slide) host.flip(card.id, page.slide)
+    host.show(card.id)
     setSeq((n) => n + 1)
   }
   const first = (q: string, withHtml: boolean, id: string | null) => {
     const card = inside(doc, id)
     const found = resultsOf(doc, card, q, withHtml && hasHtml, cache)
-    const at = card?.table ? startAt(found.cells, shownSheet(card.table)) : 0
+    const at = card?.table
+      ? startAt(found.cells, shownSheet(card.table))
+      : card?.deck
+        ? pageStart(found.pages, shownSlide(card.deck))
+        : 0
     setIndex(at)
     goTo(found, at, card)
   }
@@ -171,7 +217,7 @@ export function useCanvasFind(doc: CanvasDoc, host: FindHost): CanvasFind {
     query,
     html,
     hasHtml,
-    scope: scoped ? { id: scoped.id, name: scoped.text || 'Table' } : null,
+    scope: scoped ? scopeOf(scoped) : null,
     matches: results.canvas,
     inCard,
     count,
@@ -192,7 +238,7 @@ export function useCanvasFind(doc: CanvasDoc, host: FindHost): CanvasFind {
       setIndex(0)
       setScope(null)
       setWidened(null)
-      setCache(findCache())
+      setCache(caches())
       latest.current.done()
     },
     search(q) {

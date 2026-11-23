@@ -970,6 +970,20 @@ describe('captioned image cards', () => {
     assert.equal(read.h, 200 + 28)
   })
 
+  test('an image card keeps the text of the page it came from, and other cards have none', () => {
+    const lines = [[0.1, 0.1, 0.5, 0.05, 'Fair trade'], [0.1, 0.2, 2, 0.05, 'Routes'], ['x'], [0, 0, 0, 0, '']]
+    const image = { id: 'p', x: 0, y: 0, w: 400, kind: 'image', image: { id: ID, w: 800, h: 400 }, text: 'x', lines }
+    assert.deepEqual(canvas.parseDoc(stored(image)).cards[0].lines, [
+      [0.1, 0.1, 0.5, 0.05, 'Fair trade'],
+      [0.1, 0.2, 1, 0.05, 'Routes'],
+    ])
+    assert.equal('lines' in canvas.parseDoc(stored({ ...image, lines: [['x']] })).cards[0], false)
+    const many = Array.from({ length: 120 }, (_, i) => [0, 0, 0.1, 0.1, `line ${i}`])
+    assert.equal(canvas.parseDoc(stored({ ...image, lines: many })).cards[0].lines.length, 100)
+    const note = { id: 'n', x: 0, y: 0, w: 200, text: 'Hi', lines }
+    assert.equal('lines' in canvas.parseDoc(stored(note)).cards[0], false)
+  })
+
   test('other cards have no caption', () => {
     const note = { id: 'n', x: 0, y: 0, w: 200, text: 'Hi', caption: true }
     assert.equal(canvas.parseDoc(stored(note)).cards[0].caption, undefined)

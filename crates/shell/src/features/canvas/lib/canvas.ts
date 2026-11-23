@@ -1,6 +1,6 @@
 /** Rust stores the document opaquely, so reading one back trusts nothing. */
 
-import { MIN_DECK_HEIGHT, readDeck, type CardDeck } from '@/features/canvas/lib/cardDeck'
+import { MIN_DECK_HEIGHT, readDeck, readLines, type CardDeck, type SlideLine } from '@/features/canvas/lib/cardDeck'
 import { MAX_IMAGE_NAME, readImage, type CardImage } from '@/features/canvas/lib/cardImage'
 import { readTable, type CardTable } from '@/features/canvas/lib/cardTable'
 import { isNoteShape, SHAPE_SIZE, type NoteShape } from '@/features/canvas/lib/canvasShapes'
@@ -50,6 +50,7 @@ export interface CanvasCard {
   shape?: NoteShape
   collapsed?: { w: number; h?: number }
   caption?: true
+  lines?: SlideLine[]
 }
 
 export interface CanvasFrame {
@@ -179,6 +180,8 @@ function readCard(raw: unknown): CanvasCard | null {
     card.kind = 'image'
     card.image = image
     if (caption === true) card.caption = true
+    const lines = readLines(raw.lines)
+    if (lines.length > 0) card.lines = lines
     const extra = card.caption ? CAPTION_HEIGHT : 0
     card.h = clamp(finite(h) ? h : (card.w * image.h) / image.w + extra, MIN_SHAPE_HEIGHT, MAX_CARD_HEIGHT)
   }

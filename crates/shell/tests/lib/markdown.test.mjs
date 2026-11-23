@@ -189,6 +189,13 @@ describe('blocks', () => {
     )
   })
 
+  test('an item nests at most one level below the one before, so none is left unshown', () => {
+    const depths = (text) => parseMarkdown(text)[0].items.map((i) => i.depth)
+    assert.deepEqual(depths('- a\n    - b\n- c'), [0, 1, 0])
+    assert.deepEqual(depths('  - a\n- b'), [0, 0])
+    assert.deepEqual(depths('    - a\n      - b'), [0, 1])
+  })
+
   test('a box after the marker makes a task, ticked by x, with its line in the text', () => {
     const [, list] = parseMarkdown('Trip\n- [ ] Book\n- [x] Pack\n- [X] *Go*\n- plain')
     assert.deepEqual(list.items, [

@@ -77,6 +77,14 @@ describe('a page as a card', () => {
     assert.equal(card.y + card.h / 2, 800)
   })
 
+  test('keeps the page\'s text, so find can search it', () => {
+    const lines = [[0.1, 0.1, 0.5, 0.05, 'Fair trade']]
+    const deck = deckCard()
+    const withText = { ...deck, deck: { ...deck.deck, slides: [slide(1), { ...slide(2), lines }] } }
+    assert.deepEqual(made(docOf(withText), { slide: 1 }).lines, lines)
+    assert.equal('lines' in made(docOf(withText), { slide: 0 }), false)
+  })
+
   test('is nothing for a card that is no deck, or a page it lacks', () => {
     const doc = docOf(deckCard(), { id: 'note', x: 0, y: 0, w: 200, text: 'Hi' })
     assert.equal(pageCard(doc, 'note', {}, [], () => 'n'), null)

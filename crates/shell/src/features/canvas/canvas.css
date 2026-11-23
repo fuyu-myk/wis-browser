@@ -164,6 +164,7 @@ body,
   pointer-events: none;
 }
 .canvas-captioned {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;

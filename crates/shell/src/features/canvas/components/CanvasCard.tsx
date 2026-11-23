@@ -6,6 +6,7 @@ import { titleOf } from '@/features/canvas/lib/canvasAgent'
 import { DeckUnit, shownSlide } from '@/features/canvas/lib/canvasDeck'
 import type { FilterRule, TableSort } from '@/features/canvas/lib/canvasTable'
 import type { MarkEdit } from '@/features/canvas/lib/deckMarks'
+import type { PageFinds } from '@/features/canvas/lib/deckFind'
 import type { CellFinds } from '@/features/canvas/lib/tableFind'
 import { addQuote } from '@/features/canvas/lib/deckQuote'
 import { imageSrc } from '@/features/canvas/lib/canvasImages'
@@ -18,6 +19,7 @@ import { isWebUrl } from '@/lib/url'
 
 import { DeckView } from '@/features/canvas/components/CanvasDeck'
 import { HtmlFrame, HtmlPaused } from '@/features/canvas/components/CanvasHtml'
+import { PageFound } from '@/features/canvas/components/PageFound'
 import { TableView } from '@/features/canvas/components/CanvasTable'
 import { ShapeOutline, ShapeText, useShapeHeight } from '@/features/canvas/components/NoteShape'
 import { transformOf } from '@/features/canvas/components/dom'
@@ -57,7 +59,7 @@ interface CardProps {
   paused: boolean
   /** Whether an image card is drawn larger than its preview. */
   sharp: boolean
-  found?: CellFinds
+  found?: CellFinds | PageFinds
   handlers: CardHandlers
 }
 
@@ -143,6 +145,8 @@ export const Card = memo(function Card({ card, selected, alone, editing, live, p
     (on: number, column: number, rule: FilterRule | null) => handlers.filter(id, on, column, rule),
     [handlers, id],
   )
+  const cells = found && 'cells' in found ? found : undefined
+  const pages = found && !('cells' in found) ? found : undefined
   const presenter = useContext(DeckPresenter)
   const [quoted, setQuoted] = useState(false)
   if (quoted && !editing) setQuoted(false)
@@ -199,6 +203,7 @@ export const Card = memo(function Card({ card, selected, alone, editing, live, p
         card.caption ? (
           <figure className="canvas-captioned">
             <Picture image={image} name={card.text || 'Image'} full={sharp} className="canvas-image" />
+            {pages && card.lines && <PageFound lines={card.lines} image={image} found={pages} />}
             <figcaption className="canvas-caption" aria-hidden>
               {card.text}
             </figcaption>
@@ -221,6 +226,7 @@ export const Card = memo(function Card({ card, selected, alone, editing, live, p
             ) : undefined
           }
           quotable={selected && alone && still}
+          found={pages}
           onFlip={flip}
           onQuote={quote}
           onMarks={marks}
@@ -236,7 +242,7 @@ export const Card = memo(function Card({ card, selected, alone, editing, live, p
           onSheet={sheet}
           onSort={sort}
           onFilter={filter}
-          found={found}
+          found={cells}
         />
       ) : editing ? (
         <CardEditor

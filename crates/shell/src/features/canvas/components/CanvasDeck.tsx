@@ -1,11 +1,22 @@
-import { memo, useCallback, useLayoutEffect, useRef, type CSSProperties, type ReactNode, type SyntheticEvent } from 'react'
+import {
+  memo,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  type CSSProperties,
+  type ReactNode,
+  type SyntheticEvent,
+} from 'react'
 import { flushSync } from 'react-dom'
 
 import { AiMarkdown } from '@/features/ai/components/AiMarkdown'
 import { DeckUnit, shownSlide, type CardDeck, type DeckSlide } from '@/features/canvas/lib/canvasDeck'
 import { imageSrc } from '@/features/canvas/lib/canvasImages'
+import type { PageFinds } from '@/features/canvas/lib/deckFind'
 import type { MarkEdit } from '@/features/canvas/lib/deckMarks'
 
+import { FoundLayer, useNotesFound } from '@/features/canvas/components/PageFound'
 import { SlideText } from '@/features/canvas/components/SlideText'
 
 interface DeckViewProps {
@@ -17,6 +28,7 @@ interface DeckViewProps {
   editor?: ReactNode
   /** Whether the slide's text can be selected and quoted. */
   quotable: boolean
+  found?: PageFinds
   onFlip: (at: number) => void
   onQuote: (text: string) => void
   onMarks: (edit: MarkEdit) => void
@@ -40,14 +52,15 @@ interface ThumbProps {
   slide: DeckSlide
   at: number
   shown: boolean
+  found: boolean
   /** Slide or Page. */
   noun: string
   onFlip: (at: number) => void
 }
 
-const Thumb = memo(function Thumb({ slide, at, shown, noun, onFlip }: ThumbProps) {
+const Thumb = memo(function Thumb({ slide, at, shown, found, noun, onFlip }: ThumbProps) {
   return (
-    <li className="canvas-deck-item">
+    <li className="canvas-deck-item" data-found={found || undefined}>
       <button
         type="button"
         className="canvas-deck-thumb"
@@ -80,6 +93,7 @@ export function DeckView({
   sharp,
   editor,
   quotable,
+  found,
   onFlip,
   onQuote,
   onMarks,
@@ -97,6 +111,9 @@ export function DeckView({
     if (list.current && row instanceof HTMLElement) reveal(list.current, row)
   }, [at])
   const notes = useRef<HTMLDivElement>(null)
+  useNotesFound(notes, found, at, editor ? undefined : slide.notes)
+  const matches = found?.found
+  const pages = useMemo(() => new Set(matches?.map((f) => f.slide)), [matches])
   const quote = useCallback(
     (text: string) => {
       flushSync(() => onQuote(text))
@@ -148,7 +165,7 @@ export function DeckView({
       </div>
       <ol ref={list} className="canvas-deck-list" aria-label="Slides">
         {deck.slides.map((s, i) => (
-          <Thumb key={i} slide={s} at={i} shown={i === at} noun={noun} onFlip={onFlip} />
+          <Thumb key={i} slide={s} at={i} shown={i === at} found={pages.has(i)} noun={noun} onFlip={onFlip} />
         ))}
       </ol>
       <div className="canvas-deck-slide">
@@ -160,6 +177,7 @@ export function DeckView({
             draggable={false}
             decoding="async"
           />
+          {found && <FoundLayer lines={slide.lines} found={found} slide={at} />}
           <SlideText key={at} slide={slide} noun={noun} on={quotable} onQuote={quote} onMarks={onMarks} />
         </div>
       </div>

@@ -101,6 +101,18 @@
   position: relative;
   flex: none;
 }
+.canvas-deck-item[data-found]::after {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--surface-raised);
+  content: '';
+  pointer-events: none;
+}
 .canvas-deck-thumb {
   display: block;
   width: 100%;
@@ -213,6 +225,41 @@
 }
 .canvas-deck-mark.is-picked {
   background: rgb(255 186 0);
+}
+.canvas-found-boxes {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.canvas-found-box {
+  position: absolute;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.canvas-found-box.is-current {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.canvas-page-found {
+  position: absolute;
+  inset: 0 0 28px;
+  display: grid;
+  place-items: center;
+  container-type: size;
+  pointer-events: none;
+}
+.canvas-page-frame {
+  position: relative;
+  width: min(100cqw, 100cqh * var(--ratio));
+  aspect-ratio: var(--ratio);
+}
+::highlight(canvas-found) {
+  background-color: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+::highlight(canvas-found-current) {
+  background-color: color-mix(in srgb, var(--accent) 45%, transparent);
 }
 .canvas-deck-actions {
   position: absolute;

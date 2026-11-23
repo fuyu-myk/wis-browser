@@ -30,7 +30,7 @@ const SPACE = 0.1
 const sameRow = (a: SlideLine, b: SlideLine) => Math.abs(a[1] - b[1]) < Math.min(a[3], b[3]) / 2
 
 /** What goes between two pieces quoted: a line break between rows, a space where the slide or the text shows one. */
-function joint(before: SlideLine, after: SlideLine, ratio: number, end: string, start: string): string {
+export function joint(before: SlideLine, after: SlideLine, ratio: number, end: string, start: string): string {
   if (!sameRow(before, after)) return '\n'
   const gap = (after[0] - (before[0] + before[2])) * ratio
   return /\s$/.test(end) || /^\s/.test(start) || gap > SPACE * Math.min(before[3], after[3]) ? ' ' : ''

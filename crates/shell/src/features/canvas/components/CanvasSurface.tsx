@@ -492,6 +492,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     els: { cards: cardEls.current, frames: frameEls.current, edges: edgeEls.current },
     go: (found) => fitTo(foundBoxes(docRef.current, boxOf, found)),
     sheet: (id, at) => handlers.sheet(id, at),
+    flip: (id, at) => handlers.flip(id, at),
     show(id) {
       const card = docRef.current.cards.find((c) => c.id === id)
       const { w, h } = size()

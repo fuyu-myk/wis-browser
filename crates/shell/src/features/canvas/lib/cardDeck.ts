@@ -95,6 +95,10 @@ function readLine(raw: unknown): SlideLine | null {
   return [unit(x), unit(y), unit(w), unit(h), text.slice(0, MAX_LINE_CHARS)]
 }
 
+/** A page's text lines, those that read, at most a page's worth. */
+export const readLines = (raw: unknown): SlideLine[] =>
+  Array.isArray(raw) ? raw.slice(0, MAX_LINES).map(readLine).filter((l): l is SlideLine => l !== null) : []
+
 const isStep = (n: unknown, steps: number): n is number =>
   typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= steps
 
@@ -167,12 +171,10 @@ function readSlide(raw: unknown): DeckSlide | null {
   const image = readImage(raw.image)
   if (!image) return null
   const slide: DeckSlide = { image }
-  if (Array.isArray(raw.lines)) {
-    const lines = raw.lines.slice(0, MAX_LINES).map(readLine).filter((l): l is SlideLine => l !== null)
-    if (lines.length > 0) slide.lines = lines
-    const marks = readMarks(raw.marks, lines)
-    if (marks.length > 0) slide.marks = marks
-  }
+  const lines = readLines(raw.lines)
+  if (lines.length > 0) slide.lines = lines
+  const marks = readMarks(raw.marks, lines)
+  if (marks.length > 0) slide.marks = marks
   if (typeof raw.notes === 'string' && raw.notes.trim() !== '') slide.notes = capNotes(raw.notes)
   const build = readBuild(raw.build)
   if (build) slide.build = build

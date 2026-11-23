@@ -32,7 +32,7 @@ const MEASURE_SIZE = 100
 let measurer: CanvasRenderingContext2D | null | undefined
 
 /** How wide `text` is at a 1px font, or 0 when it cannot be measured. */
-function widthOf(text: string): number {
+export function widthOf(text: string): number {
   if (measurer === undefined) {
     measurer = document.createElement('canvas').getContext('2d')
     if (measurer) measurer.font = `${MEASURE_SIZE}px ${LINE_FONT}`

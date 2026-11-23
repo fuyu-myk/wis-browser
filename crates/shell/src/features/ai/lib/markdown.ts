@@ -178,7 +178,8 @@ export function parseMarkdown(text: string): Block[] {
       while (i < lines.length) {
         const next = LIST_ITEM.exec(lines[i])
         if (!next) break
-        const depth = Math.min(Math.floor(next[1].length / 2), 2)
+        const deepest = items.length === 0 ? 0 : items[items.length - 1].depth + 1
+        const depth = Math.min(Math.floor(next[1].length / 2), 2, deepest)
         const box = TASK.exec(next[3])
         items.push(
           box

@@ -73,7 +73,7 @@ export function CanvasFindBar({ find }: { find: CanvasFind }) {
         className="canvas-find-input"
         type="text"
         value={find.query}
-        placeholder={find.scope ? 'Find in this table' : 'Find in canvas'}
+        placeholder={find.scope ? `Find in this ${find.scope.noun}` : 'Find in canvas'}
         aria-label={label}
         maxLength={200}
         spellCheck={false}
