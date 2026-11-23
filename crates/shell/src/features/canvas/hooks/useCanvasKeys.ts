@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 
-import { control, presenting, slideButton, slideTextSelected, typing } from '@/features/canvas/components/dom'
+import type { PageKey } from '@/features/canvas/components/cardKeys'
+import { control, keyButton, presenting, slideTextSelected, typing } from '@/features/canvas/components/dom'
 import type { Way } from '@/features/canvas/lib/canvasMindMap'
 
 const WAYS = new Map<string, Way>([
@@ -9,6 +10,7 @@ const WAYS = new Map<string, Way>([
   ['ArrowUp', 'up'],
   ['ArrowDown', 'down'],
 ])
+const PAGE_KEYS: ReadonlySet<string> = new Set<PageKey>(['PageUp', 'PageDown', 'Home', 'End'])
 
 /** What the canvas shortcuts do; read fresh on every key. */
 export interface CanvasKeyActions {
@@ -30,6 +32,8 @@ export interface CanvasKeyActions {
   branch: (way: 'child' | 'sibling') => boolean
   /** An arrow key on one selected card; whether it took the key. */
   step: (way: Way) => boolean
+  /** Page Up, Page Down, Home or End on one selected card; whether it took the key. */
+  page: (key: PageKey) => boolean
   zoomToFit: () => void
   zoomToSelection: () => void
   undo: () => void
@@ -91,8 +95,10 @@ export function useCanvasKeys(actions: CanvasKeyActions): void {
         if (act.branch('child')) e.preventDefault()
       } else if (e.key === 'Enter' && !e.altKey && !e.shiftKey && !e.repeat && !control(e.target)) {
         if (act.branch('sibling')) e.preventDefault()
-      } else if (way && !mod && !e.altKey && !e.shiftKey && (!control(e.target) || slideButton(e.target))) {
+      } else if (way && !mod && !e.altKey && !e.shiftKey && (!control(e.target) || keyButton(e.target))) {
         if (act.step(way)) e.preventDefault()
+      } else if (PAGE_KEYS.has(e.key) && !mod && !e.altKey && !e.shiftKey) {
+        if ((!control(e.target) || keyButton(e.target)) && act.page(e.key as PageKey)) e.preventDefault()
       } else if (e.shiftKey && !mod && !e.altKey && (e.code === 'Digit1' || e.code === 'Digit2')) {
         e.preventDefault()
         if (e.repeat) return

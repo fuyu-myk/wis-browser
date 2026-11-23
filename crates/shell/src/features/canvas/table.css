@@ -135,6 +135,13 @@
   background: color-mix(in srgb, var(--accent) 18%, transparent);
   box-shadow: inset 0 -2px var(--accent);
 }
+.canvas-table-cell[data-found] {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.canvas-table-cell[data-found='current'] {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
 .canvas-table-label {
   position: absolute;
   inset: 0;

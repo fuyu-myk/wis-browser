@@ -17,7 +17,9 @@ import {
   type TableSheet,
   type TableSort,
 } from '@/features/canvas/lib/canvasTable'
+import { cellKey, type CellAt, type CellFinds } from '@/features/canvas/lib/tableFind'
 import { columnLabel, filterLabel, rowOrder, sortLabel } from '@/features/canvas/lib/tableQuery'
+import { revealCell } from '@/features/canvas/lib/tableScroll'
 import { columnStats, STATS, statsText } from '@/features/canvas/lib/tableStats'
 import { announce } from '@/lib/announce'
 import { cx } from '@/lib/cx'
@@ -62,6 +64,9 @@ interface View {
 const sameView = (a: View, b: View) =>
   a.top === b.top && a.left === b.left && a.width === b.width && a.height === b.height
 
+/** A cell find matched, and whether it is the match shown. */
+type FoundMark = '' | 'current' | undefined
+
 interface CellProps {
   cell: TableCell
   column: number
@@ -69,14 +74,16 @@ interface CellProps {
   width: number
   end: boolean
   selected: boolean
+  found: FoundMark
 }
 
-function Cell({ cell, column, left, width, end, selected }: CellProps) {
+function Cell({ cell, column, left, width, end, selected, found }: CellProps) {
   return (
     <span
       role="gridcell"
       aria-colindex={column + 1}
       className={cx('canvas-table-cell', { 'is-number': isNumberCell(cell), 'is-end': end, 'is-selected': selected })}
+      data-found={found}
       style={{ left, width }}
     >
       {cellText(cell)}
@@ -95,7 +102,7 @@ interface HeadProps extends Omit<CellProps, 'cell'> {
 }
 
 /** A column's label or letter, which selects it, with the button for its sort and filter. */
-function Head({ sheet, column, left, width, end, selected, filtered, open, onMenu, onSelect }: HeadProps) {
+function Head({ sheet, column, left, width, end, selected, found, filtered, open, onMenu, onSelect }: HeadProps) {
   const label = sheet.header ? (sheet.rows[0][column] ?? null) : null
   const name = columnLabel(sheet, column)
   const sorted = sheet.sort?.column === column ? (sheet.sort.down ? 'descending' : 'ascending') : undefined
@@ -111,6 +118,7 @@ function Head({ sheet, column, left, width, end, selected, filtered, open, onMen
         'is-active': sorted !== undefined || filtered,
         'is-selected': selected,
       })}
+      data-found={found}
       style={{ left, width }}
     >
       <button
@@ -157,12 +165,17 @@ interface SheetGridProps {
   /** The column whose menu is open. */
   open: number | null
   selected: number | null
+  /** The cells find matched on this sheet, by `cellKey`. */
+  marks: ReadonlySet<number> | null
+  current: CellAt | null
+  /** Counts each go to a match, which scrolls it into view. */
+  seq: number
   onMenu: OpenMenu
   onSelect: (column: number) => void
 }
 
 /** One sheet's cells, drawing only the rows and columns in view. */
-function SheetGrid({ sheet, order, label, open, selected, onMenu, onSelect }: SheetGridProps) {
+function SheetGrid({ sheet, order, label, open, selected, marks, current, seq, onMenu, onSelect }: SheetGridProps) {
   const body = useRef<HTMLDivElement>(null)
   const across = useRef<HTMLDivElement>(null)
   const down = useRef<HTMLDivElement>(null)
@@ -198,6 +211,17 @@ function SheetGrid({ sheet, order, label, open, selected, onMenu, onSelect }: Sh
     }
   }, [])
 
+  useLayoutEffect(() => {
+    const el = body.current
+    if (!el || !current) return
+    const r = current.row < header ? -1 : order ? order.indexOf(current.row) : current.row - header
+    const y = r < 0 ? el.scrollTop : r * TABLE_ROW
+    el.scrollTo(revealCell(el, { x: starts[current.column], y, w: widths[current.column], h: r < 0 ? 0 : TABLE_ROW }))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seq])
+  const foundAt = (row: number, column: number): FoundMark =>
+    !marks?.has(cellKey(row, column)) ? undefined : current?.row === row && current.column === column ? 'current' : ''
+
   const total = starts[widths.length]
   const firstRow = Math.max(0, Math.floor(view.top / TABLE_ROW) - OVERSCAN)
   const lastRow = Math.min(rows, Math.ceil((view.top + view.height) / TABLE_ROW) + OVERSCAN)
@@ -228,6 +252,7 @@ function SheetGrid({ sheet, order, label, open, selected, onMenu, onSelect }: Sh
               width={widths[c]}
               end={c === endColumn}
               selected={selected === c}
+              found={sheet.header ? foundAt(0, c) : undefined}
               filtered={filtered.has(c)}
               open={open === c}
               onMenu={onMenu}
@@ -249,7 +274,8 @@ function SheetGrid({ sheet, order, label, open, selected, onMenu, onSelect }: Sh
         <div className="canvas-table-space" style={{ width: total, height: rows * TABLE_ROW }}>
           {none && <p className="canvas-table-none">No rows match.</p>}
           {shown.map((r) => {
-            const row = sheet.rows[order ? order[r] : header + r]
+            const index = order ? order[r] : header + r
+            const row = sheet.rows[index]
             return (
               <div
                 key={r}
@@ -267,6 +293,7 @@ function SheetGrid({ sheet, order, label, open, selected, onMenu, onSelect }: Sh
                     width={widths[c]}
                     end={c === endColumn}
                     selected={selected === c}
+                    found={foundAt(index, c)}
                   />
                 ))}
               </div>
@@ -363,13 +390,22 @@ interface TableViewProps {
   onSheet: (at: number) => void
   onSort: (at: number, sort: TableSort | null) => void
   onFilter: (at: number, column: number, rule: FilterRule | null) => void
+  found?: CellFinds
 }
 
 /** A table card's face: its name, the shown sheet's sort and filters, cells and selected column's stats, and tabs for its other sheets. */
-export function TableView({ name, table, onSheet, onSort, onFilter }: TableViewProps) {
+export function TableView({ name, table, onSheet, onSort, onFilter, found }: TableViewProps) {
   const at = shownSheet(table)
   const sheet = table.sheets[at]
   const order = useMemo(() => rowOrder(sheet), [sheet])
+  const cells = found?.cells
+  const marks = useMemo(() => {
+    if (!cells) return null
+    const keys = new Set<number>()
+    for (const c of cells) if (c.sheet === at) keys.add(cellKey(c.row, c.column))
+    return keys
+  }, [cells, at])
+  const current = found?.current?.sheet === at ? found.current : null
   const [menu, setMenu] = useState<MenuAt | null>(null)
   if (menu && menu.sheet !== at) setMenu(null)
   const open = menu?.sheet === at ? menu : null
@@ -414,6 +450,9 @@ export function TableView({ name, table, onSheet, onSort, onFilter }: TableViewP
         label={table.sheets.length > 1 ? `${name}, ${sheetName(sheet, at)}` : name}
         open={open?.column ?? null}
         selected={selected}
+        marks={marks}
+        current={current}
+        seq={found?.seq ?? 0}
         onMenu={onMenu}
         onSelect={onSelect}
       />

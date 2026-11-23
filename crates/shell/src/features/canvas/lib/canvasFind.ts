@@ -33,7 +33,7 @@ export function plainText(markdown: string): string {
   return parseMarkdown(markdown).map(blockText).join('\n')
 }
 
-const fold = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+export const fold = (text: string): string => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
 const folded = new WeakMap<CanvasCard, string>()
 function cardText(card: CanvasCard): string {

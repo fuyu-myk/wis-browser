@@ -6,9 +6,9 @@ export const typing = (target: EventTarget | null): boolean =>
 
 export const presenting = (): boolean => document.querySelector('.canvas-show') !== null
 
-/** A deck's slide button, which leaves the arrow keys to the canvas. */
-export const slideButton = (target: EventTarget | null): boolean =>
-  target instanceof Element && target.closest('.canvas-deck-thumb') !== null
+/** A deck's slide button or a table's button, which leave the arrow keys to the canvas. */
+export const keyButton = (target: EventTarget | null): boolean =>
+  target instanceof Element && target.closest('.canvas-deck-thumb, .canvas-table button') !== null
 
 /** The slide whose button `target` is in, if any. */
 export function thumbSlide(target: EventTarget | null): number | undefined {

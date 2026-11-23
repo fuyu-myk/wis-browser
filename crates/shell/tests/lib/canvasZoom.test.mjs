@@ -88,3 +88,26 @@ describe('what a fit shows', () => {
     near(zoom.fitBoxes([{ x: 0, y: 0, w: 100, h: 100 }], W, H), { x: W / 2 - 50, y: H / 2 - 50, k: 1 })
   })
 })
+
+describe('whether a card can be read where it is', () => {
+  const box = { x: 100, y: 100, w: 400, h: 300 }
+
+  test('yes when it shows whole at a readable zoom', () => {
+    assert.equal(zoom.readable(box, { x: 0, y: 0, k: 1 }, W, H), true)
+    assert.equal(zoom.readable(box, { x: 0, y: 0, k: zoom.READ_ZOOM }, W, H), true)
+  })
+
+  test('no when part of it is off screen', () => {
+    assert.equal(zoom.readable(box, { x: -150, y: 0, k: 1 }, W, H), false)
+    assert.equal(zoom.readable(box, { x: 0, y: 600, k: 1 }, W, H), false)
+  })
+
+  test('no when it is too small to read but would fit larger', () => {
+    assert.equal(zoom.readable(box, { x: 0, y: 0, k: 0.3 }, W, H), false)
+  })
+
+  test('yes for a card too big to read whole, once fitted', () => {
+    const big = { x: 0, y: 0, w: 4000, h: 3000 }
+    assert.equal(zoom.readable(big, zoom.viewToFit(big, W, H), W, H), true)
+  })
+})

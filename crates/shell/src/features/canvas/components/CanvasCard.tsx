@@ -6,6 +6,7 @@ import { titleOf } from '@/features/canvas/lib/canvasAgent'
 import { DeckUnit, shownSlide } from '@/features/canvas/lib/canvasDeck'
 import type { FilterRule, TableSort } from '@/features/canvas/lib/canvasTable'
 import type { MarkEdit } from '@/features/canvas/lib/deckMarks'
+import type { CellFinds } from '@/features/canvas/lib/tableFind'
 import { addQuote } from '@/features/canvas/lib/deckQuote'
 import { imageSrc } from '@/features/canvas/lib/canvasImages'
 import type { Next } from '@/features/canvas/lib/canvasMindMap'
@@ -56,6 +57,7 @@ interface CardProps {
   paused: boolean
   /** Whether an image card is drawn larger than its preview. */
   sharp: boolean
+  found?: CellFinds
   handlers: CardHandlers
 }
 
@@ -112,7 +114,7 @@ function onBlockScrollbar(e: ReactPointerEvent<HTMLElement>): boolean {
   return across || down
 }
 
-export const Card = memo(function Card({ card, selected, alone, editing, live, paused, sharp, handlers }: CardProps) {
+export const Card = memo(function Card({ card, selected, alone, editing, live, paused, sharp, found, handlers }: CardProps) {
   const html = card.kind === 'html'
   const image = card.image
   const still = !editing && !live
@@ -228,7 +230,14 @@ export const Card = memo(function Card({ card, selected, alone, editing, live, p
           onMenu={presenter ? (at) => presenter.menu(id, at) : undefined}
         />
       ) : table ? (
-        <TableView name={card.text || 'Table'} table={table} onSheet={sheet} onSort={sort} onFilter={filter} />
+        <TableView
+          name={card.text || 'Table'}
+          table={table}
+          onSheet={sheet}
+          onSort={sort}
+          onFilter={filter}
+          found={found}
+        />
       ) : editing ? (
         <CardEditor
           text={card.text}

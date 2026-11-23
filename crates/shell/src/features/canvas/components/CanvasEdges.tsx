@@ -29,6 +29,23 @@ const MARKERS = [
   { id: 'canvas-arrow-start-on', on: true, start: true },
 ] as const
 
+/** Picking an arrow, and keeping the elements that draw each one by its id. */
+export function edgeHandlers(els: Map<string, SVGGraphicsElement[]>, pick: (id: string) => void) {
+  return {
+    pick(id: string, e: ReactPointerEvent<SVGElement>) {
+      if (e.button !== 0) return
+      e.stopPropagation()
+      pick(id)
+    },
+    register(id: string, el: SVGPathElement | SVGTextElement | null) {
+      if (!el) return
+      const list = (els.get(id) ?? []).filter((p) => p.isConnected)
+      if (!list.includes(el)) list.push(el)
+      els.set(id, list)
+    },
+  }
+}
+
 export function CanvasEdges({ edges, boxOf, selected, linking, onPick, register }: CanvasEdgesProps) {
   return (
     <svg className="canvas-edges" width="1" height="1" aria-hidden>

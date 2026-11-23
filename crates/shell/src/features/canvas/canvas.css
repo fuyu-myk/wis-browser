@@ -2024,6 +2024,36 @@ body,
   width: 14px;
   height: 14px;
 }
+.canvas-find.is-scoped {
+  width: min(560px, calc(100vw - 280px));
+}
+.canvas-find-scope {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  max-width: 180px;
+  height: 22px;
+  padding: 0 0 0 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--text-primary);
+  font: 500 12px var(--font-sans);
+}
+.canvas-find-scope-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.canvas-find .canvas-find-scope button {
+  width: 20px;
+  height: 20px;
+}
+.canvas-find .canvas-find-scope button svg {
+  width: 10px;
+  height: 10px;
+}
 .canvas-find-input {
   flex: 1;
   min-width: 40px;

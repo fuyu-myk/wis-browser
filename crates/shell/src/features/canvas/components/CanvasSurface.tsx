@@ -53,19 +53,19 @@ import {
   type CanvasView,
 } from '@/features/canvas/lib/canvas'
 import { frameContents } from '@/features/canvas/lib/canvasCopy'
-import { deckStep } from '@/features/canvas/lib/canvasDeck'
 import { addCards, fitImages, keepRatio, needsFull, type SizeLimits } from '@/features/canvas/lib/canvasImages'
 import { pageCard } from '@/features/canvas/lib/deckPage'
 import { cx } from '@/lib/cx'
 
 import { Card, CardEditor, type CardHandlers, type Side } from '@/features/canvas/components/CanvasCard'
-import { CanvasEdges, type Linking } from '@/features/canvas/components/CanvasEdges'
+import { CanvasEdges, edgeHandlers as edgeHandlersOf, type Linking } from '@/features/canvas/components/CanvasEdges'
 import { Frame, type FrameHandlers } from '@/features/canvas/components/CanvasFrame'
 import { CanvasGroups, type GroupOutline } from '@/features/canvas/components/CanvasGroups'
 import { CanvasMenu } from '@/features/canvas/components/CanvasMenu'
 import { canvasMenuItems, menuCard, menuState, type CanvasCommands, type MenuCard } from '@/features/canvas/lib/canvasMenu'
 import { CanvasProps } from '@/features/canvas/components/CanvasProps'
 import { PageGhost, usePagePull } from '@/features/canvas/components/PagePull'
+import { cardKeys } from '@/features/canvas/components/cardKeys'
 import { deckHandlers } from '@/features/canvas/components/deckHandlers'
 import { follow, thumbSlide, transformOf, typing } from '@/features/canvas/components/dom'
 import { dragBase, paintDrag, type DragBase, type Dragged } from '@/features/canvas/components/paintDrag'
@@ -80,7 +80,7 @@ import { useCardHeights } from '@/features/canvas/hooks/useCardHeights'
 import { useViewportPointer } from '@/features/canvas/hooks/useViewportPointer'
 import { slantOf } from '@/features/canvas/lib/canvasShapes'
 import { FAR_ZOOM, useSurfaceView, viewTransform } from '@/features/canvas/hooks/useSurfaceView'
-import { chosenBoxes, contentBoxes } from '@/features/canvas/lib/canvasZoom'
+import { chosenBoxes, contentBoxes, readable } from '@/features/canvas/lib/canvasZoom'
 import { foundBoxes } from '@/features/canvas/lib/canvasFind'
 import { toggleTask } from '@/features/canvas/lib/canvasTasks'
 import { useCanvasFind } from '@/features/canvas/hooks/useCanvasFind'
@@ -397,6 +397,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
   const refit = useCardFit(doc, cardEls, sizing, onFit)
 
   const onlySelected = () => (selectedRef.current.size === 1 ? [...selectedRef.current][0] : undefined)
+  const keys = cardKeys({ doc: docRef, els: cardEls.current, fit: (grow) => props.current.onFit(grow), move: mind.step })
   useCanvasKeys({
     selecting: () => selectedRef.current.size > 0,
     picking: () => pickedRef.current !== null,
@@ -411,7 +412,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     },
     ...commands,
     canDuplicate: () => copying.canDuplicate(),
-    find: () => finding.show(),
+    find: () => finding.show(onlySelected()),
     branch(way) {
       const id = onlySelected()
       if (id !== undefined) mind.branch(id, way)
@@ -419,10 +420,12 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     },
     step(way) {
       const id = onlySelected()
-      const flipped = id === undefined ? null : deckStep(docRef.current, id, way)
-      if (flipped) props.current.onFit(() => flipped)
-      else if (id !== undefined) mind.step(id, way)
+      if (id !== undefined) keys.step(id, way)
       return id !== undefined
+    },
+    page(key) {
+      const id = onlySelected()
+      return id !== undefined && keys.page(id, key)
     },
     selectAll: () => select(new Set(docRef.current.cards.map((c) => c.id))),
     undo: () => props.current.onUndo(),
@@ -488,6 +491,12 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
   const finding = useCanvasFind(doc, {
     els: { cards: cardEls.current, frames: frameEls.current, edges: edgeEls.current },
     go: (found) => fitTo(foundBoxes(docRef.current, boxOf, found)),
+    sheet: (id, at) => handlers.sheet(id, at),
+    show(id) {
+      const card = docRef.current.cards.find((c) => c.id === id)
+      const { w, h } = size()
+      if (card && !readable(boxOf(card), view.current, w, h)) fitTo([boxOf(card)])
+    },
     done: () => viewportRef.current?.focus({ preventScroll: true }),
   })
   const copying = useCanvasCopy(viewportRef, pointer, canvasPoint, {
@@ -633,19 +642,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
     }),
   }).current
 
-  const edgeHandlers = useRef({
-    pick(id: string, e: ReactPointerEvent<SVGElement>) {
-      if (e.button !== 0) return
-      e.stopPropagation()
-      pick({ kind: 'edge', id })
-    },
-    register(id: string, el: SVGPathElement | SVGTextElement | null) {
-      if (!el) return
-      const list = (edgeEls.current.get(id) ?? []).filter((p) => p.isConnected)
-      if (!list.includes(el)) list.push(el)
-      edgeEls.current.set(id, list)
-    },
-  }).current
+  const edgeHandlers = useRef(edgeHandlersOf(edgeEls.current, (id) => pick({ kind: 'edge', id }))).current
 
   const frameHandlers = useRef<FrameHandlers>({
     register(id, el) {
@@ -726,6 +723,7 @@ export function CanvasSurface({ doc, onChange, onView, onFit, onUndo, onRedo, on
               live={live === card.id}
               paused={paused(card)}
               sharp={needsFull(card, zoom, window.devicePixelRatio)}
+              found={finding.scope?.id === card.id ? (finding.inCard ?? undefined) : undefined}
               handlers={handlers}
             />
           ))}

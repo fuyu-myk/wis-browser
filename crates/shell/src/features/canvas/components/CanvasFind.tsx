@@ -7,6 +7,13 @@ import { ChevronDownIcon, ChevronUpIcon, SearchIcon, XIcon } from '@/lib/icons'
 const LEAVE_MS = 220
 
 const keepFocus = (e: MouseEvent) => e.preventDefault()
+const counted = (n: number) => n.toLocaleString('en-GB')
+
+function countText(find: CanvasFind): string {
+  const hidden = find.hidden > 0 ? ` · ${counted(find.hidden)} hidden by filters` : ''
+  if (find.count === 0) return `No results${hidden}`
+  return `${counted(find.current + 1)} of ${counted(find.count)}${find.more ? '+' : ''}${hidden}`
+}
 
 export function CanvasFindBar({ find }: { find: CanvasFind }) {
   const field = useRef<HTMLInputElement>(null)
@@ -27,7 +34,8 @@ export function CanvasFindBar({ find }: { find: CanvasFind }) {
   }, [find.summoned])
   if (!find.open && !leaving) return null
 
-  const count = find.matches.length
+  const count = find.count
+  const label = find.scope ? `Find in ${find.scope.name}` : 'Find on canvas'
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
     const again = (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'g'
     if (e.key === 'Escape') {
@@ -40,24 +48,42 @@ export function CanvasFindBar({ find }: { find: CanvasFind }) {
     }
   }
   return (
-    <div className={cx('canvas-find', { 'is-closing': leaving })} role="search" aria-label="Find on canvas">
+    <div
+      className={cx('canvas-find', { 'is-closing': leaving, 'is-scoped': find.scope !== null })}
+      role="search"
+      aria-label={label}
+    >
       <SearchIcon className="canvas-find-icon" />
+      {find.scope && (
+        <span className="canvas-find-scope" title={find.scope.name}>
+          <span className="canvas-find-scope-name">In {find.scope.name}</span>
+          <button
+            type="button"
+            aria-label="Find in the whole canvas"
+            title="Find in the whole canvas"
+            onMouseDown={keepFocus}
+            onClick={find.widen}
+          >
+            <XIcon />
+          </button>
+        </span>
+      )}
       <input
         ref={field}
         className="canvas-find-input"
         type="text"
         value={find.query}
-        placeholder="Find on canvas"
-        aria-label="Find on canvas"
+        placeholder={find.scope ? 'Find in this table' : 'Find in canvas'}
+        aria-label={label}
         maxLength={200}
         spellCheck={false}
         onChange={(e) => find.search(e.target.value)}
         onKeyDown={onKey}
       />
       <span className="canvas-find-count" role="status">
-        {leaving || find.query.trim() === '' ? '' : count === 0 ? 'No results' : `${find.current + 1} of ${count}`}
+        {leaving || find.query.trim() === '' ? '' : countText(find)}
       </span>
-      {find.hasHtml && (
+      {find.hasHtml && !find.scope && (
         <label className="canvas-find-html" title="Include HTML" onMouseDown={keepFocus}>
           <input
             type="checkbox"

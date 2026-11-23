@@ -33,6 +33,16 @@ export function viewBetween(from: CanvasView, to: CanvasView, t: number, w: numb
   return { x: w / 2 - x * k, y: h / 2 - y * k, k }
 }
 
+/** The zoom below which a card is too small to read. */
+export const READ_ZOOM = 0.5
+
+/** Whether `box` shows whole in a `w` by `h` viewport, at a zoom it can be read at or as large as it fits. */
+export function readable(box: Box, view: CanvasView, w: number, h: number): boolean {
+  const [left, top] = [box.x * view.k + view.x, box.y * view.k + view.y]
+  const whole = left >= 0 && top >= 0 && left + box.w * view.k <= w && top + box.h * view.k <= h
+  return whole && (view.k >= READ_ZOOM || view.k >= viewToFit(box, w, h).k - 1e-9)
+}
+
 /** Every card and frame on the canvas. */
 export function contentBoxes(doc: CanvasDoc, boxOf: BoxOf): Box[] {
   return [...doc.cards.map((c) => boxOf(c)), ...doc.frames]
