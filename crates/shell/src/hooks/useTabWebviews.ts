@@ -7,6 +7,7 @@ import { commands } from '@/bindings/commands'
 import type { Tab, TabId, WorkspaceId } from '@/bindings/types'
 import { isChromeUrl } from '@/lib/url'
 import { canParkOffscreen, currentPlatform } from '@/lib/platform'
+import { sleepVerdict, type HiddenTab } from '@/lib/tabSleep'
 import type { VideoPopoutController } from '@/features/video-popout/useVideoPopout'
 import { switchedAwayFrom } from '@/features/video-popout/videoPopout'
 
@@ -90,6 +91,11 @@ interface UseTabWebviewsArgs {
    */
   audibleTabIds?: ReadonlySet<TabId>
   /**
+   * Tabs doing work: never discarded by any sleep path, and their idle delay
+   * starts again once they finish.
+   */
+  busyTabIds?: ReadonlySet<TabId>
+  /**
    * Video-popout orchestration: a hidden tab playing video floats as the
    * native mini player instead of just hiding, and folds back inline when
    * it rejoins the layout. A popped-out tab is natively visible, so it is
@@ -154,6 +160,7 @@ export function useTabWebviews({
   forceSleepTabIds,
   onDiscardedChange,
   audibleTabIds,
+  busyTabIds,
   popout,
 }: UseTabWebviewsArgs): UseTabWebviewsReturn {
   const webviewsRef = useRef<Map<TabId, Webview>>(new Map())
@@ -190,8 +197,20 @@ export function useTabWebviews({
   onDiscardedRef.current = onDiscardedChange
   const audibleRef = useRef<ReadonlySet<TabId>>(audibleTabIds ?? new Set())
   audibleRef.current = audibleTabIds ?? new Set()
+  const busyRef = useRef<ReadonlySet<TabId>>(busyTabIds ?? new Set())
+  busyRef.current = busyTabIds ?? new Set()
   const popoutRef = useRef(popout)
   popoutRef.current = popout
+  const working = useCallback((id: TabId) => audibleRef.current.has(id) || busyRef.current.has(id), [])
+  const hiddenTab = useCallback(
+    (id: TabId): HiddenTab => ({
+      spared: (popoutRef.current?.isPopout(id) ?? false) || audibleRef.current.has(id),
+      busy: busyRef.current.has(id),
+      forced: forceSleepRef.current.has(id),
+      since: hiddenSinceRef.current.get(id) ?? null,
+    }),
+    [],
+  )
   // True while the current layout is a momentary hide-all.
   const transientRef = useRef(false)
   // The workspace each tab was last shown in.
@@ -238,8 +257,9 @@ export function useTabWebviews({
   // Taken over by another window while this one was still creating it.
   const handedOverRef = useRef(new Set<TabId>())
   // Asked to rebuild while still being created, which may have read the old
-  // settings: rebuilt as soon as the webview exists.
-  const rebuildWhenCreatedRef = useRef(new Set<TabId>())
+  // settings: rebuilt as soon as the webview exists, unless it is then audible
+  // or busy and the ask spares those.
+  const rebuildWhenCreatedRef = useRef(new Map<TabId, boolean>())
   // Asked to rebuild while popped out: rebuilt once it folds back in.
   const rebuildAfterPopoutRef = useRef(new Set<TabId>())
 
@@ -286,7 +306,7 @@ export function useTabWebviews({
 
   // Rebuild the listed tabs through the sleep path, so they keep their session
   // and come back under the new extensions or workspace hardening. Extensions
-  // spare audible and popped-out tabs; hardening folds a popped-out tab back
+  // spare audible, busy and popped-out tabs; hardening folds a popped-out tab back
   // and rebuilds it then.
   useEffect(() => {
     let cancelled = false
@@ -295,7 +315,7 @@ export function useTabWebviews({
     const rebuild = (ids: TabId[], spareAudible: boolean) => {
       for (const id of ids) {
         const wv = webviewsRef.current.get(id)
-        if (creatingRef.current.has(id)) rebuildWhenCreatedRef.current.add(id)
+        if (creatingRef.current.has(id)) rebuildWhenCreatedRef.current.set(id, spareAudible)
         if (!wv || (wv as unknown) === PENDING) continue
         if (popoutRef.current?.isPopout(id)) {
           if (!spareAudible) {
@@ -304,7 +324,7 @@ export function useTabWebviews({
           }
           continue
         }
-        if (spareAudible && audibleRef.current.has(id)) continue
+        if (spareAudible && working(id)) continue
         sleepWebview(id, wv)
       }
     }
@@ -314,7 +334,7 @@ export function useTabWebviews({
       cancelled = true
       unlistens.forEach((fn) => fn())
     }
-  }, [sleepWebview])
+  }, [sleepWebview, working])
 
   // Another window shows a tab whose webview this one held.
   useEffect(() => {
@@ -403,7 +423,8 @@ export function useTabWebviews({
       void createWebviewFor(window, tab, wsId, rect, restoreState).then(
         (wv) => {
           creatingRef.current.delete(tabId)
-          const rebuild = rebuildWhenCreatedRef.current.delete(tabId)
+          const spare = rebuildWhenCreatedRef.current.get(tabId)
+          const rebuild = rebuildWhenCreatedRef.current.delete(tabId) && !(spare && working(tabId))
           if (handedOverRef.current.delete(tabId)) return
           const stillLive = allTabsRef.current.some(
             (t) => t.id === tabId && !isChromeUrl(t.url),
@@ -438,7 +459,7 @@ export function useTabWebviews({
         },
       )
     },
-    [reconcileOne, recomputeDiscarded, sleepWebview],
+    [reconcileOne, recomputeDiscarded, sleepWebview, working],
   )
   ensureWebviewRef.current = ensureWebview
 
@@ -526,17 +547,9 @@ export function useTabWebviews({
         if ((wv as unknown) === PENDING) continue
         if (layoutRef.current.has(id)) continue // visible
         if (id === activeTabIdRef.current) continue
-        if (popoutRef.current?.isPopout(id)) continue // floating mini player
-        if (audibleRef.current.has(id)) continue // audibly playing
-        // Collapsed-folder tabs skip the idle delay.
-        if (!forceSleepRef.current.has(id)) {
-          const since = hiddenSinceRef.current.get(id)
-          if (since == null) {
-            hiddenSinceRef.current.set(id, now)
-            continue
-          }
-          if (now - since < thresholdMs) continue
-        }
+        const verdict = sleepVerdict(hiddenTab(id), now, thresholdMs)
+        if (verdict === 'start') hiddenSinceRef.current.set(id, now)
+        if (verdict !== 'sleep') continue
         sleepWebview(id, wv)
         visibilityRef.current.delete(id)
         hiddenSinceRef.current.delete(id)
@@ -545,13 +558,14 @@ export function useTabWebviews({
       if (changed) recomputeDiscarded()
     }, SWEEP_INTERVAL_MS)
     return () => clearInterval(interval)
-  }, [recomputeDiscarded, sleepWebview])
+  }, [hiddenTab, recomputeDiscarded, sleepWebview])
 
   // Discard collapsed-folder tabs the moment they're collapsed, rather than
   // waiting for the next sweep. The key collapses the set to a stable string so
-  // this only fires when membership actually changes. Audibility changes also
-  // re-run it: a playing tab is exempt while it sounds, and must be reaped as
-  // soon as it goes silent (pause, mute, media end), not a sweep-tick later.
+  // this only fires when membership actually changes. Audibility and work
+  // changes also re-run it: a playing or busy tab is exempt while it sounds or
+  // works, and must be reaped as soon as it goes silent (pause, mute, media
+  // end) or finishes, not a sweep-tick later.
   // So does the active tab: collapsing the folder the current tab sits in
   // leaves it exempt below, and it must be reaped the moment the user moves
   // away.
@@ -563,6 +577,7 @@ export function useTabWebviews({
     () => Array.from(audibleTabIds ?? []).sort().join(','),
     [audibleTabIds],
   )
+  const busyKey = useMemo(() => Array.from(busyTabIds ?? []).sort().join(','), [busyTabIds])
   useEffect(() => {
     if (!sleepEnabledRef.current) return
     const map = webviewsRef.current
@@ -570,8 +585,7 @@ export function useTabWebviews({
     for (const id of forceSleepRef.current) {
       if (id === activeTabIdRef.current) continue
       if (layoutRef.current.has(id)) continue
-      if (popoutRef.current?.isPopout(id)) continue
-      if (audibleRef.current.has(id)) continue // audibly playing
+      if (sleepVerdict(hiddenTab(id), 0, 0) !== 'sleep') continue
       const wv = map.get(id)
       if (wv == null || (wv as unknown) === PENDING) continue
       sleepWebview(id, wv)
@@ -580,7 +594,7 @@ export function useTabWebviews({
       changed = true
     }
     if (changed) recomputeDiscarded()
-  }, [forceSleepKey, audibleKey, activeTabId, recomputeDiscarded, sleepWebview])
+  }, [forceSleepKey, audibleKey, busyKey, activeTabId, hiddenTab, recomputeDiscarded, sleepWebview])
 
   // After a popout restore lands, the webview is hidden in the main window.
   useEffect(() => {

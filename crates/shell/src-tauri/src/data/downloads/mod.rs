@@ -30,11 +30,14 @@ use tauri::webview::{DownloadEvent, WebviewBuilder};
 use tauri::{AppHandle, Emitter, Manager, State, Wry};
 use tokio::sync::Notify;
 use url::Url;
-use wis_core::{DownloadId, DownloadStatus, UserSettings, UserSettingsPatch, WisError, WisResult};
+use wis_core::{
+    DownloadId, DownloadStatus, TabId, UserSettings, UserSettingsPatch, WisError, WisResult,
+};
 use wis_storage::DownloadRecord;
 
 use crate::state::AppState;
 
+pub(crate) mod engine;
 mod os;
 
 /// Sync mirror of the download-related settings, readable from wry's
@@ -92,6 +95,9 @@ pub struct DownloadItem {
     /// Set when Wis fetches the file itself rather than the engine.
     #[serde(skip)]
     pub stop: Option<Arc<Notify>>,
+    /// The tab that started it, which stays awake while it runs.
+    #[serde(skip)]
+    pub tab: Option<TabId>,
 }
 
 /// Wire download handling onto a remote webview builder. `private` marks
@@ -99,12 +105,13 @@ pub struct DownloadItem {
 pub fn attach_download_handler(builder: WebviewBuilder<Wry>, private: bool) -> WebviewBuilder<Wry> {
     builder.on_download(move |webview, event| match event {
         DownloadEvent::Requested { url, destination } => {
+            let tab = crate::tabs::busy::tab_of_label(webview.label());
             crate::pages::print_export::intercept(&url, destination)
-                || on_requested(webview.app_handle(), &url, destination, private)
+                || on_requested(webview.app_handle(), &url, destination, private, tab)
         }
         DownloadEvent::Finished { url, success, .. } => {
             if !crate::pages::print_export::finish(&webview, &url, success) {
-                on_finished(webview.app_handle(), &url, success);
+                engine::finished(webview.app_handle(), &url, success);
             }
             true
         }
@@ -352,7 +359,13 @@ fn spawn_open(mut cmd: std::process::Command) -> WisResult<()> {
 
 /// Decide the destination for a requested download and register it.
 /// Returning `false` denies the download.
-fn on_requested(app: &AppHandle, url: &Url, destination: &mut PathBuf, private: bool) -> bool {
+fn on_requested(
+    app: &AppHandle,
+    url: &Url,
+    destination: &mut PathBuf,
+    private: bool,
+    tab: Option<TabId>,
+) -> bool {
     let dir = match downloads_dir(app) {
         Ok(dir) => dir,
         Err(err) => {
@@ -414,7 +427,7 @@ fn on_requested(app: &AppHandle, url: &Url, destination: &mut PathBuf, private: 
     let total_bytes = None;
 
     *destination = path.clone();
-    let id = track(app, url, path, total_bytes, private, None);
+    let id = track(app, url, path, total_bytes, private, None, tab);
     spawn_progress_poller(app.clone(), id);
     true
 }
@@ -427,8 +440,9 @@ pub(crate) fn track(
     total_bytes: Option<u64>,
     private: bool,
     stop: Option<Arc<Notify>>,
+    tab: Option<TabId>,
 ) -> DownloadId {
-    let item = DownloadItem::in_progress(url, path, total_bytes, private, stop);
+    let item = DownloadItem::in_progress(url, path, total_bytes, private, stop, tab);
     let id = item.id;
     log::info!("download started: {url} -> {}", item.path.display());
     {
@@ -548,12 +562,13 @@ fn persist_last_dir(app: &AppHandle, dir: PathBuf) {
 }
 
 impl DownloadItem {
-    fn in_progress(
+    pub(crate) fn in_progress(
         url: &Url,
         path: PathBuf,
         total_bytes: Option<u64>,
         private: bool,
         stop: Option<Arc<Notify>>,
+        tab: Option<TabId>,
     ) -> Self {
         Self {
             id: DownloadId::new(),
@@ -570,6 +585,7 @@ impl DownloadItem {
             started_at_ms: now_ms(),
             cancellable: cfg!(target_os = "macos") || stop.is_some(),
             stop,
+            tab,
         }
     }
 
@@ -587,14 +603,16 @@ impl DownloadItem {
             started_at_ms: record.completed_at.timestamp_millis().max(0) as u64,
             cancellable: false,
             stop: None,
+            tab: None,
         }
     }
 }
 
 /// Mark the matching in-flight download finished.
+#[cfg(not(target_os = "macos"))]
 fn on_finished(app: &AppHandle, url: &Url, success: bool) {
-    // macOS reports no path on finish, so match the oldest in-flight engine
-    // download of this URL.
+    // The event names no path, so match the oldest in-flight engine download
+    // of this URL.
     let found = finish_where(
         app,
         |item| {
@@ -741,6 +759,7 @@ fn emit_changed(app: &AppHandle) {
     if let Err(err) = app.emit(DOWNLOADS_CHANGED_EVENT, ()) {
         log::warn!("emit {DOWNLOADS_CHANGED_EVENT} failed: {err}");
     }
+    crate::tabs::busy::refresh_downloads(app);
 }
 
 fn now_ms() -> u64 {
@@ -756,7 +775,7 @@ mod tests {
 
     fn item(stop: Option<Arc<Notify>>) -> DownloadItem {
         let url = Url::parse("https://example.com/a.zip").unwrap();
-        DownloadItem::in_progress(&url, PathBuf::from("a.zip"), None, false, stop)
+        DownloadItem::in_progress(&url, PathBuf::from("a.zip"), None, false, stop, None)
     }
 
     #[test]

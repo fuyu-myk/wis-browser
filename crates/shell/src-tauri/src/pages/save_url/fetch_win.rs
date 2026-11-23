@@ -89,6 +89,7 @@ pub(super) async fn start(
         response.content_length(),
         private,
         Some(Arc::clone(&stop)),
+        None,
     );
     tauri::async_runtime::spawn(stream(app.clone(), id, path, file, response, stop));
 

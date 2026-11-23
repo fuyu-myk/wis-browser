@@ -440,6 +440,8 @@ pub fn run() {
             // Per-tab audibility poll (tab audio icons + click-to-mute).
             tabs::audio::start_poll(app.handle().clone());
             tabs::archive::start(app.handle().clone());
+            #[cfg(target_os = "macos")]
+            data::downloads::engine::watch(app.handle());
             data::usage::start(app.handle().clone());
             canvas::page::start(app.handle().clone());
             #[cfg(target_os = "macos")]
@@ -657,6 +659,7 @@ pub fn run() {
             video_popout::close_video_popout,
             tabs::audio::set_tab_muted,
             tabs::audio::tab_audio_state,
+            tabs::busy::tab_busy_state,
             chrome::widget_panel::set_widget_panel_muted,
             chrome::widget_panel::widget_panel_muted,
             chrome::multi_window::new_window,

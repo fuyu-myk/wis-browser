@@ -146,6 +146,8 @@ pub struct AppState {
     /// Tab uuids whose webview reported audible playback on the last audio
     /// poll (see [`crate::tabs::audio`]).
     pub audible_tabs: std::sync::Mutex<HashSet<String>>,
+    /// Tabs doing work in the background (see [`crate::tabs::busy`]).
+    pub tab_busy: std::sync::Mutex<crate::tabs::busy::TabBusy>,
     /// Label of the focused Wis window, from window focus events.
     pub focused_window: std::sync::Mutex<Option<String>>,
     /// Site usage being metered and not yet stored (see [`crate::data::usage`]).
@@ -281,6 +283,7 @@ impl AppState {
             download_prefs: std::sync::Mutex::new(download_prefs),
             video_popout: std::sync::Mutex::new(Default::default()),
             audible_tabs: std::sync::Mutex::new(HashSet::new()),
+            tab_busy: std::sync::Mutex::new(Default::default()),
             focused_window: std::sync::Mutex::new(None),
             usage: std::sync::Mutex::new(wis_core::library::usage::UsageLedger::new(
                 std::time::Duration::from_secs(

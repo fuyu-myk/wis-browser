@@ -407,7 +407,7 @@ pub(crate) mod wkwebview;
 use wkwebview::*;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use wkwebview::{
-  cancel_download_to, last_download_expected_bytes, set_auth_challenge_hook,
+  cancel_download_to, last_download_expected_bytes, on_download_ended, set_auth_challenge_hook,
   set_configuration_hook, set_content_rule_block_hook, set_main_frame_download_policy,
   set_main_frame_navigation_hook, set_page_first_menu_hook, set_server_trust_evaluator,
   set_webpage_preferences_hook, take_last_page_load_error, AuthChallenge, AuthReply, PrintMargin,

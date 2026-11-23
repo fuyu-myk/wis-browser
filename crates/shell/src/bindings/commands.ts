@@ -1279,6 +1279,11 @@ export const commands = {
     return invoke('tab_audio_state')
   },
 
+  /** Tabs doing work in the background right now, which sleep spares. */
+  async tabBusyState(): Promise<TabId[]> {
+    return invoke('tab_busy_state')
+  },
+
   /** Mute or unmute widget `id`'s panel page (pings stay silent too). */
   async setWidgetPanelMuted(id: WidgetId, muted: boolean): Promise<void> {
     return invoke('set_widget_panel_muted', { id, muted })

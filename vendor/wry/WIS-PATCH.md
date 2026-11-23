@@ -673,6 +673,31 @@ shows the server's 401).
 Removal checklist: once wry lets the embedder answer authentication
 challenges, move `system/http_auth/mac.rs` onto that and drop the hook.
 
+## Twenty-fifth patch: a download outlives its web view (macOS) (Wis-original)
+
+`WKDownload.delegate` is weak and wry's download delegate belongs to the web
+view, so closing a tab (or sleeping it) mid-download released the delegate:
+WebKit still wrote the whole file, but its finish or failure reached no one
+(checked with an offscreen probe). Tauri also drops the download events of a
+web view it no longer has, so keeping the delegate alive is not enough alone.
+
+- `src/wkwebview/download.rs`: the fifth patch's registry entry also holds
+  the delegate, so it lives until the download ends; `unregister_download`
+  hands the entry back and the finish and fail callbacks hold it until they
+  return, as it may be the delegate's last reference. `wry::on_download_ended
+  (hook)` (`OnceLock`, first registration wins, `false` after) hears every
+  download's destination and success, after the web view's own handler.
+- `src/wkwebview/mod.rs`, `src/lib.rs`: re-export it.
+
+The shell (`data/downloads/engine.rs`) ends the listed download writing to
+that path; on macOS this is the only path that ends one, so two downloads of
+the same URL can no longer end each other. `cancel_download_to` releases the
+delegate it unregisters only after the cancel, outside the registry borrow.
+
+Removal checklist: once wry keeps a download's delegate for its lifetime and
+Tauri reports downloads of closed web views, drop the delegate from the
+registry, the hook and its re-exports, and `engine.rs`.
+
 ## Edition 2024 (wry 0.57)
 
 wry builds as edition 2024, so the patches keep the unsafe operations of their

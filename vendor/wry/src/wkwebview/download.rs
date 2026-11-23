@@ -1,6 +1,6 @@
 #[cfg(target_os = "macos")]
 use std::ptr::NonNull;
-use std::{cell::RefCell, env::current_dir, ptr::null_mut};
+use std::{cell::RefCell, env::current_dir, ptr::null_mut, sync::OnceLock};
 
 #[cfg(target_os = "macos")]
 use objc2::runtime::AnyObject;
@@ -20,21 +20,45 @@ use super::class::{
 };
 
 // WIS patch: live downloads keyed by destination path, so the embedder can
-// cancel one (`cancel_download_to`). Main-thread only, like every WKDownload
-// delegate callback. Registered when a download is accepted; unregistered on
-// finish/fail. See WIS-PATCH.md.
+// cancel one (`cancel_download_to`). Each keeps its delegate, which WebKit
+// holds only weakly, so a download outlives a web view closed under it. Main-thread
+// only, like every WKDownload delegate callback. Registered when a download is
+// accepted; unregistered on finish/fail. See WIS-PATCH.md.
 thread_local! {
-  static ACTIVE_DOWNLOADS: RefCell<Vec<(String, Retained<WKDownload>)>> =
+  static ACTIVE_DOWNLOADS: RefCell<Vec<(String, Retained<WKDownload>, Retained<WryDownloadDelegate>)>> =
     const { RefCell::new(Vec::new()) };
 }
 
-fn unregister_download(download: &WKDownload) {
+// WIS patch: told each download's destination and success when it ends, its
+// web view open or not. See WIS-PATCH.md.
+static DOWNLOAD_ENDED: OnceLock<Box<dyn Fn(&str, bool) + Send + Sync>> = OnceLock::new();
+
+/// WIS patch: `hook` hears of every download that finishes or fails, by
+/// destination, after the web view's own handler. First registration wins;
+/// `false` when one was already set.
+pub fn on_download_ended(hook: impl Fn(&str, bool) + Send + Sync + 'static) -> bool {
+  DOWNLOAD_ENDED.set(Box::new(hook)).is_ok()
+}
+
+/// Unregisters `download`, giving back its destination and delegate. The
+/// caller is that delegate, so it holds the entry until it returns: the
+/// registry may have kept the delegate's last reference.
+fn unregister_download(download: &WKDownload) -> Option<(String, Retained<WryDownloadDelegate>)> {
   let ptr: *const WKDownload = download;
   ACTIVE_DOWNLOADS.with(|list| {
-    list
-      .borrow_mut()
-      .retain(|(_, d)| Retained::as_ptr(d) != ptr)
-  });
+    let mut list = list.borrow_mut();
+    let pos = list
+      .iter()
+      .position(|(_, d, _)| Retained::as_ptr(d) == ptr)?;
+    let (path, _, delegate) = list.remove(pos);
+    Some((path, delegate))
+  })
+}
+
+fn ended(entry: Option<&(String, Retained<WryDownloadDelegate>)>, success: bool) {
+  if let (Some((path, _)), Some(hook)) = (entry, DOWNLOAD_ENDED.get()) {
+    hook(path, success);
+  }
 }
 
 /// WIS patch: cancel the in-flight download writing to `path`. Main thread
@@ -42,15 +66,17 @@ fn unregister_download(download: &WKDownload) {
 /// itself: WebKit suppresses the fail delegate for explicit cancels
 /// (`DownloadManager::cancelDownload` passes `IgnoreDidFailCallback::Yes`),
 /// so no delegate callback will do it. The entry is removed before the
-/// ObjC call so the registry borrow never spans potential reentry.
+/// ObjC call so the registry borrow never spans potential reentry, and its
+/// delegate is released only after the cancel, outside the borrow.
 pub fn cancel_download_to(path: &str) -> bool {
-  let download = ACTIVE_DOWNLOADS.with(|list| {
+  let entry = ACTIVE_DOWNLOADS.with(|list| {
     let mut list = list.borrow_mut();
-    let pos = list.iter().position(|(p, _)| p == path)?;
-    Some(list.remove(pos).1)
+    let pos = list.iter().position(|(p, _, _)| p == path)?;
+    let (_, download, delegate) = list.remove(pos);
+    Some((download, delegate))
   });
-  match download {
-    Some(download) => {
+  match entry {
+    Some((download, _delegate)) => {
       unsafe { download.cancel(None) };
       true
     }
@@ -178,6 +204,7 @@ pub(crate) fn download_policy(
             list.borrow_mut().push((
               download_destination.display().to_string(),
               download.retain(),
+              this.retain(),
             ))
           });
           let path = NSString::from_str(&download_destination.display().to_string());
@@ -195,7 +222,7 @@ pub(crate) fn download_policy(
 }
 
 pub(crate) fn download_did_finish(this: &WryDownloadDelegate, download: &WKDownload) {
-  unregister_download(download);
+  let entry = unregister_download(download);
   unsafe {
     let original_request = download.originalRequest().unwrap();
     let url = original_request.URL().unwrap().absoluteString().unwrap();
@@ -203,6 +230,7 @@ pub(crate) fn download_did_finish(this: &WryDownloadDelegate, download: &WKDownl
       completed_fn(url.to_string(), None, true);
     }
   }
+  ended(entry.as_ref(), true);
 }
 
 pub(crate) fn download_did_fail(
@@ -211,7 +239,7 @@ pub(crate) fn download_did_fail(
   error: &NSError,
   _resume_data: &NSData,
 ) {
-  unregister_download(download);
+  let entry = unregister_download(download);
   unsafe {
     #[cfg(debug_assertions)]
     {
@@ -225,4 +253,5 @@ pub(crate) fn download_did_fail(
       completed_fn(url.to_string(), None, false);
     }
   }
+  ended(entry.as_ref(), false);
 }

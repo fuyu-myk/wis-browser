@@ -3,6 +3,7 @@
 pub(crate) mod archive;
 pub(crate) mod audio;
 pub(crate) mod autoplay;
+pub(crate) mod busy;
 #[cfg(any(windows, test))]
 pub(crate) mod element_fullscreen;
 pub(crate) mod handover;

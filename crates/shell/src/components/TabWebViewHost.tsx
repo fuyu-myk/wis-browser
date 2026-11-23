@@ -16,6 +16,7 @@ import { useSavedAddresses } from '@/features/vault/hooks/useSavedAddresses'
 import { useSavedCards } from '@/features/vault/hooks/useSavedCards'
 import { useSignupOffer } from '@/features/vault/hooks/useSignupOffer'
 import { useTabAudio } from '@/features/tabs/hooks/useTabAudio'
+import { useTabBusy } from '@/features/tabs/hooks/useTabBusy'
 import { currentWebviewRadius, useTabWebviews, type Bounds, type WebviewLayout } from '@/hooks/useTabWebviews'
 import { useVideoPopout } from '@/features/video-popout/useVideoPopout'
 
@@ -196,6 +197,7 @@ export function TabWebViewHost({ state, onDiscardedChange }: TabWebViewHostProps
     enabled: state.settings.video_popout_enabled,
   })
   const tabAudio = useTabAudio()
+  const busyTabIds = useTabBusy()
 
   const { syncLayout } = useTabWebviews({
     createTabs,
@@ -207,6 +209,7 @@ export function TabWebViewHost({ state, onDiscardedChange }: TabWebViewHostProps
     forceSleepTabIds: collapsedFolderTabIds,
     onDiscardedChange,
     audibleTabIds: tabAudio.audible,
+    busyTabIds,
     popout,
   })
 

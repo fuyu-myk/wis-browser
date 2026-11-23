@@ -1,5 +1,6 @@
 //! Closes tabs left idle past `UserSettings::tab_archive_after` into Recently
-//! closed ([`wis_core::tabs::archive`]), sparing tabs playing audio or popped out.
+//! closed ([`wis_core::tabs::archive`]), sparing tabs playing audio, popped out
+//! or busy ([`crate::tabs::busy`]).
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -67,6 +68,7 @@ fn spared(state: &AppState) -> HashSet<TabId> {
         .active
         .as_ref()
         .and_then(|popout| popout.label.strip_prefix("tab-").map(str::to_owned));
+    let busy = state.tab_busy.lock().expect("tab_busy poisoned").ids();
     state
         .audible_tabs
         .lock()
@@ -76,5 +78,6 @@ fn spared(state: &AppState) -> HashSet<TabId> {
         .chain(popped)
         .filter_map(|uuid| uuid::Uuid::parse_str(&uuid).ok())
         .map(TabId::from_uuid)
+        .chain(busy)
         .collect()
 }
