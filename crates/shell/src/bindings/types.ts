@@ -336,8 +336,15 @@ export interface ImageBackground {
   blur: number
 }
 
+export interface SceneBackground {
+  /** One of the scenes in `features/scenes/lib/catalogue.ts`. */
+  scene: string
+  /** Darkening percent, 0..=80. */
+  dim: number
+}
+
 /** A workspace's custom background (externally tagged serde enum). */
-export type Background = { gradient: GradientSpec } | { image: ImageBackground }
+export type Background = { gradient: GradientSpec } | { image: ImageBackground } | { scene: SceneBackground }
 
 /** One mode's editable theme tokens (all hex colours). */
 export interface ModeTokens {
@@ -368,6 +375,7 @@ export interface CustomTheme {
 export interface BackgroundDrafts {
   gradient: GradientSpec | null
   image: ImageBackground | null
+  scene: SceneBackground | null
 }
 
 export interface Workspace {

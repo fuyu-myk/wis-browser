@@ -1,10 +1,10 @@
 /**
- * Per-workspace gradient editor, hosted on the settings page (Appearance).
+ * Per-workspace background editor, hosted on the settings page (Appearance).
  * Edits apply live (debounced through the coalesced persistence path) and
  * "Theme default" clears the override.
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { commands } from '@/bindings/commands'
@@ -12,9 +12,11 @@ import type {
   Background,
   GradientSpec,
   ImageBackground,
+  SceneBackground,
   Workspace,
 } from '@/bindings/types'
-import { defaultGradient, fitCss, gradientCss } from '@/features/workspaces/lib/background'
+import { SCENE_LIST } from '@/features/scenes/lib/catalogue'
+import { backgroundCss, defaultGradient, fitCss, gradientCss } from '@/features/workspaces/lib/background'
 import { PlusIcon, XIcon } from '@/lib/icons'
 import { BROWSER_STATE_KEY } from '@/hooks/useBrowserState'
 import { ColorPicker, Segmented } from '@/components/controls'
@@ -25,10 +27,13 @@ const MAX_ANGLE = 180
 const MAX_DIM = 80
 const MAX_BLUR = 40
 
+const ScenePreview = lazy(() => import('@/features/scenes/components/ScenePreview'))
+
 const MODE_OPTIONS = [
   { value: 'theme' as const, label: 'Theme' },
   { value: 'gradient' as const, label: 'Gradient' },
   { value: 'image' as const, label: 'Image' },
+  { value: 'scene' as const, label: 'Scene' },
 ]
 type Mode = (typeof MODE_OPTIONS)[number]['value']
 
@@ -46,15 +51,22 @@ export function BackgroundEditor({ ws }: BackgroundEditorProps) {
     ws.background && 'image' in ws.background
       ? ws.background.image
       : (ws.background_drafts?.image ?? null)
+  const storedScene =
+    ws.background && 'scene' in ws.background
+      ? ws.background.scene
+      : (ws.background_drafts?.scene ?? null)
   const [draft, setDraft] = useState<GradientSpec | null>(stored)
   const [imageDraft, setImageDraft] = useState<ImageBackground | null>(storedImage)
+  const [sceneDraft, setSceneDraft] = useState<SceneBackground | null>(storedScene)
   // Explicit mode: the inactive variants' drafts are kept around so toggling
   // Theme -> Gradient -> Image and back restores what the user configured.
   const activeMode: Mode = !ws.background
     ? 'theme'
     : 'gradient' in ws.background
       ? 'gradient'
-      : 'image'
+      : 'image' in ws.background
+        ? 'image'
+        : 'scene'
   const [mode, setModeState] = useState<Mode>(activeMode)
   const timerRef = useRef<number | null>(null)
 
@@ -63,6 +75,7 @@ export function BackgroundEditor({ ws }: BackgroundEditorProps) {
   useEffect(() => {
     setDraft(stored)
     setImageDraft(storedImage)
+    setSceneDraft(storedScene)
     setModeState(activeMode)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wsId])
@@ -95,6 +108,14 @@ export function BackgroundEditor({ ws }: BackgroundEditorProps) {
     }, APPLY_DEBOUNCE_MS)
   }
 
+  const updateScene = (next: SceneBackground) => {
+    setSceneDraft(next)
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+    timerRef.current = window.setTimeout(() => {
+      apply.mutate({ scene: next })
+    }, APPLY_DEBOUNCE_MS)
+  }
+
   // Switch to theme default, keeping the gradient/image drafts so the
   // other modes restore the user's configuration when reselected.
   const reset = () => {
@@ -119,6 +140,7 @@ export function BackgroundEditor({ ws }: BackgroundEditorProps) {
 
   const setMode = (next: Mode) => {
     if (next === mode) return
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
     if (next === 'theme') {
       reset()
     } else if (next === 'gradient') {
@@ -127,6 +149,11 @@ export function BackgroundEditor({ ws }: BackgroundEditorProps) {
       setDraft(seed)
       setModeState('gradient')
       apply.mutate({ gradient: seed })
+    } else if (next === 'scene') {
+      const seed = sceneDraft ?? { scene: SCENE_LIST[0].id, dim: 0 }
+      setSceneDraft(seed)
+      setModeState('scene')
+      apply.mutate({ scene: seed })
     } else if (imageDraft) {
       setModeState('image')
       apply.mutate({ image: imageDraft })
@@ -145,6 +172,47 @@ export function BackgroundEditor({ ws }: BackgroundEditorProps) {
       ariaLabel="Background type"
     />
   )
+
+  if (mode === 'scene' && sceneDraft) {
+    const backdrop = backgroundCss({ scene: sceneDraft }) ?? undefined
+    return (
+      <div className="kb-ws-bg">
+        {modeSelector}
+        <Suspense fallback={<div className="kb-ws-bg-preview is-scene" style={{ background: backdrop }} />}>
+          <ScenePreview sceneId={sceneDraft.scene} dim={sceneDraft.dim} backdrop={backdrop} />
+        </Suspense>
+        <Segmented
+          value={sceneDraft.scene}
+          onChange={(scene) => updateScene({ ...sceneDraft, scene })}
+          options={SCENE_LIST.map((s) => ({ value: s.id, label: s.name }))}
+          ariaLabel="Scene"
+        />
+        <label className="kb-ws-bg-angle">
+          <span>Dim</span>
+          <input
+            type="range"
+            min={0}
+            max={MAX_DIM}
+            value={sceneDraft.dim}
+            onChange={(e) => updateScene({ ...sceneDraft, dim: Number(e.target.value) })}
+            aria-label="Scene dim"
+          />
+          <input
+            type="number"
+            className="kb-ws-bg-angle-num"
+            min={0}
+            max={MAX_DIM}
+            value={sceneDraft.dim}
+            onChange={(e) => {
+              const dim = Math.min(MAX_DIM, Math.max(0, Math.round(Number(e.target.value))))
+              if (Number.isFinite(dim)) updateScene({ ...sceneDraft, dim })
+            }}
+            aria-label="Scene dim percent"
+          />
+        </label>
+      </div>
+    )
+  }
 
   if (mode === 'image' && imageDraft) {
     return (

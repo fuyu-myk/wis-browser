@@ -64,7 +64,7 @@ pub struct Workspace {
     /// unchanged. See [`crate::tabs::pane`].
     #[serde(default)]
     pub pane_tree: Option<PaneNode>,
-    /// Custom page background (gradient or imported wallpaper). `None` uses
+    /// Custom page background (gradient, imported wallpaper or scene). `None` uses
     /// the theme default. Serde-defaults to `None`.
     #[serde(default)]
     pub background: Option<Background>,
@@ -297,6 +297,7 @@ impl Workspace {
         match &background {
             Some(Background::Gradient(g)) => background_drafts.gradient = Some(g.clone()),
             Some(Background::Image(img)) => background_drafts.image = Some(img.clone()),
+            Some(Background::Scene(scene)) => background_drafts.scene = Some(scene.clone()),
             None => {}
         }
 

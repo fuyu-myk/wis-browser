@@ -25,6 +25,7 @@ pub use ai::chat::{
 };
 pub use appearance::background::{
     Background, BackgroundDrafts, GradientSpec, GradientStop, ImageBackground, ImageFit,
+    SceneBackground,
 };
 pub use appearance::design::{
     ChromeDesign, CloseButton, CornerStyle, Density, FolderStyle, GlassIntensity, GlassScopes,

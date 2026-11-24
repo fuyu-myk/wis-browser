@@ -1,11 +1,12 @@
 // Workspace background CSS (`features/workspaces/lib/background.ts`): gradient stops and opacity,
-// the image dim overlay, image fit, and the editor's seed gradients.
+// the image dim overlay, image fit, scene backdrops, and the editor's seed gradients.
 
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 
 import { backgroundCss, defaultGradient, fitCss, gradientCss } from '../../src/features/workspaces/lib/background.ts'
+import { sceneById } from '../../src/features/scenes/lib/catalogue.ts'
 
 const spec = (opacity, stops = [
   { color: '#ff0000', position: 0 },
@@ -36,6 +37,22 @@ describe('gradients', () => {
 
   test('a gradient background is the gradient itself', () => {
     assert.equal(backgroundCss({ gradient: spec(100) }), gradientCss(spec(100)))
+  })
+})
+
+describe('scenes', () => {
+  const scene = (id, dim) => ({ scene: { scene: id, dim } })
+
+  test('a scene shows its backdrop under the dim overlay until it draws', () => {
+    assert.equal(
+      backgroundCss(scene('aurora', 25)),
+      `linear-gradient(rgba(0, 0, 0, 0.25), rgba(0, 0, 0, 0.25)), ${sceneById('aurora').backdrop}`,
+    )
+    assert.match(backgroundCss(scene('aurora', 300)), /rgba\(0, 0, 0, 0\.80\)/)
+  })
+
+  test('a scene this build cannot draw falls back to the theme', () => {
+    assert.equal(backgroundCss(scene('lava', 0)), null)
   })
 })
 

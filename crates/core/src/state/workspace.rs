@@ -191,7 +191,7 @@ impl BrowserState {
     }
 
     /// Set or clear a workspace's custom background. Validated at the
-    /// boundary: an invalid gradient/image never enters state.
+    /// boundary: an invalid background never enters state.
     pub fn with_workspace_background(
         &self,
         id: WorkspaceId,

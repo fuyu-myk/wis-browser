@@ -173,6 +173,36 @@ fn workspace_background_survives_round_trip() {
 }
 
 #[test]
+fn a_scene_and_its_draft_survive_round_trip() {
+    let store = fresh_store();
+    let s0 = BrowserState::new_with_defaults();
+    let scene = wis_core::SceneBackground {
+        scene: "aurora".into(),
+        dim: 25,
+    };
+    let picked = s0.workspaces[0].with_background(Some(wis_core::Background::Scene(scene.clone())));
+    let state = BrowserState {
+        workspaces: vec![picked.clone()],
+        ..s0.clone()
+    };
+    store.save_state(&state).expect("save");
+    let loaded = store.load_state().expect("load").unwrap();
+    assert_eq!(
+        loaded.workspaces[0].background,
+        Some(wis_core::Background::Scene(scene.clone()))
+    );
+
+    let state = BrowserState {
+        workspaces: vec![picked.with_background(None)],
+        ..s0
+    };
+    store.save_state(&state).expect("save");
+    let loaded = store.load_state().expect("load").unwrap();
+    assert_eq!(loaded.workspaces[0].background, None);
+    assert_eq!(loaded.workspaces[0].background_drafts.scene, Some(scene));
+}
+
+#[test]
 fn a_workspace_s_lockdown_switch_survives_round_trip() {
     let store = fresh_store();
     let s0 = BrowserState::new_with_defaults();

@@ -29,6 +29,7 @@ const FALLBACK_CLASSES = ['fav-mint', 'fav-gray', 'fav-ink', 'fav-rose', 'fav-az
 const MAX_BUBBLES = 8
 
 const LaunchpadPet = lazy(() => import('@/features/launchpad-pet/components/LaunchpadPet'))
+const LaunchpadScene = lazy(() => import('@/features/scenes/components/LaunchpadScene'))
 
 /**
  * Editorial prompts shown in the hero. One is picked at random per launch so
@@ -75,6 +76,8 @@ export function NewTabPage({ activeTab }: NewTabPageProps) {
   // Same suggestion source + commit semantics as the top URL bar.
   const searchSettings = state?.settings
   const pet = state?.settings.launchpad_pet
+  const background = state?.workspaces.find((w) => w.id === activeWorkspaceId)?.background
+  const scene = background && 'scene' in background ? background.scene : null
   const { findOpenTab, switchToTab } = useOpenTabActions()
 
   const commit = useCallback(
@@ -187,6 +190,11 @@ export function NewTabPage({ activeTab }: NewTabPageProps) {
 
   return (
     <div className="kb-newtab-page" ref={rootRef}>
+      {scene ? (
+        <Suspense fallback={null}>
+          <LaunchpadScene sceneId={scene.scene} dim={scene.dim} />
+        </Suspense>
+      ) : null}
       {pet?.coat ? (
         <Suspense fallback={null}>
           <LaunchpadPet coatId={pet.coat} size={pet.size} hostRef={rootRef} />

@@ -1,6 +1,7 @@
 /** Pure helpers for workspace backgrounds (CSS generation + defaults). */
 
 import type { Background, GradientSpec, ImageBackground } from '@/bindings/types'
+import { sceneById } from '@/features/scenes/lib/catalogue'
 
 /** Hex stop colour (+ optional alpha byte) to rgba, with its alpha scaled
  * by the whole-gradient opacity factor. */
@@ -21,13 +22,20 @@ export function gradientCss(spec: GradientSpec): string {
   return `linear-gradient(${spec.angle}deg, ${stops})`
 }
 
+function dimLayer(percent: number): string {
+  const dim = (Math.min(80, Math.max(0, percent)) / 100).toFixed(2)
+  return `linear-gradient(rgba(0, 0, 0, ${dim}), rgba(0, 0, 0, ${dim}))`
+}
+
 /** Layered CSS background for a workspace background: gradients render
- * directly; images layer the dim overlay over the wis-asset URL. */
+ * directly; images and scene backdrops sit under the dim overlay. */
 export function backgroundCss(bg: Background): string | null {
   if ('gradient' in bg) return gradientCss(bg.gradient)
-  const img = bg.image
-  const dim = Math.min(80, Math.max(0, img.dim)) / 100
-  return `linear-gradient(rgba(0, 0, 0, ${dim.toFixed(2)}), rgba(0, 0, 0, ${dim.toFixed(2)})), url("wis-asset://wallpaper/${img.asset}")`
+  if ('scene' in bg) {
+    const scene = sceneById(bg.scene.scene)
+    return scene ? `${dimLayer(bg.scene.dim)}, ${scene.backdrop}` : null
+  }
+  return `${dimLayer(bg.image.dim)}, url("wis-asset://wallpaper/${bg.image.asset}")`
 }
 
 /** background-size / background-repeat for an image fit. */

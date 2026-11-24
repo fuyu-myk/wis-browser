@@ -3362,6 +3362,23 @@ body.glass-chrome .kb-content {
 /* The blurred layer must stay clipped to the page. */
 .has-custom-img .kb-newtab-page { overflow: hidden; }
 .has-custom-img .kb-newtab-page > * { position: relative; z-index: 1; }
+/* Scenes: a canvas under the launchpad content, faded in once it has drawn. */
+.has-custom-scene .kb-newtab-page { overflow: hidden; }
+.has-custom-scene .kb-newtab-page > * { position: relative; z-index: 1; }
+.kb-newtab-page > div.kb-scene {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+.kb-scene > canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transition: opacity 0.5s ease;
+}
+.kb-scene > canvas.on { opacity: 1; }
 /* The launchpad animal: images and marks placed by transform, under the launchpad content. */
 .kb-newtab-page > div.kb-pet {
   position: absolute;
@@ -4211,16 +4228,19 @@ body.glass-chrome .kb-content {
 [data-mode="dark"] .kb-hero .tagline {
   color: color-mix(in oklab, var(--text-primary) 75%, transparent);
 }
-/* Image wallpapers: hero text decouples from the theme. */
-body.has-custom-img .kb-hero .tagline {
+/* Image wallpapers and scenes: hero text decouples from the theme. */
+body.has-custom-img .kb-hero .tagline,
+body.has-custom-scene .kb-hero .tagline {
   color: rgba(255, 255, 255, 0.94);
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55), 0 2px 16px rgba(0, 0, 0, 0.40);
 }
-body.has-custom-img .kb-quicklink .ql-lbl {
+body.has-custom-img .kb-quicklink .ql-lbl,
+body.has-custom-scene .kb-quicklink .ql-lbl {
   color: rgba(255, 255, 255, 0.88);
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55), 0 1px 10px rgba(0, 0, 0, 0.35);
 }
-body.has-custom-img .kb-launch-mark {
+body.has-custom-img .kb-launch-mark,
+body.has-custom-scene .kb-launch-mark {
   filter: drop-shadow(0 1px 6px rgba(0, 0, 0, 0.35));
 }
 
@@ -7928,6 +7948,16 @@ body.motion-off .kb-wpanel-backdrop { animation-duration: 0s !important; }
   aspect-ratio: 16 / 10;
   height: auto;
   overflow: hidden;
+}
+.kb-ws-bg-preview.is-scene {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  height: auto;
+  overflow: hidden;
+}
+.kb-ws-bg-preview > .kb-scene {
+  position: absolute;
+  inset: 0;
 }
 .kb-ws-bg-preview-img {
   position: absolute;

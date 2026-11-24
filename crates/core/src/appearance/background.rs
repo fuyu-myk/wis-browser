@@ -1,9 +1,11 @@
-//! Per-workspace backgrounds: a custom gradient or an imported wallpaper.
+//! Per-workspace backgrounds: a custom gradient, an imported wallpaper or an
+//! animated scene.
 //!
 //! Pure data plus validation. Rendering happens in the chrome (the gradient
 //! becomes a CSS `linear-gradient`; an image is served via the `wis-asset`
-//! protocol from the content-addressed wallpaper store). All inputs cross an
-//! IPC boundary, so every variant validates before entering state.
+//! protocol from the content-addressed wallpaper store; a scene is drawn on
+//! the launchpad). All inputs cross an IPC boundary, so every variant
+//! validates before entering state.
 
 use serde::{Deserialize, Serialize};
 
@@ -15,6 +17,12 @@ pub const MAX_GRADIENT_STOPS: usize = 8;
 pub const MAX_IMAGE_DIM: u8 = 80;
 /// Image backdrop blur cap (px).
 pub const MAX_IMAGE_BLUR: u8 = 40;
+/// Scene dim cap (percent).
+pub const MAX_SCENE_DIM: u8 = 80;
+
+/// Every scene the launchpad can draw. Mirrors the shell's
+/// `features/scenes/lib/catalogue.ts`.
+pub const SCENES: &[&str] = &["aurora"];
 
 /// A workspace's background.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,6 +30,7 @@ pub const MAX_IMAGE_BLUR: u8 = 40;
 pub enum Background {
     Gradient(GradientSpec),
     Image(ImageBackground),
+    Scene(SceneBackground),
 }
 
 /// A linear gradient: CSS angle + ordered colour stops.
@@ -75,8 +84,18 @@ pub struct ImageBackground {
     pub blur: u8,
 }
 
+/// An animated scene on the launchpad.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SceneBackground {
+    /// One of [`SCENES`].
+    pub scene: String,
+    /// Darkening percent, `0..=MAX_SCENE_DIM`.
+    #[serde(default)]
+    pub dim: u8,
+}
+
 /// Last-configured settings for each background mode, kept so switching
-/// Theme -> Gradient -> Image and back restores what the user built. The
+/// between modes and back restores what the user built. The
 /// active mode lives in [`crate::workspaces::workspace::Workspace::background`]; these
 /// are the inactive modes' memories.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,11 +104,13 @@ pub struct BackgroundDrafts {
     pub gradient: Option<GradientSpec>,
     #[serde(default)]
     pub image: Option<ImageBackground>,
+    #[serde(default)]
+    pub scene: Option<SceneBackground>,
 }
 
 impl BackgroundDrafts {
     pub fn is_empty(&self) -> bool {
-        self.gradient.is_none() && self.image.is_none()
+        self.gradient.is_none() && self.image.is_none() && self.scene.is_none()
     }
 }
 
@@ -106,6 +127,7 @@ impl Background {
         match self {
             Background::Gradient(g) => g.validate(),
             Background::Image(img) => img.validate(),
+            Background::Scene(scene) => scene.validate(),
         }
     }
 }
@@ -150,6 +172,19 @@ impl ImageBackground {
         }
         if self.blur > MAX_IMAGE_BLUR {
             return Err(invalid("image blur is capped at 40 px"));
+        }
+
+        Ok(())
+    }
+}
+
+impl SceneBackground {
+    pub fn validate(&self) -> WisResult<()> {
+        if !SCENES.contains(&self.scene.as_str()) {
+            return Err(invalid("unknown scene"));
+        }
+        if self.dim > MAX_SCENE_DIM {
+            return Err(invalid("scene dim is capped at 80 percent"));
         }
 
         Ok(())
@@ -231,6 +266,50 @@ mod tests {
         img.dim = 0;
         img.blur = 41;
         assert!(Background::Image(img).validate().is_err());
+    }
+
+    fn aurora(dim: u8) -> SceneBackground {
+        SceneBackground {
+            scene: "aurora".into(),
+            dim,
+        }
+    }
+
+    #[test]
+    fn a_scene_must_be_one_this_build_draws_and_dim_is_capped() {
+        Background::Scene(aurora(0)).validate().unwrap();
+        Background::Scene(aurora(MAX_SCENE_DIM)).validate().unwrap();
+        assert!(Background::Scene(aurora(MAX_SCENE_DIM + 1))
+            .validate()
+            .is_err());
+        for scene in ["", "Aurora", "aurora ", "aurora/x", "lava"] {
+            let bg = Background::Scene(SceneBackground {
+                scene: scene.into(),
+                dim: 0,
+            });
+            assert!(bg.validate().is_err(), "{scene}");
+        }
+    }
+
+    #[test]
+    fn a_scene_is_externally_tagged_and_dim_defaults_to_zero() {
+        let bg: Background = serde_json::from_str(r#"{"scene":{"scene":"aurora"}}"#).unwrap();
+        assert_eq!(bg, Background::Scene(aurora(0)));
+        let json = serde_json::to_string(&Background::Scene(aurora(30))).unwrap();
+        assert_eq!(json, r#"{"scene":{"scene":"aurora","dim":30}}"#);
+    }
+
+    #[test]
+    fn drafts_holding_only_a_scene_are_not_empty() {
+        assert!(BackgroundDrafts::default().is_empty());
+        let drafts = BackgroundDrafts {
+            scene: Some(aurora(0)),
+            ..Default::default()
+        };
+        assert!(!drafts.is_empty());
+        let old: BackgroundDrafts =
+            serde_json::from_str(r#"{"gradient":null,"image":null}"#).unwrap();
+        assert_eq!(old.scene, None);
     }
 
     #[test]

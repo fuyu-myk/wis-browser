@@ -139,6 +139,9 @@ fn check_workspace(ws: &Workspace) -> WisResult<()> {
     if let Some(image) = &ws.background_drafts.image {
         image.validate()?;
     }
+    if let Some(scene) = &ws.background_drafts.scene {
+        scene.validate()?;
+    }
     if ws
         .custom_accent
         .as_deref()
@@ -181,7 +184,7 @@ fn grouped(n: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::appearance::background::{Background, GradientSpec};
+    use crate::appearance::background::{Background, GradientSpec, SceneBackground};
     use crate::library::backup::{
         BackupPayload, BookmarkBackup, CanvasBackup, HistoryBackup, WorkspaceBookmarks,
         WorkspaceCanvases, WorkspaceHistory,
@@ -431,6 +434,12 @@ mod tests {
             }),
             changed(&|w| w.background = Some(Background::Gradient(gradient.clone()))),
             changed(&|w| w.background_drafts.gradient = Some(gradient.clone())),
+            changed(&|w| {
+                w.background_drafts.scene = Some(SceneBackground {
+                    scene: "lava".into(),
+                    dim: 0,
+                })
+            }),
             changed(&|w| w.custom_accent = Some("red".into())),
             changed(&|w| w.icon = Some("nope".into())),
             changed(&|w| {
