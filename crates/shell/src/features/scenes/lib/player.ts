@@ -111,8 +111,9 @@ export function startScene(setup: SceneSetup): SceneHandle {
   /** Animation time and clock for this frame; a timed scene's still is its own moment of the year. */
   function moment(now: number, isStill: boolean): [number, SceneFrame] {
     const { time } = setup, values = (isStill ? opts?.still : opts?.live) ?? NO_CLOCK.opts
-    if (!time) return [isStill ? STILL_T : (now / 1000) % PERIOD_S, { ...NO_CLOCK, opts: values }]
-    return [isStill ? time.still.t : (now / 1000) % PERIOD_S, { ...clockFor(time, Date.now(), isStill), opts: values }]
+    const wall = Date.now(), extra = { opts: values, now: wall, still: isStill }
+    if (!time) return [isStill ? STILL_T : (now / 1000) % PERIOD_S, { ...NO_CLOCK, ...extra }]
+    return [isStill ? time.still.t : (now / 1000) % PERIOD_S, { ...clockFor(time, wall, isStill), ...extra }]
   }
 
   function frame(now: number): void {

@@ -30,7 +30,14 @@ pub const MAX_OPTION_ID: usize = 32;
 
 /// Every scene the launchpad can draw. Mirrors the shell's
 /// `features/scenes/lib/catalogue.ts`.
-pub const SCENES: &[&str] = &["aurora", "marina-bay", "golden-gate", "yosemite", "fuji"];
+pub const SCENES: &[&str] = &[
+    "aurora",
+    "night-sky",
+    "marina-bay",
+    "golden-gate",
+    "yosemite",
+    "fuji",
+];
 
 /// A workspace's background.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

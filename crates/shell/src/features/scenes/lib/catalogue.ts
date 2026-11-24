@@ -49,6 +49,17 @@ export const SCENE_LIST: readonly SceneEntry[] = [
     load: () => import('@/features/scenes/scenes/aurora').then((m) => m.AURORA),
   },
   {
+    id: 'night-sky',
+    name: 'Night sky',
+    backdrop: 'linear-gradient(180deg, #0a0d17 0%, #2b2531 13%, #171b2a 28%, #0e1424 55%, #161e30 77%, #05070b 80%)',
+    options: [
+      option('facing', 'Facing', 0, AUTO, ['north', 'North', 0.25], ['east', 'East', 0.5], ['south', 'South', 0.75],
+        ['west', 'West', 1]),
+      option('figures', 'Constellations', 1, ['off', 'Off', 0], ['on', 'On', 1]),
+    ],
+    load: () => import('@/features/scenes/scenes/night-sky').then((m) => m.NIGHT_SKY),
+  },
+  {
     id: 'marina-bay',
     name: 'Marina Bay',
     backdrop: 'linear-gradient(180deg, #2b3463 0%, #7a5a85 42%, #df8e68 70%, #1b2033 73%, #3a3550 100%)',

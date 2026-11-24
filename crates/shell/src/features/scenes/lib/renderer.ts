@@ -27,16 +27,36 @@ export interface SceneSource {
   glsl: string
   /** Backdrop samples per cell side. Above 1, scene() also runs that many times squared per cell for the backdrop. */
   fine?: number
+  /**
+   * For built-in scenes that place things in JavaScript: makes, once per renderer, what runs before each frame.
+   * Its cells reach the GLSL as `uCells` (texel 0, 0 is the pane's top-left cell), with `uMat` and `uVec`.
+   */
+  prepare?: () => ScenePrepare
 }
 
 /** The clock and options a scene draws with. */
 export interface SceneFrame extends SceneClock {
   /** Four option values, 0 to 1. */
   opts: readonly number[]
+  /** Milliseconds since the epoch. */
+  now: number
+  /** One frame only, as under Reduce Motion. */
+  still: boolean
 }
 
 /** For scenes that follow no clock. */
-export const NO_CLOCK: SceneFrame = { hour: 0, year: 0, sun: [0, 0], opts: [0, 0, 0, 0] }
+export const NO_CLOCK: SceneFrame = { hour: 0, year: 0, sun: [0, 0], opts: [0, 0, 0, 0], now: 0, still: false }
+
+/** What a scene's own code adds to a frame. */
+export interface SceneExtras {
+  /** RGBA for each of the pane's cells, row by row from the top. */
+  cells: Uint8Array
+  /** Column-major. */
+  mat: Float32Array
+  vec: readonly number[]
+}
+
+export type ScenePrepare = (frame: SceneFrame, field: Field) => SceneExtras
 
 /** Where a pane sits in the content area, in CSS pixels. */
 export interface SceneView {
@@ -95,6 +115,9 @@ uniform float uYear;
 uniform vec2 uSun;
 uniform vec4 uOpts;
 uniform float uFine;
+uniform sampler2D uCells;
+uniform mat3 uMat;
+uniform vec4 uVec;
 vec2 gSub = vec2(0.0);
 layout(location = 0) out vec4 outGlyph;
 layout(location = 1) out vec4 outBack;
@@ -214,11 +237,16 @@ export function createRenderer(canvas: HTMLCanvasElement, scene: SceneSource, ce
   const fine = Math.max(1, Math.min(4, Math.round(scene.fine ?? 1)))
   const fineTex = fine > 1 ? gl.createTexture() : null
   const fineFbo = fine > 1 ? gl.createFramebuffer() : null
+  const prepare = scene.prepare?.() ?? null
+  const cellsTex = prepare ? gl.createTexture() : null
+  let shown: SceneExtras | null = null
   let cols = 0, rows = 0
 
   const at = (p: WebGLProgram, names: readonly string[]) =>
     Object.fromEntries(names.map((n) => [n, gl.getUniformLocation(p, n)])) as Record<string, WebGLUniformLocation | null>
-  const fu = at(field, ['uGrid', 'uOrigin', 'uRows', 'uTime', 'uHour', 'uYear', 'uSun', 'uOpts', 'uFine'])
+  const fu = at(field, [
+    'uGrid', 'uOrigin', 'uRows', 'uTime', 'uHour', 'uYear', 'uSun', 'uOpts', 'uFine', 'uCells', 'uMat', 'uVec',
+  ])
   const gu = at(glyphs, ['uField', 'uAtlas', 'uBack', 'uCell', 'uOffset', 'uOrigin', 'uSize', 'uCanvasH', 'uDim', 'uRampLen', 'uAtlasCols'])
   const lens = [0, 1, 2, 3].map((i) => Math.max(1, [...(scene.ramps[i] ?? ' ')].length))
 
@@ -229,7 +257,10 @@ export function createRenderer(canvas: HTMLCanvasElement, scene: SceneSource, ce
     if (gw === cols && gh === rows) return
     cols = gw
     rows = gh
-    const textures = [[fieldTex, gl.NEAREST, 1], [backTex, gl.LINEAR, 1], [fineTex, gl.LINEAR, fine]] as const
+    shown = null
+    const textures = [
+      [fieldTex, gl.NEAREST, 1], [backTex, gl.LINEAR, 1], [fineTex, gl.LINEAR, fine], [cellsTex, gl.NEAREST, 1],
+    ] as const
     for (const [tex, filter, scale] of textures) {
       if (!tex) continue
       gl.activeTexture(gl.TEXTURE0)
@@ -253,11 +284,22 @@ export function createRenderer(canvas: HTMLCanvasElement, scene: SceneSource, ce
 
   return {
     draw(t, view, dim, frame = NO_CLOCK) {
-      const { grid, origin, size } = fieldOf(view, cw, ch, dpr)
+      const pane = fieldOf(view, cw, ch, dpr)
+      const { grid, origin, size } = pane
       resize(view, size)
       gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
       gl.viewport(0, 0, cols, rows)
       gl.useProgram(field)
+      const extras = prepare?.(frame, pane)
+      if (extras && extras !== shown) {
+        shown = extras
+        gl.activeTexture(gl.TEXTURE3)
+        gl.bindTexture(gl.TEXTURE_2D, cellsTex)
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, cols, rows, gl.RGBA, gl.UNSIGNED_BYTE, extras.cells)
+        gl.uniform1i(fu.uCells, 3)
+        gl.uniformMatrix3fv(fu.uMat, false, extras.mat)
+        gl.uniform4f(fu.uVec, extras.vec[0] ?? 0, extras.vec[1] ?? 0, extras.vec[2] ?? 0, extras.vec[3] ?? 0)
+      }
       gl.uniform2f(fu.uGrid, grid[0], grid[1])
       gl.uniform2f(fu.uOrigin, origin[0], origin[1])
       gl.uniform1f(fu.uRows, rows)
@@ -306,6 +348,7 @@ export function createRenderer(canvas: HTMLCanvasElement, scene: SceneSource, ce
       gl.deleteTexture(backTex)
       gl.deleteTexture(atlasTex)
       if (fineTex) gl.deleteTexture(fineTex)
+      if (cellsTex) gl.deleteTexture(cellsTex)
       gl.deleteFramebuffer(fbo)
       if (fineFbo) gl.deleteFramebuffer(fineFbo)
       gl.deleteBuffer(quad)
