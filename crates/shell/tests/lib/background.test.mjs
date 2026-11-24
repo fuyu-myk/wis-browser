@@ -9,6 +9,7 @@ import {
   backgroundCss, defaultGradient, fitCss, gradientCss, withSceneOption,
 } from '../../src/features/workspaces/lib/background.ts'
 import { sceneById } from '../../src/features/scenes/lib/catalogue.ts'
+import { DROP_BACKDROP } from '../../src/features/scenes/lib/dropins.ts'
 
 const spec = (opacity, stops = [
   { color: '#ff0000', position: 0 },
@@ -55,6 +56,9 @@ describe('scenes', () => {
 
   test('a scene this build cannot draw falls back to the theme', () => {
     assert.equal(backgroundCss(scene('lava', 0)), null)
+    // A drop-in shows the plain drop-in backdrop until it draws.
+    assert.ok(backgroundCss(scene('drop-0123456789ab', 0)).endsWith(`, ${DROP_BACKDROP}`))
+    assert.match(backgroundCss(scene('drop-0123456789ab', 40)), /rgba\(0, 0, 0, 0\.40\)/)
   })
 })
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 
-import { optionValues, sceneById } from '@/features/scenes/lib/catalogue'
+import { useSceneEntry } from '@/features/scenes/hooks/useSceneFiles'
+import { optionValues } from '@/features/scenes/lib/catalogue'
 import { startScene, type SceneHandle } from '@/features/scenes/lib/player'
 
 interface ScenePreviewProps {
@@ -19,7 +20,7 @@ export default function ScenePreview({ sceneId, dim, options, backdrop }: SceneP
   const handleRef = useRef<SceneHandle | null>(null)
   const dimRef = useRef(dim)
   dimRef.current = dim
-  const entry = sceneById(sceneId)
+  const entry = useSceneEntry(sceneId)
   const opts = entry
     ? { live: optionValues(entry, options, false), still: optionValues(entry, options, true) }
     : undefined
@@ -35,7 +36,8 @@ export default function ScenePreview({ sceneId, dim, options, backdrop }: SceneP
       .then((scene) => {
         if (cancelled) return
         handleRef.current = startScene({
-          layer, host: null, scene, dim: dimRef.current / 100, time: entry.time, opts: optsRef.current,
+          layer, host: null, scene, dim: dimRef.current / 100, time: entry.time ?? scene.time, opts: optsRef.current,
+          onLost: entry.lost,
           still: true,
         })
       })

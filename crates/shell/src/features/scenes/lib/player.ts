@@ -41,6 +41,8 @@ interface SceneSetup {
   still?: boolean
   time?: SceneTime
   opts?: SceneOpts
+  /** The GPU dropped the scene's context. */
+  onLost?: () => void
 }
 
 function sameValues(a: readonly number[], b: readonly number[]): boolean {
@@ -93,7 +95,12 @@ export function startScene(setup: SceneSetup): SceneHandle {
     dpr = window.devicePixelRatio
     watchDensity()
     const next = document.createElement('canvas')
-    next.addEventListener('webglcontextlost', () => { failed = true; next.classList.remove('on') })
+    next.addEventListener('webglcontextlost', () => {
+      if (next !== canvas) return
+      failed = true
+      next.classList.remove('on')
+      setup.onLost?.()
+    })
     layer.replaceChildren(next)
     try {
       canvas = next
@@ -113,7 +120,8 @@ export function startScene(setup: SceneSetup): SceneHandle {
     const { time } = setup, values = (isStill ? opts?.still : opts?.live) ?? NO_CLOCK.opts
     const wall = Date.now(), extra = { opts: values, now: wall, still: isStill }
     if (!time) return [isStill ? STILL_T : (now / 1000) % PERIOD_S, { ...NO_CLOCK, ...extra }]
-    return [isStill ? time.still.t : (now / 1000) % PERIOD_S, { ...clockFor(time, wall, isStill), ...extra }]
+    const t = isStill ? (time.still?.t ?? STILL_T) : (now / 1000) % PERIOD_S
+    return [t, { ...clockFor(time, wall, isStill), ...extra }]
   }
 
   function frame(now: number): void {

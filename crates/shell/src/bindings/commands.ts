@@ -82,6 +82,8 @@ import type {
   PageBlocks,
   StoreOffer,
   UpdateSummary,
+  SceneFileInfo,
+  ShaderScene,
 } from '@/bindings/types'
 
 export const commands = {
@@ -504,6 +506,30 @@ export const commands = {
    *  null when the user cancels. */
   async importWallpaper(): Promise<string | null> {
     return invoke('import_wallpaper')
+  },
+
+  /** The drop-in scene files kept, by name. */
+  async listSceneFiles(): Promise<SceneFileInfo[]> {
+    return invoke('list_scene_files')
+  },
+
+  /** Reads a scene file's text without keeping it; rejects a file that is not one. */
+  async checkSceneFile(text: string): Promise<ShaderScene> {
+    return invoke('check_scene_file', { text })
+  },
+
+  /** Keeps a scene file's text, replacing the one of the same name. */
+  async addSceneFile(text: string): Promise<SceneFileInfo> {
+    return invoke('add_scene_file', { text })
+  },
+
+  async readSceneFile(id: string): Promise<ShaderScene> {
+    return invoke('read_scene_file', { id })
+  },
+
+  /** Takes the scene out of every workspace, then deletes its file. */
+  async removeSceneFile(id: string): Promise<void> {
+    return invoke('remove_scene_file', { id })
   },
 
   /** Set or clear a workspace's custom background (null = theme default). */

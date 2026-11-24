@@ -162,6 +162,7 @@ pub async fn set_workspace_background(
     id: WorkspaceId,
     background: Option<wis_core::Background>,
 ) -> WisResult<Workspace> {
+    crate::data::scene_files::check_picked(&app, background.as_ref()).await?;
     mutate(&app, &state, |s| {
         let next = s.with_workspace_background(id, background.clone())?;
         let updated = next.workspace(id)?.clone();

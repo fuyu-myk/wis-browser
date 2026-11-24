@@ -14,7 +14,7 @@
  */
 
 import { PRELUDE } from '@/features/scenes/lib/prelude'
-import type { SceneClock } from '@/features/scenes/lib/sky'
+import type { SceneClock, SceneTime } from '@/features/scenes/lib/sky'
 
 export interface SceneSource {
   /** Up to four ramps of glyphs from faint to bright; each starts with a space. */
@@ -32,6 +32,8 @@ export interface SceneSource {
    * Its cells reach the GLSL as `uCells` (texel 0, 0 is the pane's top-left cell), with `uMat` and `uVec`.
    */
   prepare?: () => ScenePrepare
+  /** A clock the scene brings with it, as a drop-in does: the time zone's. */
+  time?: SceneTime
 }
 
 /** The clock and options a scene draws with. */
@@ -166,6 +168,9 @@ void main() {
   vec3 back = texture(uBack, vec2(local.x, uSize.y - local.y) / uSize).rgb;
   outColor = vec4(mix(back, f.rgb, ink) * (1.0 - uDim), 1.0);
 }`
+
+/** Lines of the field shader before a scene's own GLSL, to give its compile errors the scene's line numbers. */
+export const SCENE_LINE_OFFSET = FIELD('\u0000').split('\n').findIndex((line) => line.includes('\u0000'))
 
 function compile(gl: WebGL2RenderingContext, type: number, source: string): WebGLShader {
   const shader = gl.createShader(type)

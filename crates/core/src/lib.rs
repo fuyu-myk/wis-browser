@@ -25,7 +25,7 @@ pub use ai::chat::{
 };
 pub use appearance::background::{
     Background, BackgroundDrafts, GradientSpec, GradientStop, ImageBackground, ImageFit,
-    SceneBackground,
+    SceneBackground, SCENES,
 };
 pub use appearance::design::{
     ChromeDesign, CloseButton, CornerStyle, Density, FolderStyle, GlassIntensity, GlassScopes,
@@ -33,6 +33,10 @@ pub use appearance::design::{
 };
 pub use appearance::icon::{parse_icon_ref, IconRef};
 pub use appearance::layout::{LayoutMode, MotionLevel, RailSide, ThemeMode};
+pub use appearance::scene_file::{
+    is_drop_scene_id, new_drop_scene_id, parse_shader_scene, ShaderScene, MAX_SCENE_FILES,
+    MAX_SCENE_FILE_BYTES,
+};
 pub use appearance::theme::{CustomTheme, ModeTokens, ThemeFile, ThemeTokens, THEME_FILE_VERSION};
 pub use appearance::widget::{Widget, WidgetGroup, WidgetKind};
 pub use error::{WisError, WisResult};

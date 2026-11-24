@@ -1,7 +1,7 @@
 //! Workspace: a named group of tabs with its own accent colour,
 //! essentials, and privacy preset.
 
-use crate::appearance::background::{Background, BackgroundDrafts};
+use crate::appearance::background::{Background, BackgroundDrafts, SceneBackground, SCENES};
 use crate::ids::{ContainerId, TabFolderId, TabId, WorkspaceId};
 use crate::tabs::folder::TabFolder;
 use crate::tabs::pane::{PaneBranch, PaneNode, SplitDir};
@@ -288,6 +288,32 @@ impl Workspace {
 
         Self {
             tab_folders,
+            ..self.clone()
+        }
+    }
+
+    /// This workspace without the scene `id`: showing it, the workspace goes back to no background, and a scene
+    /// setup that remembers it keeps its dim and picks on the first built-in scene.
+    pub fn without_scene(&self, id: &str) -> Self {
+        let shows = matches!(&self.background, Some(Background::Scene(s)) if s.scene == id);
+        let scene = self
+            .background_drafts
+            .scene
+            .as_ref()
+            .map(|s| SceneBackground {
+                scene: if s.scene == id {
+                    SCENES[0].to_string()
+                } else {
+                    s.scene.clone()
+                },
+                ..s.clone()
+            });
+        Self {
+            background: if shows { None } else { self.background.clone() },
+            background_drafts: BackgroundDrafts {
+                scene,
+                ..self.background_drafts.clone()
+            },
             ..self.clone()
         }
     }

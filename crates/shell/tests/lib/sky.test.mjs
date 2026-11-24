@@ -79,6 +79,11 @@ describe('the clock a scene follows', () => {
     assert.equal(momentOf(place, 2026, 366, 12), zonedToUtc(2027, 1, 1, 12, place.tz))
   })
 
+  test('shows now, held still, for a scene without a moment of its own', () => {
+    const now = zonedToUtc(2027, 8, 9, 10, place.tz)
+    assert.deepEqual(clockFor({ place }, now, true), clockAt(place, now))
+  })
+
   test('shows the scene\'s own moment of this year when still, and now otherwise', () => {
     const time = { place, still: { day: 80, hour: 19.55, t: 40 } }
     const now = zonedToUtc(2027, 8, 9, 10, place.tz)

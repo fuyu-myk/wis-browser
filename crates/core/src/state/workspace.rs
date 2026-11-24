@@ -190,6 +190,18 @@ impl BrowserState {
         })
     }
 
+    /// Without the drop-in scene `id` in any workspace: those showing it go back to no background.
+    pub fn without_scene(&self, id: &str) -> Self {
+        Self {
+            workspaces: self
+                .workspaces
+                .iter()
+                .map(|w| w.without_scene(id))
+                .collect(),
+            ..self.clone()
+        }
+    }
+
     /// Set or clear a workspace's custom background. Validated at the
     /// boundary: an invalid background never enters state.
     pub fn with_workspace_background(

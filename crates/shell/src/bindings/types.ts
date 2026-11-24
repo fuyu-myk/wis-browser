@@ -337,12 +337,29 @@ export interface ImageBackground {
 }
 
 export interface SceneBackground {
-  /** One of the scenes in `features/scenes/lib/catalogue.ts`. */
+  /** One of the scenes in `features/scenes/lib/catalogue.ts`, or a drop-in's id (`drop-` and 12 hex digits). */
   scene: string
   /** Darkening percent, 0..=80. */
   dim: number
   /** The choice picked for each option, by scene and then option; an option left out shows its default. */
   options?: Record<string, Record<string, string>>
+}
+
+/** A drop-in scene file in the library (`data/scene_files.rs`). */
+export interface SceneFileInfo {
+  id: string
+  name: string
+  /** A digest of the file. */
+  version: string
+}
+
+/** A `.wisscene` file, read (`wis_core::ShaderScene`). */
+export interface ShaderScene {
+  name: string
+  ramps: string[]
+  fine: number
+  /** The whole file. */
+  glsl: string
 }
 
 /** A workspace's custom background (externally tagged serde enum). */

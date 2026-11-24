@@ -19,11 +19,11 @@ export interface SceneClock {
   sun: [number, number]
 }
 
-/** A scene that follows the clock at a place, and the moment it shows under Reduce Motion. */
+/** A scene that follows the clock at a place, and the moment it shows under Reduce Motion: without one, now. */
 export interface SceneTime {
   place: Place
   /** Day of the year (1 to 365), local hour, animation time, and choices for the options left unset. */
-  still: { day: number; hour: number; t: number; options?: Readonly<Record<string, string>> }
+  still?: { day: number; hour: number; t: number; options?: Readonly<Record<string, string>> }
 }
 
 export interface WallTime {
@@ -109,7 +109,7 @@ export function momentOf(place: Place, year: number, day: number, hour: number):
 
 /** The clock a timed scene shows at `ms`. */
 export function clockFor(time: SceneTime, ms: number, still: boolean): SceneClock {
-  if (!still) return clockAt(time.place, ms)
+  if (!still || !time.still) return clockAt(time.place, ms)
   const year = wallClock(ms, time.place.tz).y
   return clockAt(time.place, momentOf(time.place, year, time.still.day, time.still.hour))
 }

@@ -30,6 +30,8 @@ export interface SceneEntry {
   time?: SceneTime
   options?: readonly SceneOption[]
   load: () => Promise<SceneSource>
+  /** Drawing it lost the GPU; a drop-in is then skipped until its file changes. */
+  lost?: () => void
 }
 
 type Choice = [id: string, label: string, value: number]
@@ -127,7 +129,7 @@ export function optionValues(
   const values = [0, 0, 0, 0]
   for (const option of entry.options ?? []) {
     const find = (id: string | undefined) => option.choices.find((c) => c.id === id)
-    const stillChoice = still ? find(entry.time?.still.options?.[option.id]) : undefined
+    const stillChoice = still ? find(entry.time?.still?.options?.[option.id]) : undefined
     values[option.slot] = (find(picked?.[option.id]) ?? stillChoice ?? option.choices[0]).value
   }
   return values

@@ -426,6 +426,14 @@ mod tests {
             w.icon = Some("emoji:🌊".into());
         }))
         .unwrap();
+        check_profile(&changed(&|w| {
+            w.background = Some(Background::Scene(SceneBackground {
+                scene: "drop-0123456789ab".into(),
+                dim: 0,
+                options: Default::default(),
+            }))
+        }))
+        .unwrap();
 
         let refusals = [
             routed(UpstreamProxy::Socks5 {

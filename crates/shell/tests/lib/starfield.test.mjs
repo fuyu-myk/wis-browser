@@ -8,8 +8,9 @@ import { FIGURES, STARS } from '../../src/features/scenes/data/stars.ts'
 import { ZONES } from '../../src/features/scenes/data/zones.ts'
 import { sceneById } from '../../src/features/scenes/lib/catalogue.ts'
 import { siderealTime } from '../../src/features/scenes/lib/sky.ts'
+import { placeOf } from '../../src/features/scenes/lib/place.ts'
 import {
-  LETTERS, altAz, bestSidereal, createStarfield, facingOf, galacticTurn, placeOf, skyBasis, towards,
+  LETTERS, altAz, bestSidereal, createStarfield, facingOf, galacticTurn, skyBasis, towards,
 } from '../../src/features/scenes/lib/starfield.ts'
 
 const RAD = Math.PI / 180

@@ -16,7 +16,9 @@ import type {
   Workspace,
 } from '@/bindings/types'
 import { SCENE_LIST, sceneById } from '@/features/scenes/lib/catalogue'
+import { SceneFiles } from '@/features/scenes/components/SceneFiles'
 import { ScenePicker } from '@/features/scenes/components/ScenePicker'
+import { useSceneFiles } from '@/features/scenes/hooks/useSceneFiles'
 import {
   backgroundCss, defaultGradient, fitCss, gradientCss, withSceneOption,
 } from '@/features/workspaces/lib/background'
@@ -72,6 +74,10 @@ export function BackgroundEditor({ ws }: BackgroundEditorProps) {
         : 'scene'
   const [mode, setModeState] = useState<Mode>(activeMode)
   const timerRef = useRef<number | null>(null)
+  const sceneFiles = useSceneFiles()
+  /** The latest scene draft, for a file added after edits made while it was being checked. */
+  const sceneRef = useRef(sceneDraft)
+  sceneRef.current = sceneDraft
 
   // Editing follows the selected workspace.
   const wsId = ws.id
@@ -185,7 +191,27 @@ export function BackgroundEditor({ ws }: BackgroundEditorProps) {
         <Suspense fallback={<div className="kb-ws-bg-preview is-scene" style={{ background: backdrop }} />}>
           <ScenePreview sceneId={sceneDraft.scene} dim={sceneDraft.dim} options={picked} backdrop={backdrop} />
         </Suspense>
-        <ScenePicker value={sceneDraft.scene} onChange={(scene) => updateScene({ ...sceneDraft, scene })} />
+        <SceneFiles
+          key={ws.id}
+          selected={sceneDraft.scene}
+          files={sceneFiles}
+          onAdded={(scene) => {
+            if (sceneRef.current) updateScene({ ...sceneRef.current, scene })
+          }}
+          onRemoving={() => {
+            if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+          }}
+          onRemoved={() => {
+            setSceneDraft((d) => d && { ...d, scene: SCENE_LIST[0].id })
+            setModeState('theme')
+          }}
+        >
+          <ScenePicker
+            value={sceneDraft.scene}
+            files={sceneFiles}
+            onChange={(scene) => updateScene({ ...sceneDraft, scene })}
+          />
+        </SceneFiles>
         {sceneById(sceneDraft.scene)?.options?.map((option) => (
           <div key={option.id} className="kb-ws-bg-option">
             <span>{option.label}</span>

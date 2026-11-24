@@ -8013,6 +8013,26 @@ body.motion-off .kb-wpanel-backdrop { animation-duration: 0s !important; }
   color: var(--text-secondary);
 }
 .kb-ws-bg-option > .kb-segmented { justify-self: start; }
+/* Drop-in scene files: the scene tiles are also where a .wisscene file is dropped. */
+.kb-scene-files {
+  display: grid;
+  gap: 6px;
+  border-radius: var(--radius-md);
+  outline: 2px dashed transparent;
+  outline-offset: 3px;
+}
+.kb-scene-files.over { outline-color: var(--primary-400); }
+.kb-scene-files-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.kb-scene-files-hint { font-size: 11px; color: var(--text-tertiary); }
+.kb-scene-files-error {
+  margin: 0;
+  font-size: 11px;
+  color: var(--destructive, #c0392b);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.kb-scene-files-error:empty { margin-top: -6px; }
+.kb-ws-bg-add:disabled { opacity: 0.5; cursor: default; }
 
 /* -- Icon picker + icon rendering inside dots ---------------------------- */
 .kb-iconpick {

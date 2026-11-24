@@ -7,9 +7,9 @@
  */
 
 import { FIGURES, STARS } from '@/features/scenes/data/stars'
-import { ZONES } from '@/features/scenes/data/zones'
+import { placeOf } from '@/features/scenes/lib/place'
 import type { Field, SceneExtras, ScenePrepare } from '@/features/scenes/lib/renderer'
-import { siderealTime, wallClock } from '@/features/scenes/lib/sky'
+import { siderealTime } from '@/features/scenes/lib/sky'
 
 type Vec3 = readonly [number, number, number]
 
@@ -73,19 +73,6 @@ export function galacticTurn(basis: SkyBasis, out = new Float32Array(9)): Float3
 export function facingOf(value: number, lat: number): number {
   if (value < 0.125) return lat < 0 ? 0 : Math.PI
   return ((Math.round(value * 4) - 1) * Math.PI) / 2
-}
-
-/** The time zone's principal place, in degrees; elsewhere, such as UTC, the equator at the zone's offset. */
-export function placeOf(tz: string, ms: number): { lat: number; lon: number } {
-  if (Object.prototype.hasOwnProperty.call(ZONES, tz)) return { lat: ZONES[tz][0], lon: ZONES[tz][1] }
-  let offset = 0
-  try {
-    const w = wallClock(ms, tz)
-    offset = (Date.UTC(w.y, w.mo - 1, w.d) + w.h * 3_600_000 - ms) / 3_600_000
-  } catch {
-    // Not a zone at all: Greenwich.
-  }
-  return { lat: 0, lon: ((offset * 15 + 540) % 360) - 180 }
 }
 
 /** The sidereal time that puts the most of the Milky Way in view at latitude `lat` facing `facing` (radians). */

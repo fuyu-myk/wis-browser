@@ -2,6 +2,7 @@
 
 import type { Background, GradientSpec, ImageBackground, SceneBackground } from '@/bindings/types'
 import { sceneById, type SceneOption } from '@/features/scenes/lib/catalogue'
+import { DROP_BACKDROP, isDropSceneId } from '@/features/scenes/lib/dropins'
 
 /** Hex stop colour (+ optional alpha byte) to rgba, with its alpha scaled
  * by the whole-gradient opacity factor. */
@@ -32,8 +33,8 @@ function dimLayer(percent: number): string {
 export function backgroundCss(bg: Background): string | null {
   if ('gradient' in bg) return gradientCss(bg.gradient)
   if ('scene' in bg) {
-    const scene = sceneById(bg.scene.scene)
-    return scene ? `${dimLayer(bg.scene.dim)}, ${scene.backdrop}` : null
+    const backdrop = isDropSceneId(bg.scene.scene) ? DROP_BACKDROP : sceneById(bg.scene.scene)?.backdrop
+    return backdrop ? `${dimLayer(bg.scene.dim)}, ${backdrop}` : null
   }
   return `${dimLayer(bg.image.dim)}, url("wis-asset://wallpaper/${bg.image.asset}")`
 }

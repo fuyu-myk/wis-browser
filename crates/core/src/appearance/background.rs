@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::appearance::scene_file::is_drop_scene_id;
 use crate::error::{WisError, WisResult};
 
 /// Gradients keep a small, UI-manageable number of stops.
@@ -102,7 +103,7 @@ pub struct ImageBackground {
 /// An animated scene on the launchpad.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SceneBackground {
-    /// One of [`SCENES`].
+    /// One of [`SCENES`], or a drop-in's id, whose file is checked where the scene is picked.
     pub scene: String,
     /// Darkening percent, `0..=MAX_SCENE_DIM`.
     #[serde(default)]
@@ -199,7 +200,7 @@ impl ImageBackground {
 
 impl SceneBackground {
     pub fn validate(&self) -> WisResult<()> {
-        if !SCENES.contains(&self.scene.as_str()) {
+        if !SCENES.contains(&self.scene.as_str()) && !is_drop_scene_id(&self.scene) {
             return Err(invalid("unknown scene"));
         }
         if self.dim > MAX_SCENE_DIM {
@@ -343,13 +344,30 @@ mod tests {
         assert!(Background::Scene(aurora(MAX_SCENE_DIM + 1))
             .validate()
             .is_err());
-        for scene in ["", "Aurora", "aurora ", "aurora/x", "lava"] {
+        for scene in [
+            "",
+            "Aurora",
+            "aurora ",
+            "aurora/x",
+            "lava",
+            "drop-x",
+            "drop-0123456789AB",
+        ] {
             let bg = Background::Scene(SceneBackground {
                 scene: scene.into(),
                 ..aurora(0)
             });
             assert!(bg.validate().is_err(), "{scene}");
         }
+    }
+
+    #[test]
+    fn a_drop_in_scene_is_checked_by_the_shape_of_its_id_alone() {
+        let bg = Background::Scene(SceneBackground {
+            scene: "drop-0123456789ab".into(),
+            ..aurora(0)
+        });
+        bg.validate().unwrap();
     }
 
     #[test]

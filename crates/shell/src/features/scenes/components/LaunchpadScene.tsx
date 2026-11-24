@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 
-import { optionValues, sceneById } from '@/features/scenes/lib/catalogue'
+import { useSceneEntry } from '@/features/scenes/hooks/useSceneFiles'
+import { optionValues } from '@/features/scenes/lib/catalogue'
 import { startScene, type SceneHandle } from '@/features/scenes/lib/player'
 
 interface LaunchpadSceneProps {
@@ -17,7 +18,7 @@ export default function LaunchpadScene({ sceneId, dim, options }: LaunchpadScene
   const handleRef = useRef<SceneHandle | null>(null)
   const dimRef = useRef(dim)
   dimRef.current = dim
-  const entry = sceneById(sceneId)
+  const entry = useSceneEntry(sceneId)
   const opts = entry
     ? { live: optionValues(entry, options, false), still: optionValues(entry, options, true) }
     : undefined
@@ -34,7 +35,8 @@ export default function LaunchpadScene({ sceneId, dim, options }: LaunchpadScene
         if (cancelled) return
         const host = layer.closest<HTMLElement>('.kb-content-host')
         handleRef.current = startScene({
-          layer, host, scene, dim: dimRef.current / 100, time: entry.time, opts: optsRef.current,
+          layer, host, scene, dim: dimRef.current / 100, time: entry.time ?? scene.time, opts: optsRef.current,
+          onLost: entry.lost,
         })
       })
       .catch((err: unknown) => {
