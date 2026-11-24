@@ -22,7 +22,7 @@ pub const MAX_SCENE_DIM: u8 = 80;
 
 /// Every scene the launchpad can draw. Mirrors the shell's
 /// `features/scenes/lib/catalogue.ts`.
-pub const SCENES: &[&str] = &["aurora"];
+pub const SCENES: &[&str] = &["aurora", "marina-bay"];
 
 /// A workspace's background.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

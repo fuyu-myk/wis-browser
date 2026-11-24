@@ -7,19 +7,36 @@
  *
  * The grid spans the whole content area, so panes side by side each draw
  * their own slice of one scene.
+ *
+ * A scene with sharp shapes asks for a finer backdrop: one more pass draws
+ * only the backdrop, several samples to a cell, so edges land within part
+ * of a cell instead of blurring across a whole one.
  */
 
 import { PRELUDE } from '@/features/scenes/lib/prelude'
+import type { SceneClock } from '@/features/scenes/lib/sky'
 
 export interface SceneSource {
   /** Up to four ramps of glyphs from faint to bright; each starts with a space. */
   ramps: readonly string[]
   /**
    * Defines `vec4 scene(vec2 cell, vec2 grid, float t, inout int ramp, inout vec3 back)`: the glyph's colour,
-   * its brightness in `a` (which picks the glyph from the ramp), and in `back` the colour behind it.
+   * its brightness in `a` (which picks the glyph from the ramp), and in `back` the colour behind it. It may read
+   * `uHour`, `uYear`, `uSun` and `uOpts` (see `SceneFrame`), and, with a finer backdrop, `gSub` and `uFine`.
    */
   glsl: string
+  /** Backdrop samples per cell side. Above 1, scene() also runs that many times squared per cell for the backdrop. */
+  fine?: number
 }
+
+/** The clock and options a scene draws with. */
+export interface SceneFrame extends SceneClock {
+  /** Four option values, 0 to 1. */
+  opts: readonly number[]
+}
+
+/** For scenes that follow no clock. */
+export const NO_CLOCK: SceneFrame = { hour: 0, year: 0, sun: [0, 0], opts: [0, 0, 0, 0] }
 
 /** Where a pane sits in the content area, in CSS pixels. */
 export interface SceneView {
@@ -33,7 +50,7 @@ export interface SceneView {
 
 export interface SceneRenderer {
   /** Draws one frame at `t` seconds, darkened by `dim` (0 to 1). */
-  draw(t: number, view: SceneView, dim: number): void
+  draw(t: number, view: SceneView, dim: number, frame?: SceneFrame): void
   dispose(): void
 }
 
@@ -73,12 +90,22 @@ uniform vec2 uGrid;
 uniform vec2 uOrigin;
 uniform float uRows;
 uniform float uTime;
+uniform float uHour;
+uniform float uYear;
+uniform vec2 uSun;
+uniform vec4 uOpts;
+uniform float uFine;
+vec2 gSub = vec2(0.0);
 layout(location = 0) out vec4 outGlyph;
 layout(location = 1) out vec4 outBack;
 ${PRELUDE}
 ${glsl}
 void main() {
-  vec2 cell = uOrigin + vec2(floor(gl_FragCoord.x), uRows - 1.0 - floor(gl_FragCoord.y));
+  ivec2 at = ivec2(int(gl_FragCoord.x), int(uRows * uFine) - 1 - int(gl_FragCoord.y));
+  int fine = int(uFine + 0.5);
+  ivec2 inCell = at / fine;
+  vec2 cell = uOrigin + vec2(inCell);
+  gSub = (vec2(at - inCell * fine) + 0.5) / uFine - 0.5;
   int ramp = 0;
   vec3 back = vec3(0.0);
   vec4 c = scene(cell, uGrid, uTime, ramp, back);
@@ -184,11 +211,14 @@ export function createRenderer(canvas: HTMLCanvasElement, scene: SceneSource, ce
   const fieldTex = gl.createTexture()
   const backTex = gl.createTexture()
   const fbo = gl.createFramebuffer()
+  const fine = Math.max(1, Math.min(4, Math.round(scene.fine ?? 1)))
+  const fineTex = fine > 1 ? gl.createTexture() : null
+  const fineFbo = fine > 1 ? gl.createFramebuffer() : null
   let cols = 0, rows = 0
 
   const at = (p: WebGLProgram, names: readonly string[]) =>
     Object.fromEntries(names.map((n) => [n, gl.getUniformLocation(p, n)])) as Record<string, WebGLUniformLocation | null>
-  const fu = at(field, ['uGrid', 'uOrigin', 'uRows', 'uTime'])
+  const fu = at(field, ['uGrid', 'uOrigin', 'uRows', 'uTime', 'uHour', 'uYear', 'uSun', 'uOpts', 'uFine'])
   const gu = at(glyphs, ['uField', 'uAtlas', 'uBack', 'uCell', 'uOffset', 'uOrigin', 'uSize', 'uCanvasH', 'uDim', 'uRampLen', 'uAtlasCols'])
   const lens = [0, 1, 2, 3].map((i) => Math.max(1, [...(scene.ramps[i] ?? ' ')].length))
 
@@ -199,10 +229,12 @@ export function createRenderer(canvas: HTMLCanvasElement, scene: SceneSource, ce
     if (gw === cols && gh === rows) return
     cols = gw
     rows = gh
-    for (const [tex, filter] of [[fieldTex, gl.NEAREST], [backTex, gl.LINEAR]] as const) {
+    const textures = [[fieldTex, gl.NEAREST, 1], [backTex, gl.LINEAR, 1], [fineTex, gl.LINEAR, fine]] as const
+    for (const [tex, filter, scale] of textures) {
+      if (!tex) continue
       gl.activeTexture(gl.TEXTURE0)
       gl.bindTexture(gl.TEXTURE_2D, tex)
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gw, gh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gw * scale, gh * scale, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter)
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter)
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
@@ -212,10 +244,15 @@ export function createRenderer(canvas: HTMLCanvasElement, scene: SceneSource, ce
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, fieldTex, 0)
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, backTex, 0)
     gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1])
+    if (fineFbo) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fineFbo)
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, fineTex, 0)
+      gl.drawBuffers([gl.NONE, gl.COLOR_ATTACHMENT1])
+    }
   }
 
   return {
-    draw(t, view, dim) {
+    draw(t, view, dim, frame = NO_CLOCK) {
       const { grid, origin, size } = fieldOf(view, cw, ch, dpr)
       resize(view, size)
       gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
@@ -225,7 +262,18 @@ export function createRenderer(canvas: HTMLCanvasElement, scene: SceneSource, ce
       gl.uniform2f(fu.uOrigin, origin[0], origin[1])
       gl.uniform1f(fu.uRows, rows)
       gl.uniform1f(fu.uTime, t)
+      gl.uniform1f(fu.uHour, frame.hour)
+      gl.uniform1f(fu.uYear, frame.year)
+      gl.uniform2f(fu.uSun, frame.sun[0], frame.sun[1])
+      gl.uniform4f(fu.uOpts, frame.opts[0] ?? 0, frame.opts[1] ?? 0, frame.opts[2] ?? 0, frame.opts[3] ?? 0)
+      gl.uniform1f(fu.uFine, 1)
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+      if (fineFbo) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fineFbo)
+        gl.viewport(0, 0, cols * fine, rows * fine)
+        gl.uniform1f(fu.uFine, fine)
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+      }
 
       gl.bindFramebuffer(gl.FRAMEBUFFER, null)
       gl.viewport(0, 0, canvas.width, canvas.height)
@@ -237,7 +285,7 @@ export function createRenderer(canvas: HTMLCanvasElement, scene: SceneSource, ce
       gl.bindTexture(gl.TEXTURE_2D, atlasTex)
       gl.uniform1i(gu.uAtlas, 1)
       gl.activeTexture(gl.TEXTURE2)
-      gl.bindTexture(gl.TEXTURE_2D, backTex)
+      gl.bindTexture(gl.TEXTURE_2D, fineTex ?? backTex)
       gl.uniform1i(gu.uBack, 2)
       gl.uniform2f(gu.uCell, cw, ch)
       gl.uniform2f(gu.uOffset, view.offsetX * dpr, view.offsetY * dpr)
@@ -257,7 +305,9 @@ export function createRenderer(canvas: HTMLCanvasElement, scene: SceneSource, ce
       gl.deleteTexture(fieldTex)
       gl.deleteTexture(backTex)
       gl.deleteTexture(atlasTex)
+      if (fineTex) gl.deleteTexture(fineTex)
       gl.deleteFramebuffer(fbo)
+      if (fineFbo) gl.deleteFramebuffer(fineFbo)
       gl.deleteBuffer(quad)
       gl.getExtension('WEBGL_lose_context')?.loseContext()
     },

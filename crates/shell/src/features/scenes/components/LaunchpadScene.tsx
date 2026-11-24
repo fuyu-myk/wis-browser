@@ -25,7 +25,7 @@ export default function LaunchpadScene({ sceneId, dim }: LaunchpadSceneProps) {
       .then((scene) => {
         if (cancelled) return
         const host = layer.closest<HTMLElement>('.kb-content-host')
-        handleRef.current = startScene({ layer, host, scene, dim: dimRef.current / 100 })
+        handleRef.current = startScene({ layer, host, scene, dim: dimRef.current / 100, time: entry.time })
       })
       .catch((err: unknown) => {
         // eslint-disable-next-line no-console

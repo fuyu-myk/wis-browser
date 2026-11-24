@@ -27,7 +27,7 @@ export default function ScenePreview({ sceneId, dim, backdrop }: ScenePreviewPro
       .load()
       .then((scene) => {
         if (cancelled) return
-        handleRef.current = startScene({ layer, host: null, scene, dim: dimRef.current / 100, still: true })
+        handleRef.current = startScene({ layer, host: null, scene, dim: dimRef.current / 100, time: entry.time, still: true })
       })
       .catch((err: unknown) => {
         // eslint-disable-next-line no-console

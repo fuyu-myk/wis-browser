@@ -4,7 +4,10 @@
  * no size, and under Reduce Motion one still frame is drawn instead.
  */
 
-import { createRenderer, type SceneRenderer, type SceneSource, type SceneView } from '@/features/scenes/lib/renderer'
+import {
+  createRenderer, NO_CLOCK, type SceneFrame, type SceneRenderer, type SceneSource, type SceneView,
+} from '@/features/scenes/lib/renderer'
+import { clockFor, type SceneTime } from '@/features/scenes/lib/sky'
 import { motionStill } from '@/lib/motion'
 
 const FRAME_MS = 66
@@ -30,6 +33,9 @@ interface SceneSetup {
   dim: number
   /** One frame only, as under Reduce Motion. */
   still?: boolean
+  time?: SceneTime
+  /** The scene's four options, 0 to 1. */
+  opts?: readonly number[]
 }
 
 function viewOf(layer: HTMLElement, host: HTMLElement | null): SceneView | null {
@@ -92,6 +98,13 @@ export function startScene(setup: SceneSetup): SceneHandle {
     }
   }
 
+  /** Animation time and clock for this frame; a timed scene's still is its own moment of the year. */
+  function moment(now: number, isStill: boolean): [number, SceneFrame] {
+    const { time } = setup, opts = setup.opts ?? NO_CLOCK.opts
+    if (!time) return [isStill ? STILL_T : (now / 1000) % PERIOD_S, NO_CLOCK]
+    return [isStill ? time.still.t : (now / 1000) % PERIOD_S, { ...clockFor(time, Date.now(), isStill), opts }]
+  }
+
   function frame(now: number): void {
     raf = 0
     view = viewOf(layer, host)
@@ -99,7 +112,8 @@ export function startScene(setup: SceneSetup): SceneHandle {
     if (renderer && window.devicePixelRatio !== dpr) teardown()
     renderer ??= build()
     if (!renderer || !canvas) return
-    renderer.draw(still() ? STILL_T : (now / 1000) % PERIOD_S, view, dim)
+    const [t, clock] = moment(now, still())
+    renderer.draw(t, view, dim, clock)
     canvas.classList.add('on')
     schedule()
   }
