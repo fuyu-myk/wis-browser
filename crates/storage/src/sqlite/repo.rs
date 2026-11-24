@@ -461,17 +461,13 @@ fn load_workspaces(conn: &Connection) -> StorageResult<Vec<(Workspace, Container
             .map(serde_json::from_str)
             .transpose()?
             .unwrap_or_default();
-        let background_json: Option<String> = row.get(9)?;
-        let background = background_json
-            .as_deref()
-            .map(serde_json::from_str)
-            .transpose()?;
-        let background_drafts_json: Option<String> = row.get(11)?;
-        let background_drafts = background_drafts_json
-            .as_deref()
-            .map(serde_json::from_str)
-            .transpose()?
-            .unwrap_or_default();
+        let background = lenient(row.get::<_, Option<String>>(9)?, "background", &id_str);
+        let background_drafts = lenient(
+            row.get::<_, Option<String>>(11)?,
+            "background drafts",
+            &id_str,
+        )
+        .unwrap_or_default();
 
         let id = WorkspaceId::from(parse_uuid(&id_str)?);
         let name: String = row.get(1)?;
@@ -510,6 +506,20 @@ fn load_workspaces(conn: &Connection) -> StorageResult<Vec<(Workspace, Container
     }
 
     Ok(out)
+}
+
+/// A background a newer build saved, of a kind this one cannot draw, loads
+/// as none.
+fn lenient<T: serde::de::DeserializeOwned>(
+    json: Option<String>,
+    column: &str,
+    id: &str,
+) -> Option<T> {
+    serde_json::from_str(&json?)
+        .inspect_err(|err| {
+            tracing::warn!("storage: workspace {id}'s {column} did not read ({err}); left out")
+        })
+        .ok()
 }
 
 fn load_tabs(conn: &Connection) -> StorageResult<Vec<Tab>> {
@@ -659,4 +669,57 @@ fn uuid_string(id: Uuid) -> String {
 
 fn parse_uuid(s: &str) -> StorageResult<Uuid> {
     Uuid::parse_str(s).map_err(StorageError::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use wis_core::{Background, SceneBackground};
+
+    fn saved(background: &str, drafts: &str) -> BrowserState {
+        let mut conn = Connection::open_in_memory().expect("in-memory DB");
+        super::super::migrations::run(&mut conn).expect("migrations");
+        let tx = conn.transaction().unwrap();
+        save(&tx, &BrowserState::new_with_defaults()).unwrap();
+        tx.commit().unwrap();
+        conn.execute(
+            "UPDATE workspaces SET background = ?1, background_drafts = ?2",
+            params![background, drafts],
+        )
+        .unwrap();
+        load(&conn).unwrap().expect("a saved state")
+    }
+
+    fn scene(id: &str, dim: u8) -> SceneBackground {
+        SceneBackground {
+            scene: id.into(),
+            dim,
+        }
+    }
+
+    #[test]
+    fn a_background_kind_this_build_lacks_loads_as_none_and_spares_the_drafts() {
+        let state = saved(
+            r#"{"video":{"src":"clip.mp4"}}"#,
+            r#"{"scene":{"scene":"aurora","dim":10}}"#,
+        );
+        assert!(!state.workspaces.is_empty());
+        for w in &state.workspaces {
+            assert_eq!(w.background, None);
+            assert_eq!(w.background_drafts.scene, Some(scene("aurora", 10)));
+        }
+    }
+
+    #[test]
+    fn unreadable_drafts_load_as_none_and_an_unknown_scene_is_kept() {
+        let state = saved(
+            r#"{"scene":{"scene":"lava","dim":0}}"#,
+            r#"{"gradient":"spiral"}"#,
+        );
+        for w in &state.workspaces {
+            assert_eq!(w.background, Some(Background::Scene(scene("lava", 0))));
+            assert!(w.background_drafts.is_empty());
+        }
+    }
 }
