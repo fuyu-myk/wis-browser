@@ -104,6 +104,10 @@ fn settings_patch_round_trips_when_all_fields_set() {
         glass_enabled: Some(true),
         sidebar_collapsible: Some(false),
         focus_mode: Some(true),
+        launchpad_pet: Some(wis_core::LaunchpadPet {
+            coat: "duck/mallard".into(),
+            size: wis_core::PetSize::Small,
+        }),
         compact: Some(true),
         default_privacy_mode: Some(PrivacyMode::Strict),
         doh_resolver: Some("https://dns.example/dns-query".into()),

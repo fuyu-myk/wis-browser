@@ -43,6 +43,8 @@ pub struct UserSettings {
     /// Hides the tabs and the sidebar or rail, leaving the top row.
     #[serde(default)]
     pub focus_mode: bool,
+    #[serde(default)]
+    pub launchpad_pet: crate::LaunchpadPet,
     pub compact: bool,
     pub default_privacy_mode: PrivacyMode,
     pub doh_resolver: Option<String>,
@@ -494,6 +496,7 @@ impl Default for UserSettings {
             glass_enabled: true,
             sidebar_collapsible: true,
             focus_mode: false,
+            launchpad_pet: crate::LaunchpadPet::default(),
             compact: false,
             default_privacy_mode: PrivacyMode::Balanced,
             doh_resolver: Some(DEFAULT_DOH_RESOLVER.to_string()),
@@ -581,6 +584,8 @@ pub struct UserSettingsPatch {
     pub sidebar_collapsible: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub focus_mode: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launchpad_pet: Option<crate::LaunchpadPet>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compact: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -744,6 +749,9 @@ impl UserSettings {
                 .sidebar_collapsible
                 .unwrap_or(self.sidebar_collapsible),
             focus_mode: patch.focus_mode.unwrap_or(self.focus_mode),
+            launchpad_pet: patch
+                .launchpad_pet
+                .unwrap_or_else(|| self.launchpad_pet.clone()),
             compact: patch.compact.unwrap_or(self.compact),
             default_privacy_mode: patch
                 .default_privacy_mode
@@ -950,6 +958,37 @@ mod tests {
             ..Default::default()
         });
         assert!(!off.focus_mode);
+    }
+
+    #[test]
+    fn the_launchpad_animal_is_off_until_picked_and_kept_once_picked() {
+        let mut older = serde_json::to_value(UserSettings::default()).unwrap();
+        older.as_object_mut().unwrap().remove("launchpad_pet");
+        let read: UserSettings = serde_json::from_value(older).unwrap();
+        assert_eq!(read.launchpad_pet, crate::LaunchpadPet::default());
+
+        let fox = crate::LaunchpadPet {
+            coat: "fox/red".into(),
+            size: crate::PetSize::Large,
+        };
+        let picked = read.with_patch(UserSettingsPatch {
+            launchpad_pet: Some(fox.clone()),
+            ..Default::default()
+        });
+        assert_eq!(picked.launchpad_pet, fox);
+
+        // A coat or size a later build drops still loads, rather than failing the whole profile.
+        let mut newer = serde_json::to_value(UserSettings::default()).unwrap();
+        newer["launchpad_pet"] = serde_json::json!({ "coat": "cat/lion", "size": "huge" });
+        let read: UserSettings = serde_json::from_value(newer).unwrap();
+        assert_eq!(read.launchpad_pet.coat, "cat/lion");
+        assert_eq!(read.launchpad_pet.size, crate::PetSize::Medium);
+        assert_eq!(
+            picked
+                .with_patch(UserSettingsPatch::default())
+                .launchpad_pet,
+            fox
+        );
     }
 
     #[test]

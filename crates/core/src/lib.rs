@@ -68,6 +68,7 @@ pub use sites::zoom::{
 pub use state::BrowserState;
 pub use tabs::archive::TabArchiveAfter;
 pub use tabs::folder::TabFolder;
+pub use tabs::launchpad_pet::{LaunchpadPet, PetSize, PET_COATS};
 pub use tabs::new_tab::{
     default_shortcuts, sanitize_homepage, sanitize_shortcuts, NewTabTarget, ShortcutTile,
     MAX_SHORTCUTS,

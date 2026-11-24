@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 
 import { commands } from '@/bindings/commands'
@@ -27,6 +27,8 @@ export const FOCUS_LAUNCHPAD_SEARCH_EVENT = 'wis-focus-launchpad-search'
 const FALLBACK_CLASSES = ['fav-mint', 'fav-gray', 'fav-ink', 'fav-rose', 'fav-azur'] as const
 
 const MAX_BUBBLES = 8
+
+const LaunchpadPet = lazy(() => import('@/features/launchpad-pet/components/LaunchpadPet'))
 
 /**
  * Editorial prompts shown in the hero. One is picked at random per launch so
@@ -72,6 +74,7 @@ export function NewTabPage({ activeTab }: NewTabPageProps) {
 
   // Same suggestion source + commit semantics as the top URL bar.
   const searchSettings = state?.settings
+  const pet = state?.settings.launchpad_pet
   const { findOpenTab, switchToTab } = useOpenTabActions()
 
   const commit = useCallback(
@@ -184,6 +187,11 @@ export function NewTabPage({ activeTab }: NewTabPageProps) {
 
   return (
     <div className="kb-newtab-page" ref={rootRef}>
+      {pet?.coat ? (
+        <Suspense fallback={null}>
+          <LaunchpadPet coatId={pet.coat} size={pet.size} hostRef={rootRef} />
+        </Suspense>
+      ) : null}
       <div className="inner" ref={innerRef}>
         <div className="kb-hero">
           <div

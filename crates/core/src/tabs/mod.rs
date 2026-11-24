@@ -2,6 +2,7 @@
 
 pub mod archive;
 pub mod folder;
+pub mod launchpad_pet;
 pub mod new_tab;
 pub mod pane;
 pub mod tab;

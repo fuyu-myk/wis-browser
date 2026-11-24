@@ -706,6 +706,15 @@ export interface StagedExtension {
   review: ExtensionReview
 }
 
+export type PetSize = 'small' | 'medium' | 'large'
+
+/** The animal on the launchpad (`wis_core::LaunchpadPet`). */
+export interface LaunchpadPet {
+  /** `animal/coat` from `PET_COATS`, or empty for none. */
+  coat: string
+  size: PetSize
+}
+
 export interface UserSettings {
   layout: LayoutMode
   top_tabs_rail_side: RailSide
@@ -721,6 +730,7 @@ export interface UserSettings {
   sidebar_collapsible: boolean
   /** Hides the tabs and the sidebar or rail, leaving the top row. */
   focus_mode: boolean
+  launchpad_pet: LaunchpadPet
   compact: boolean
   default_privacy_mode: PrivacyMode
   doh_resolver: string | null
@@ -844,6 +854,7 @@ export interface UserSettingsPatch {
   glass_enabled?: boolean
   sidebar_collapsible?: boolean
   focus_mode?: boolean
+  launchpad_pet?: LaunchpadPet
   compact?: boolean
   default_privacy_mode?: PrivacyMode
   doh_resolver?: string

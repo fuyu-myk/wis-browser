@@ -8,6 +8,7 @@ import { isSearchQuery, normaliseUrl } from '@/lib/url'
 import { usePointerReorder } from '@/features/new-tab/usePointerReorder'
 import { reorderByKeys } from '@/features/new-tab/shortcuts'
 import { SettingsGroup } from '@/components/SettingsGroup'
+import { PetSettings } from '@/features/launchpad-pet/components/PetSettings'
 
 /** Mirrors `wis_core::tabs::new_tab::MAX_SHORTCUTS`. */
 const MAX_SHORTCUTS = 8
@@ -166,6 +167,7 @@ export function NewTabSection({ settings, onUpdate }: NewTabSectionProps) {
           </div>
         )}
       </SettingsGroup>
+      <PetSettings settings={settings} onUpdate={onUpdate} />
     </section>
   )
 }
