@@ -438,6 +438,7 @@ mod tests {
                 w.background_drafts.scene = Some(SceneBackground {
                     scene: "lava".into(),
                     dim: 0,
+                    options: Default::default(),
                 })
             }),
             changed(&|w| w.custom_accent = Some("red".into())),

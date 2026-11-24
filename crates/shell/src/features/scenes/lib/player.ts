@@ -21,7 +21,13 @@ const PERIOD_S = 10_800
 export interface SceneHandle {
   /** 0 to 1. */
   setDim(dim: number): void
+  setOpts(opts: SceneOpts): void
   stop(): void
+}
+
+export interface SceneOpts {
+  live: readonly number[]
+  still: readonly number[]
 }
 
 interface SceneSetup {
@@ -34,8 +40,11 @@ interface SceneSetup {
   /** One frame only, as under Reduce Motion. */
   still?: boolean
   time?: SceneTime
-  /** The scene's four options, 0 to 1. */
-  opts?: readonly number[]
+  opts?: SceneOpts
+}
+
+function sameValues(a: readonly number[], b: readonly number[]): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i])
 }
 
 function viewOf(layer: HTMLElement, host: HTMLElement | null): SceneView | null {
@@ -58,6 +67,7 @@ export function startScene(setup: SceneSetup): SceneHandle {
   /** Reduce Motion, from macOS or from the app's own Motion setting. */
   const still = () => setup.still === true || motion.matches || motionStill()
   let dim = setup.dim
+  let opts = setup.opts
   let view = viewOf(layer, host)
   let renderer: SceneRenderer | null = null
   let canvas: HTMLCanvasElement | null = null
@@ -100,9 +110,9 @@ export function startScene(setup: SceneSetup): SceneHandle {
 
   /** Animation time and clock for this frame; a timed scene's still is its own moment of the year. */
   function moment(now: number, isStill: boolean): [number, SceneFrame] {
-    const { time } = setup, opts = setup.opts ?? NO_CLOCK.opts
-    if (!time) return [isStill ? STILL_T : (now / 1000) % PERIOD_S, NO_CLOCK]
-    return [isStill ? time.still.t : (now / 1000) % PERIOD_S, { ...clockFor(time, Date.now(), isStill), opts }]
+    const { time } = setup, values = (isStill ? opts?.still : opts?.live) ?? NO_CLOCK.opts
+    if (!time) return [isStill ? STILL_T : (now / 1000) % PERIOD_S, { ...NO_CLOCK, opts: values }]
+    return [isStill ? time.still.t : (now / 1000) % PERIOD_S, { ...clockFor(time, Date.now(), isStill), opts: values }]
   }
 
   function frame(now: number): void {
@@ -149,6 +159,11 @@ export function startScene(setup: SceneSetup): SceneHandle {
     setDim(next) {
       if (next === dim) return
       dim = next
+      wake()
+    },
+    setOpts(next) {
+      if (opts && sameValues(next.live, opts.live) && sameValues(next.still, opts.still)) return
+      opts = next
       wake()
     },
     stop() {

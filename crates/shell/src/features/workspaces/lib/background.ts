@@ -1,7 +1,7 @@
 /** Pure helpers for workspace backgrounds (CSS generation + defaults). */
 
-import type { Background, GradientSpec, ImageBackground } from '@/bindings/types'
-import { sceneById } from '@/features/scenes/lib/catalogue'
+import type { Background, GradientSpec, ImageBackground, SceneBackground } from '@/bindings/types'
+import { sceneById, type SceneOption } from '@/features/scenes/lib/catalogue'
 
 /** Hex stop colour (+ optional alpha byte) to rgba, with its alpha scaled
  * by the whole-gradient opacity factor. */
@@ -36,6 +36,18 @@ export function backgroundCss(bg: Background): string | null {
     return scene ? `${dimLayer(bg.scene.dim)}, ${scene.backdrop}` : null
   }
   return `${dimLayer(bg.image.dim)}, url("wis-asset://wallpaper/${bg.image.asset}")`
+}
+
+/**
+ * `bg` with `choice` picked for `option` of its scene. The default is kept as no pick, and the
+ * picks of scenes this build lacks are dropped.
+ */
+export function withSceneOption(bg: SceneBackground, option: SceneOption, choice: string): SceneBackground {
+  const others = Object.entries(bg.options?.[bg.scene] ?? {}).filter(([id]) => id !== option.id)
+  const picks = choice === option.choices[0]?.id ? others : [...others, [option.id, choice]]
+  const scenes = Object.entries(bg.options ?? {}).filter(([scene]) => scene !== bg.scene && sceneById(scene))
+  const own = picks.length ? [[bg.scene, Object.fromEntries(picks)]] : []
+  return { ...bg, options: Object.fromEntries([...scenes, ...own]) }
 }
 
 /** background-size / background-repeat for an image fit. */

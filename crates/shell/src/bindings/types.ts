@@ -341,6 +341,8 @@ export interface SceneBackground {
   scene: string
   /** Darkening percent, 0..=80. */
   dim: number
+  /** The choice picked for each option, by scene and then option; an option left out shows its default. */
+  options?: Record<string, Record<string, string>>
 }
 
 /** A workspace's custom background (externally tagged serde enum). */

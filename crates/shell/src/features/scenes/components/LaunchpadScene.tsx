@@ -1,23 +1,31 @@
 import { useEffect, useRef } from 'react'
 
-import { sceneById } from '@/features/scenes/lib/catalogue'
+import { optionValues, sceneById } from '@/features/scenes/lib/catalogue'
 import { startScene, type SceneHandle } from '@/features/scenes/lib/player'
 
 interface LaunchpadSceneProps {
   sceneId: string
   /** Percent. */
   dim: number
+  /** The choices picked for the scene's options. */
+  options?: Readonly<Record<string, string>>
 }
 
 /** Loaded on demand, so the renderer stays out of the main bundle until a scene is picked. */
-export default function LaunchpadScene({ sceneId, dim }: LaunchpadSceneProps) {
+export default function LaunchpadScene({ sceneId, dim, options }: LaunchpadSceneProps) {
   const layerRef = useRef<HTMLDivElement>(null)
   const handleRef = useRef<SceneHandle | null>(null)
   const dimRef = useRef(dim)
   dimRef.current = dim
+  const entry = sceneById(sceneId)
+  const opts = entry
+    ? { live: optionValues(entry, options, false), still: optionValues(entry, options, true) }
+    : undefined
+  const optsRef = useRef(opts)
+  optsRef.current = opts
 
   useEffect(() => {
-    const layer = layerRef.current, entry = sceneById(sceneId)
+    const layer = layerRef.current
     if (!layer || !entry) return
     let cancelled = false
     entry
@@ -25,7 +33,9 @@ export default function LaunchpadScene({ sceneId, dim }: LaunchpadSceneProps) {
       .then((scene) => {
         if (cancelled) return
         const host = layer.closest<HTMLElement>('.kb-content-host')
-        handleRef.current = startScene({ layer, host, scene, dim: dimRef.current / 100, time: entry.time })
+        handleRef.current = startScene({
+          layer, host, scene, dim: dimRef.current / 100, time: entry.time, opts: optsRef.current,
+        })
       })
       .catch((err: unknown) => {
         // eslint-disable-next-line no-console
@@ -36,11 +46,15 @@ export default function LaunchpadScene({ sceneId, dim }: LaunchpadSceneProps) {
       handleRef.current?.stop()
       handleRef.current = null
     }
-  }, [sceneId])
+  }, [entry])
 
   useEffect(() => {
     handleRef.current?.setDim(dim / 100)
   }, [dim])
+
+  useEffect(() => {
+    if (opts) handleRef.current?.setOpts(opts)
+  })
 
   return <div ref={layerRef} className="kb-scene" aria-hidden="true" />
 }

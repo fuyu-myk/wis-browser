@@ -1,11 +1,13 @@
 // Workspace background CSS (`features/workspaces/lib/background.ts`): gradient stops and opacity,
-// the image dim overlay, image fit, scene backdrops, and the editor's seed gradients.
+// the image dim overlay, image fit, scene backdrops and picked options, and the editor's seed gradients.
 
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 
-import { backgroundCss, defaultGradient, fitCss, gradientCss } from '../../src/features/workspaces/lib/background.ts'
+import {
+  backgroundCss, defaultGradient, fitCss, gradientCss, withSceneOption,
+} from '../../src/features/workspaces/lib/background.ts'
 import { sceneById } from '../../src/features/scenes/lib/catalogue.ts'
 
 const spec = (opacity, stops = [
@@ -53,6 +55,49 @@ describe('scenes', () => {
 
   test('a scene this build cannot draw falls back to the theme', () => {
     assert.equal(backgroundCss(scene('lava', 0)), null)
+  })
+})
+
+describe('scene options', () => {
+  const fog = sceneById('golden-gate').options.find((o) => o.id === 'fog')
+  const picked = {
+    scene: 'golden-gate',
+    dim: 10,
+    options: { 'golden-gate': { fog: 'light', other: 'x' }, fuji: { wind: 'gusty' } },
+  }
+
+  test('a pick is kept under its scene, beside the other options and scenes', () => {
+    assert.deepEqual(withSceneOption(picked, fog, 'thick').options, {
+      'golden-gate': { fog: 'thick', other: 'x' },
+      fuji: { wind: 'gusty' },
+    })
+    assert.deepEqual(withSceneOption({ scene: 'golden-gate', dim: 0 }, fog, 'none'), {
+      scene: 'golden-gate',
+      dim: 0,
+      options: { 'golden-gate': { fog: 'none' } },
+    })
+  })
+
+  test('picking the default leaves the option unset, and a scene left with none drops out', () => {
+    const once = withSceneOption(picked, fog, 'auto')
+    assert.deepEqual(once.options, { 'golden-gate': { other: 'x' }, fuji: { wind: 'gusty' } })
+    const lone = { scene: 'golden-gate', dim: 0, options: { 'golden-gate': { fog: 'light' } } }
+    assert.deepEqual(withSceneOption(lone, fog, 'auto').options, {})
+  })
+
+  test('a pick drops the picks of scenes this build lacks, so the map stays within the core\'s caps', () => {
+    const stale = { ...picked, options: { ...picked.options, lava: { glow: 'hot' } } }
+    assert.deepEqual(withSceneOption(stale, fog, 'thick').options, {
+      'golden-gate': { fog: 'thick', other: 'x' },
+      fuji: { wind: 'gusty' },
+    })
+  })
+
+  test('the background passed in is left as it was', () => {
+    const before = structuredClone(picked)
+    withSceneOption(picked, fog, 'thick')
+    withSceneOption(picked, fog, 'auto')
+    assert.deepEqual(picked, before)
   })
 })
 

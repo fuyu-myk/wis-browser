@@ -179,6 +179,11 @@ fn a_scene_and_its_draft_survive_round_trip() {
     let scene = wis_core::SceneBackground {
         scene: "aurora".into(),
         dim: 25,
+        options: [(
+            "golden-gate".into(),
+            [("fog".into(), "thick".into())].into(),
+        )]
+        .into(),
     };
     let picked = s0.workspaces[0].with_background(Some(wis_core::Background::Scene(scene.clone())));
     let state = BrowserState {

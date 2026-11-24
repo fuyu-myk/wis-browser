@@ -1,23 +1,30 @@
 import { useEffect, useRef } from 'react'
 
-import { sceneById } from '@/features/scenes/lib/catalogue'
+import { optionValues, sceneById } from '@/features/scenes/lib/catalogue'
 import { startScene, type SceneHandle } from '@/features/scenes/lib/player'
 
 interface ScenePreviewProps {
   sceneId: string
   /** Percent. */
   dim: number
+  /** The choices picked for the scene's options. */
+  options?: Readonly<Record<string, string>>
   /** CSS shown until the frame is drawn. */
   backdrop: string | undefined
 }
 
 /** One still frame of a scene, for the background editor. Loaded on demand with the renderer. */
-export default function ScenePreview({ sceneId, dim, backdrop }: ScenePreviewProps) {
+export default function ScenePreview({ sceneId, dim, options, backdrop }: ScenePreviewProps) {
   const layerRef = useRef<HTMLDivElement>(null)
   const handleRef = useRef<SceneHandle | null>(null)
   const dimRef = useRef(dim)
   dimRef.current = dim
   const entry = sceneById(sceneId)
+  const opts = entry
+    ? { live: optionValues(entry, options, false), still: optionValues(entry, options, true) }
+    : undefined
+  const optsRef = useRef(opts)
+  optsRef.current = opts
 
   useEffect(() => {
     const layer = layerRef.current
@@ -27,7 +34,10 @@ export default function ScenePreview({ sceneId, dim, backdrop }: ScenePreviewPro
       .load()
       .then((scene) => {
         if (cancelled) return
-        handleRef.current = startScene({ layer, host: null, scene, dim: dimRef.current / 100, time: entry.time, still: true })
+        handleRef.current = startScene({
+          layer, host: null, scene, dim: dimRef.current / 100, time: entry.time, opts: optsRef.current,
+          still: true,
+        })
       })
       .catch((err: unknown) => {
         // eslint-disable-next-line no-console
@@ -43,6 +53,10 @@ export default function ScenePreview({ sceneId, dim, backdrop }: ScenePreviewPro
   useEffect(() => {
     handleRef.current?.setDim(dim / 100)
   }, [dim])
+
+  useEffect(() => {
+    if (opts) handleRef.current?.setOpts(opts)
+  })
 
   return (
     <div className="kb-ws-bg-preview is-scene" style={{ background: backdrop }} aria-hidden="true">

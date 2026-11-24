@@ -22,8 +22,8 @@ export interface SceneClock {
 /** A scene that follows the clock at a place, and the moment it shows under Reduce Motion. */
 export interface SceneTime {
   place: Place
-  /** Day of the year (1 to 365), local hour and animation time. */
-  still: { day: number; hour: number; t: number }
+  /** Day of the year (1 to 365), local hour, animation time, and choices for the options left unset. */
+  still: { day: number; hour: number; t: number; options?: Readonly<Record<string, string>> }
 }
 
 export interface WallTime {

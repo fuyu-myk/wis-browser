@@ -5,12 +5,13 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 
-import { SCENE_LIST, sceneById } from '../../src/features/scenes/lib/catalogue.ts'
+import { SCENE_LIST, optionValues, sceneById } from '../../src/features/scenes/lib/catalogue.ts'
 import { fieldOf } from '../../src/features/scenes/lib/renderer.ts'
 
 const RUST = readFileSync(new URL('../../../core/src/appearance/background.rs', import.meta.url), 'utf8')
 const LIST_AT = RUST.indexOf('pub const SCENES')
 const RUST_SCENES = [...RUST.slice(LIST_AT, RUST.indexOf('];', LIST_AT)).matchAll(/"([^"]+)"/g)].map((m) => m[1])
+const rustCap = (name) => Number(RUST.match(new RegExp(`pub const ${name}: usize = (\\d+);`))[1])
 
 describe('catalogue', () => {
   test('the scenes mirror SCENES in the Rust core, in order', () => {
@@ -36,6 +37,77 @@ describe('catalogue', () => {
       assert.doesNotThrow(() => new Intl.DateTimeFormat('en-GB', { timeZone: place.tz }), id)
       assert.ok(still.day >= 1 && still.day <= 365 && still.hour >= 0 && still.hour < 24 && still.t >= 0, id)
     }
+  })
+})
+
+describe('scene options', () => {
+  /** What the Rust core accepts as a scene, option or choice id. */
+  const ID = new RegExp(`^[a-z0-9-]{1,${rustCap('MAX_OPTION_ID')}}$`)
+
+  test('each option sets its own one of the four values and offers distinct choices, all with short ids', () => {
+    const withOptions = SCENE_LIST.filter((s) => s.options?.length)
+    assert.ok(withOptions.length >= 4 && withOptions.length <= rustCap('MAX_OPTION_SCENES'))
+    for (const s of SCENE_LIST) assert.match(s.id, ID)
+    for (const s of withOptions) {
+      assert.ok(s.options.length <= rustCap('MAX_SCENE_OPTIONS'), s.id)
+      const slots = s.options.map((o) => o.slot)
+      assert.equal(new Set(slots).size, slots.length, s.id)
+      assert.equal(new Set(s.options.map((o) => o.id)).size, s.options.length, s.id)
+      for (const o of s.options) {
+        const at = `${s.id} ${o.id}`
+        assert.match(o.id, ID)
+        assert.ok(Number.isInteger(o.slot) && o.slot >= 0 && o.slot < 4, at)
+        assert.ok(o.choices.length >= 2, at)
+        assert.equal(new Set(o.choices.map((c) => c.id)).size, o.choices.length, at)
+        assert.equal(new Set(o.choices.map((c) => c.value)).size, o.choices.length, at)
+        for (const c of o.choices) {
+          assert.match(c.id, ID)
+          assert.ok(c.value >= 0 && c.value <= 1, `${at} ${c.id}`)
+        }
+      }
+    }
+  })
+
+  test('a still moment picks only real choices', () => {
+    for (const s of SCENE_LIST) {
+      for (const [option, choice] of Object.entries(s.time?.still.options ?? {})) {
+        assert.ok(s.options?.find((o) => o.id === option)?.choices.some((c) => c.id === choice), `${s.id} ${option}`)
+      }
+    }
+  })
+})
+
+describe('option values', () => {
+  const choices = (...list) => list.map(([id, value]) => ({ id, label: id, value }))
+  const scene = {
+    id: 'test',
+    name: 'Test',
+    backdrop: 'linear-gradient(#000, #000)',
+    load: async () => null,
+    time: { place: { lat: 0, lon: 0, tz: 'UTC' }, still: { day: 1, hour: 12, t: 0, options: { fog: 'thick' } } },
+    options: [
+      { id: 'fog', label: 'Fog', slot: 0, choices: choices(['auto', 0], ['none', 0.25], ['thick', 1]) },
+      { id: 'wind', label: 'Wind', slot: 2, choices: choices(['gentle', 0.1], ['gusty', 1]) },
+    ],
+  }
+
+  test('an option left unset gives its first choice, and an unused value is zero', () => {
+    assert.deepEqual(optionValues(scene, undefined, false), [0, 0, 0.1, 0])
+  })
+
+  test('a picked choice gives its value, and an unknown option or choice is passed over', () => {
+    assert.deepEqual(optionValues(scene, { fog: 'none', wind: 'gusty' }, false), [0.25, 0, 1, 0])
+    assert.deepEqual(optionValues(scene, { fog: 'lava', rain: 'on' }, false), [0, 0, 0.1, 0])
+  })
+
+  test('the still moment\'s own choices stand in for options left unset, never for picked ones', () => {
+    assert.deepEqual(optionValues(scene, undefined, true), [1, 0, 0.1, 0])
+    assert.deepEqual(optionValues(scene, { fog: 'none' }, true), [0.25, 0, 0.1, 0])
+    assert.deepEqual(optionValues(scene, { fog: 'auto' }, true), [0, 0, 0.1, 0])
+  })
+
+  test('a scene without options gives four zeros', () => {
+    assert.deepEqual(optionValues(sceneById('aurora'), { fog: 'thick' }, false), [0, 0, 0, 0])
   })
 })
 

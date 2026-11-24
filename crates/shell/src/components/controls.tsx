@@ -82,7 +82,7 @@ interface SegmentedProps<T extends string> {
  * A radio group is one Tab stop (the checked option, else the first); the
  * arrows, Home and End select and focus another option.
  */
-function onRadioKey<T extends string>(
+export function onRadioKey<T extends string>(
   e: React.KeyboardEvent<HTMLElement>,
   values: readonly T[],
   value: T,
@@ -96,7 +96,7 @@ function onRadioKey<T extends string>(
   e.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')[next]?.focus()
 }
 
-function radioTabIndex<T extends string>(values: readonly T[], value: T, option: T): 0 | -1 {
+export function radioTabIndex<T extends string>(values: readonly T[], value: T, option: T): 0 | -1 {
   const stop = values.includes(value) ? value : values[0]
   return option === stop ? 0 : -1
 }

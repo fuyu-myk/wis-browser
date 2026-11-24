@@ -695,6 +695,7 @@ mod tests {
         SceneBackground {
             scene: id.into(),
             dim,
+            options: Default::default(),
         }
     }
 

@@ -7,6 +7,8 @@
 //! the launchpad). All inputs cross an IPC boundary, so every variant
 //! validates before entering state.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::error::{WisError, WisResult};
@@ -19,10 +21,16 @@ pub const MAX_IMAGE_DIM: u8 = 80;
 pub const MAX_IMAGE_BLUR: u8 = 40;
 /// Scene dim cap (percent).
 pub const MAX_SCENE_DIM: u8 = 80;
+/// Scenes whose options one background remembers.
+pub const MAX_OPTION_SCENES: usize = 16;
+/// Options one scene remembers.
+pub const MAX_SCENE_OPTIONS: usize = 8;
+/// Longest scene, option or choice id in [`SceneBackground::options`], in bytes.
+pub const MAX_OPTION_ID: usize = 32;
 
 /// Every scene the launchpad can draw. Mirrors the shell's
 /// `features/scenes/lib/catalogue.ts`.
-pub const SCENES: &[&str] = &["aurora", "marina-bay"];
+pub const SCENES: &[&str] = &["aurora", "marina-bay", "golden-gate", "yosemite", "fuji"];
 
 /// A workspace's background.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,6 +100,10 @@ pub struct SceneBackground {
     /// Darkening percent, `0..=MAX_SCENE_DIM`.
     #[serde(default)]
     pub dim: u8,
+    /// The choice picked for each option, by scene and then option.
+    /// Choices stay id strings.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub options: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 /// Last-configured settings for each background mode, kept so switching
@@ -186,9 +198,32 @@ impl SceneBackground {
         if self.dim > MAX_SCENE_DIM {
             return Err(invalid("scene dim is capped at 80 percent"));
         }
+        if self.options.len() > MAX_OPTION_SCENES
+            || self.options.values().any(|o| o.len() > MAX_SCENE_OPTIONS)
+        {
+            return Err(invalid("too many scene options"));
+        }
+
+        let bad_id = self
+            .options
+            .iter()
+            .flat_map(|(scene, options)| {
+                std::iter::once(scene).chain(options.iter().flat_map(|(o, c)| [o, c]))
+            })
+            .any(|id| !is_option_id(id));
+        if bad_id {
+            return Err(invalid("scene options must be short lowercase ids"));
+        }
 
         Ok(())
     }
+}
+
+fn is_option_id(id: &str) -> bool {
+    (1..=MAX_OPTION_ID).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 fn invalid(message: &str) -> WisError {
@@ -272,7 +307,26 @@ mod tests {
         SceneBackground {
             scene: "aurora".into(),
             dim,
+            options: BTreeMap::new(),
         }
+    }
+
+    fn refusal(bg: SceneBackground) -> String {
+        match Background::Scene(bg).validate() {
+            Err(WisError::InvalidInput { message }) => message,
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    }
+
+    fn with_options<S: AsRef<str>>(picks: &[(S, S, S)]) -> SceneBackground {
+        let mut bg = aurora(0);
+        for (scene, option, choice) in picks {
+            bg.options
+                .entry(scene.as_ref().into())
+                .or_default()
+                .insert(option.as_ref().into(), choice.as_ref().into());
+        }
+        bg
     }
 
     #[test]
@@ -285,7 +339,7 @@ mod tests {
         for scene in ["", "Aurora", "aurora ", "aurora/x", "lava"] {
             let bg = Background::Scene(SceneBackground {
                 scene: scene.into(),
-                dim: 0,
+                ..aurora(0)
             });
             assert!(bg.validate().is_err(), "{scene}");
         }
@@ -297,6 +351,75 @@ mod tests {
         assert_eq!(bg, Background::Scene(aurora(0)));
         let json = serde_json::to_string(&Background::Scene(aurora(30))).unwrap();
         assert_eq!(json, r#"{"scene":{"scene":"aurora","dim":30}}"#);
+        // A field a newer build adds is passed over, not refused.
+        let newer: Background =
+            serde_json::from_str(r#"{"scene":{"scene":"aurora","speed":2}}"#).unwrap();
+        assert_eq!(newer, Background::Scene(aurora(0)));
+    }
+
+    #[test]
+    fn scene_options_are_kept_per_scene() {
+        let bg = with_options(&[
+            ("golden-gate", "fog", "thick"),
+            ("marina-bay", "clouds", "few"),
+        ]);
+        let json = serde_json::to_string(&Background::Scene(bg.clone())).unwrap();
+        assert_eq!(
+            json,
+            r#"{"scene":{"scene":"aurora","dim":0,"options":{"golden-gate":{"fog":"thick"},"marina-bay":{"clouds":"few"}}}}"#
+        );
+        let back: Background = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, Background::Scene(bg));
+    }
+
+    #[test]
+    fn scene_options_are_short_lowercase_ids_within_the_caps() {
+        let longest = "a".repeat(MAX_OPTION_ID);
+        Background::Scene(with_options(&[
+            ("golden-gate", "fog", "thick"),
+            ("drop-in-2", "speed", longest.as_str()),
+        ]))
+        .validate()
+        .unwrap();
+
+        let too_long = "a".repeat(MAX_OPTION_ID + 1);
+        for bad in ["", "Fog", "fog ", "fog/x", "f\u{f6}g", too_long.as_str()] {
+            for at in 0..3 {
+                let mut ids = ["golden-gate", "fog", "thick"];
+                ids[at] = bad;
+                let why = refusal(with_options(&[ids.into()]));
+                assert_eq!(
+                    why, "scene options must be short lowercase ids",
+                    "{bad:?} as id {at}"
+                );
+            }
+        }
+
+        let options = |n: usize| -> Vec<(String, String, String)> {
+            (0..n)
+                .map(|i| ("fuji".into(), format!("o{i}"), "a".into()))
+                .collect()
+        };
+        Background::Scene(with_options(&options(MAX_SCENE_OPTIONS)))
+            .validate()
+            .unwrap();
+        assert_eq!(
+            refusal(with_options(&options(MAX_SCENE_OPTIONS + 1))),
+            "too many scene options"
+        );
+
+        let scenes = |n: usize| -> Vec<(String, String, String)> {
+            (0..n)
+                .map(|i| (format!("s{i}"), "fog".into(), "a".into()))
+                .collect()
+        };
+        Background::Scene(with_options(&scenes(MAX_OPTION_SCENES)))
+            .validate()
+            .unwrap();
+        assert_eq!(
+            refusal(with_options(&scenes(MAX_OPTION_SCENES + 1))),
+            "too many scene options"
+        );
     }
 
     #[test]

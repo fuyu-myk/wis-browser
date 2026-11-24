@@ -15,8 +15,11 @@ import type {
   SceneBackground,
   Workspace,
 } from '@/bindings/types'
-import { SCENE_LIST } from '@/features/scenes/lib/catalogue'
-import { backgroundCss, defaultGradient, fitCss, gradientCss } from '@/features/workspaces/lib/background'
+import { SCENE_LIST, sceneById } from '@/features/scenes/lib/catalogue'
+import { ScenePicker } from '@/features/scenes/components/ScenePicker'
+import {
+  backgroundCss, defaultGradient, fitCss, gradientCss, withSceneOption,
+} from '@/features/workspaces/lib/background'
 import { PlusIcon, XIcon } from '@/lib/icons'
 import { BROWSER_STATE_KEY } from '@/hooks/useBrowserState'
 import { ColorPicker, Segmented } from '@/components/controls'
@@ -175,18 +178,25 @@ export function BackgroundEditor({ ws }: BackgroundEditorProps) {
 
   if (mode === 'scene' && sceneDraft) {
     const backdrop = backgroundCss({ scene: sceneDraft }) ?? undefined
+    const picked = sceneDraft.options?.[sceneDraft.scene]
     return (
       <div className="kb-ws-bg">
         {modeSelector}
         <Suspense fallback={<div className="kb-ws-bg-preview is-scene" style={{ background: backdrop }} />}>
-          <ScenePreview sceneId={sceneDraft.scene} dim={sceneDraft.dim} backdrop={backdrop} />
+          <ScenePreview sceneId={sceneDraft.scene} dim={sceneDraft.dim} options={picked} backdrop={backdrop} />
         </Suspense>
-        <Segmented
-          value={sceneDraft.scene}
-          onChange={(scene) => updateScene({ ...sceneDraft, scene })}
-          options={SCENE_LIST.map((s) => ({ value: s.id, label: s.name }))}
-          ariaLabel="Scene"
-        />
+        <ScenePicker value={sceneDraft.scene} onChange={(scene) => updateScene({ ...sceneDraft, scene })} />
+        {sceneById(sceneDraft.scene)?.options?.map((option) => (
+          <div key={option.id} className="kb-ws-bg-option">
+            <span>{option.label}</span>
+            <Segmented
+              value={option.choices.find((c) => c.id === picked?.[option.id])?.id ?? option.choices[0].id}
+              onChange={(choice) => updateScene(withSceneOption(sceneDraft, option, choice))}
+              options={option.choices.map((c) => ({ value: c.id, label: c.label }))}
+              ariaLabel={option.label}
+            />
+          </div>
+        ))}
         <label className="kb-ws-bg-angle">
           <span>Dim</span>
           <input
