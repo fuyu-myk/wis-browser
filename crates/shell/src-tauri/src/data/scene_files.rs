@@ -1,5 +1,5 @@
-//! Drop-in launchpad scenes: each a `.wisscene` file in `<app_data>/scenes/`, named by its id (see
-//! `wis_core::appearance::scene_file`). The folder is the library: each file's own header names it.
+//! Drop-in launchpad scenes: each a `.wisscene` shader or a `.wisreel` of text frames in `<app_data>/scenes/`, named
+//! by its id (see `wis_core::appearance::scene_file`). The folder is the library: each file's own header names it.
 
 use std::collections::hash_map::DefaultHasher;
 use std::fs::{self, File};
@@ -7,12 +7,13 @@ use std::hash::{Hash, Hasher};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
+use std::time::SystemTime;
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 use wis_core::{
-    is_drop_scene_id, new_drop_scene_id, parse_shader_scene, Background, ShaderScene, WisError,
-    WisResult, MAX_SCENE_FILES, MAX_SCENE_FILE_BYTES,
+    is_drop_scene_id, new_drop_scene_id, parse_scene_file, Background, SceneFile, WisError,
+    WisResult, MAX_REEL_FILE_BYTES, MAX_SCENE_FILES, SCENE_FILE_EXTENSIONS,
 };
 
 use crate::commands::mutate_immediate;
@@ -20,17 +21,33 @@ use crate::state::AppState;
 use crate::system::held_files;
 
 const SCENES_DIR: &str = "scenes";
-const EXTENSION: &str = "wisscene";
 const CHANGED: &str = "scene-files-changed";
 const GONE: &str = "that scene file is gone";
 
 /// Adds and removals run one at a time.
 static LIBRARY: Mutex<()> = Mutex::new(());
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SceneKind {
+    Shader,
+    Reel,
+}
+
+impl From<&SceneFile> for SceneKind {
+    fn from(file: &SceneFile) -> Self {
+        match file {
+            SceneFile::Shader(_) => Self::Shader,
+            SceneFile::Reel(_) => Self::Reel,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SceneFileInfo {
     pub id: String,
     pub name: String,
+    pub kind: SceneKind,
     /// A digest of the file, so one replaced under the same name loads again.
     pub version: String,
 }
@@ -49,12 +66,30 @@ fn scenes_path(app: &AppHandle) -> WisResult<PathBuf> {
         .join(SCENES_DIR))
 }
 
-fn path_of(dir: &Path, id: &str) -> WisResult<PathBuf> {
+/// Where drop-in `id` is kept as a file with extension `ext`.
+fn path_of(dir: &Path, id: &str, ext: &str) -> WisResult<PathBuf> {
     if !is_drop_scene_id(id) {
         return Err(invalid("not a scene file id"));
     }
 
-    Ok(dir.join(format!("{id}.{EXTENSION}")))
+    Ok(dir.join(format!("{id}.{ext}")))
+}
+
+/// The file drop-in `id` is kept in, of whichever kind: the newer, should a replace across kinds have left both.
+fn find(dir: &Path, id: &str) -> WisResult<Option<PathBuf>> {
+    let mut kept: Option<(SystemTime, PathBuf)> = None;
+    for ext in SCENE_FILE_EXTENSIONS {
+        let path = path_of(dir, id, ext)?;
+        let Ok(meta) = fs::metadata(&path) else {
+            continue;
+        };
+        let when = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+        if meta.is_file() && kept.as_ref().is_none_or(|(newest, _)| when > *newest) {
+            kept = Some((when, path));
+        }
+    }
+
+    Ok(kept.map(|(_, path)| path))
 }
 
 fn version_of(text: &str) -> String {
@@ -76,19 +111,19 @@ fn read_text(path: &Path) -> WisResult<String> {
     let mut text = String::new();
     File::open(path)
         .and_then(|file| {
-            file.take(MAX_SCENE_FILE_BYTES as u64 + 1)
+            file.take(MAX_REEL_FILE_BYTES as u64 + 1)
                 .read_to_string(&mut text)
         })
         .map_err(gone)?;
-    if text.len() > MAX_SCENE_FILE_BYTES {
+    if text.len() > MAX_REEL_FILE_BYTES {
         return Err(invalid("scene file is too large"));
     }
 
     Ok(text)
 }
 
-fn read(path: &Path) -> WisResult<ShaderScene> {
-    parse_shader_scene(&read_text(path)?)
+fn read(path: &Path) -> WisResult<SceneFile> {
+    parse_scene_file(&read_text(path)?)
 }
 
 /// Every scene file that reads, by name. Files that do not are left alone and logged.
@@ -114,15 +149,22 @@ fn library(dir: &Path) -> WisResult<Vec<SceneFileInfo>> {
         else {
             continue;
         };
-        if path.extension().is_none_or(|ext| ext != EXTENSION) || !is_drop_scene_id(&id) {
+        let ours = path
+            .extension()
+            .is_some_and(|ext| SCENE_FILE_EXTENSIONS.iter().any(|e| ext == *e));
+        if !ours || !is_drop_scene_id(&id) {
+            continue;
+        }
+        if find(dir, &id)?.as_ref() != Some(&path) {
+            log::warn!("scene file {id}: an older file of another kind is left beside it");
             continue;
         }
 
-        match read_text(&path).and_then(|text| Ok((parse_shader_scene(&text)?, version_of(&text))))
-        {
+        match read_text(&path).and_then(|text| Ok((parse_scene_file(&text)?, version_of(&text)))) {
             Ok((scene, version)) => files.push(SceneFileInfo {
                 id,
-                name: scene.name,
+                name: scene.name().to_string(),
+                kind: SceneKind::from(&scene),
                 version,
             }),
             Err(err) => log::warn!("scene file {id} skipped: {err}"),
@@ -140,8 +182,8 @@ fn library(dir: &Path) -> WisResult<Vec<SceneFileInfo>> {
 }
 
 /// Writes `text` beside the file and moves it into place, so a reader never sees half a file.
-fn write(dir: &Path, id: &str, text: &str) -> WisResult<()> {
-    let path = path_of(dir, id)?;
+fn write(dir: &Path, id: &str, ext: &str, text: &str) -> WisResult<()> {
+    let path = path_of(dir, id, ext)?;
     let partial = dir.join(format!("{id}.{}.part", uuid::Uuid::new_v4().simple()));
     let written = File::create_new(&partial)
         .and_then(|mut file| {
@@ -161,13 +203,13 @@ fn write(dir: &Path, id: &str, text: &str) -> WisResult<()> {
     Ok(())
 }
 
-/// Keeps `text`, replacing the scene file of the same name if there is one.
+/// Keeps `text`, replacing the scene file of the same name if there is one, of either kind.
 fn add(dir: &Path, text: &str) -> WisResult<SceneFileInfo> {
-    let scene = parse_shader_scene(text)?;
+    let scene = parse_scene_file(text)?;
     let _one_at_a_time = LIBRARY.lock().unwrap_or_else(PoisonError::into_inner);
     fs::create_dir_all(dir).map_err(|err| invalid(format!("create the scenes folder: {err}")))?;
     let files = library(dir)?;
-    let id = match files.iter().find(|f| f.name == scene.name) {
+    let id = match files.iter().find(|f| f.name == scene.name()) {
         Some(same) => same.id.clone(),
         None if files.len() >= MAX_SCENE_FILES => {
             return Err(invalid(format!(
@@ -176,19 +218,26 @@ fn add(dir: &Path, text: &str) -> WisResult<SceneFileInfo> {
         }
         None => new_drop_scene_id(),
     };
-    write(dir, &id, text)?;
+    write(dir, &id, scene.extension(), text)?;
+    for ext in SCENE_FILE_EXTENSIONS
+        .into_iter()
+        .filter(|e| *e != scene.extension())
+    {
+        if let Err(err) = remove_file(&path_of(dir, &id, ext)?) {
+            log::warn!("scene file {id}: {err}");
+        }
+    }
 
     Ok(SceneFileInfo {
         id,
-        name: scene.name,
+        name: scene.name().to_string(),
+        kind: SceneKind::from(&scene),
         version: version_of(text),
     })
 }
 
-fn remove(dir: &Path, id: &str) -> WisResult<()> {
-    let path = path_of(dir, id)?;
-    let _one_at_a_time = LIBRARY.lock().unwrap_or_else(PoisonError::into_inner);
-    match held_files::remove(&path) {
+fn remove_file(path: &Path) -> WisResult<()> {
+    match held_files::remove(path) {
         Err(err) if err.kind() != ErrorKind::NotFound => {
             Err(invalid(format!("remove the scene file: {err}")))
         }
@@ -196,12 +245,22 @@ fn remove(dir: &Path, id: &str) -> WisResult<()> {
     }
 }
 
+fn remove(dir: &Path, id: &str) -> WisResult<()> {
+    let paths = SCENE_FILE_EXTENSIONS.map(|ext| path_of(dir, id, ext));
+    let _one_at_a_time = LIBRARY.lock().unwrap_or_else(PoisonError::into_inner);
+    for path in paths {
+        remove_file(&path?)?;
+    }
+
+    Ok(())
+}
+
 /// Refuses a drop-in background whose file is not in the library. Best effort: a file removed just after leaves a
 /// dangling id, which draws nothing, as one restored from a backup does.
 fn refuse_missing(dir: &Path, background: Option<&Background>) -> WisResult<()> {
     match background {
         Some(Background::Scene(scene))
-            if is_drop_scene_id(&scene.scene) && !path_of(dir, &scene.scene)?.is_file() =>
+            if is_drop_scene_id(&scene.scene) && find(dir, &scene.scene)?.is_none() =>
         {
             Err(invalid(GONE))
         }
@@ -246,8 +305,8 @@ pub async fn list_scene_files(app: AppHandle) -> WisResult<Vec<SceneFileInfo>> {
 
 /// Reads a file the user chose without keeping it, so the shell can build its shader first.
 #[tauri::command]
-pub async fn check_scene_file(text: String) -> WisResult<ShaderScene> {
-    parse_shader_scene(&text)
+pub async fn check_scene_file(text: String) -> WisResult<SceneFile> {
+    on_disk(move || parse_scene_file(&text)).await
 }
 
 #[tauri::command]
@@ -259,9 +318,9 @@ pub async fn add_scene_file(app: AppHandle, text: String) -> WisResult<SceneFile
 }
 
 #[tauri::command]
-pub async fn read_scene_file(app: AppHandle, id: String) -> WisResult<ShaderScene> {
-    let path = path_of(&scenes_path(&app)?, &id)?;
-    on_disk(move || read(&path)).await
+pub async fn read_scene_file(app: AppHandle, id: String) -> WisResult<SceneFile> {
+    let dir = scenes_path(&app)?;
+    on_disk(move || read(&find(&dir, &id)?.ok_or_else(|| invalid(GONE))?)).await
 }
 
 /// Takes the scene out of every workspace, then deletes its file.
@@ -272,7 +331,9 @@ pub async fn remove_scene_file(
     id: String,
 ) -> WisResult<()> {
     let dir = scenes_path(&app)?;
-    path_of(&dir, &id)?;
+    if !is_drop_scene_id(&id) {
+        return Err(invalid("not a scene file id"));
+    }
     let gone = id.clone();
     mutate_immediate(&app, &state, move |s| Ok((s.without_scene(&gone), ()))).await?;
     on_disk(move || remove(&dir, &id)).await?;
@@ -284,6 +345,21 @@ pub async fn remove_scene_file(
 mod tests {
     use super::*;
     use wis_core::SceneBackground;
+
+    fn shader_path(dir: &Path, id: &str) -> PathBuf {
+        path_of(dir, id, "wisscene").unwrap()
+    }
+
+    fn glsl(file: SceneFile) -> String {
+        match file {
+            SceneFile::Shader(scene) => scene.glsl,
+            other => panic!("expected a shader, got {other:?}"),
+        }
+    }
+
+    fn reel(name: &str) -> String {
+        format!("wisreel 1\nname: {name}\nfps: 4\n---\n o\n---\n O\n")
+    }
 
     struct Scratch(PathBuf);
 
@@ -338,7 +414,7 @@ mod tests {
         assert!(is_drop_scene_id(&lava.id));
         assert_eq!(names(&scratch.0), ["Aurora two", "lava"]);
         assert_eq!(
-            read(&path_of(&scratch.0, &lava.id).unwrap()).unwrap().glsl,
+            glsl(read(&shader_path(&scratch.0, &lava.id)).unwrap()),
             scene("lava")
         );
         assert_eq!(left_in(&scratch.0).len(), 2, "no partial files are left");
@@ -354,7 +430,7 @@ mod tests {
         assert_ne!(second.version, first.version);
         assert_eq!(library(&scratch.0).unwrap(), std::slice::from_ref(&second));
         assert_eq!(
-            read(&path_of(&scratch.0, &first.id).unwrap()).unwrap().glsl,
+            glsl(read(&shader_path(&scratch.0, &first.id)).unwrap()),
             newer
         );
     }
@@ -386,9 +462,11 @@ mod tests {
         let scratch = Scratch::new();
         let id = new_drop_scene_id();
         // A folder where the file should go: the move into place fails.
-        fs::create_dir(path_of(&scratch.0, &id).unwrap()).unwrap();
-        assert!(message(write(&scratch.0, &id, &scene("Lava")).unwrap_err())
-            .starts_with("keep the scene file: "));
+        fs::create_dir(shader_path(&scratch.0, &id)).unwrap();
+        assert!(
+            message(write(&scratch.0, &id, "wisscene", &scene("Lava")).unwrap_err())
+                .starts_with("keep the scene file: ")
+        );
         assert_eq!(left_in(&scratch.0), [format!("{id}.wisscene")]);
     }
 
@@ -422,8 +500,8 @@ mod tests {
     #[test]
     fn a_file_grown_too_large_on_disk_is_refused_when_read() {
         let scratch = Scratch::new();
-        let path = path_of(&scratch.0, "drop-0123456789ab").unwrap();
-        fs::write(&path, scene("Big") + &" ".repeat(MAX_SCENE_FILE_BYTES)).unwrap();
+        let path = shader_path(&scratch.0, "drop-0123456789ab");
+        fs::write(&path, scene("Big") + &" ".repeat(MAX_REEL_FILE_BYTES)).unwrap();
         assert_eq!(message(read(&path).unwrap_err()), "scene file is too large");
         assert_eq!(
             message(read(&scratch.0.join("drop-0123456789ac.wisscene")).unwrap_err()),
@@ -435,7 +513,7 @@ mod tests {
     #[test]
     fn a_pipe_named_like_a_scene_file_is_never_opened() {
         let scratch = Scratch::new();
-        let pipe = path_of(&scratch.0, "drop-0123456789ab").unwrap();
+        let pipe = shader_path(&scratch.0, "drop-0123456789ab");
         let made = std::process::Command::new("mkfifo")
             .arg(&pipe)
             .status()
@@ -445,7 +523,10 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let dir = scratch.0.clone();
         std::thread::spawn(move || {
-            let _ = tx.send((library(&dir).map(|l| l.len()), read(&pipe).map(|s| s.name)));
+            let _ = tx.send((
+                library(&dir).map(|l| l.len()),
+                read(&pipe).map(|s| s.name().to_string()),
+            ));
         });
         let (listed, read) = rx
             .recv_timeout(std::time::Duration::from_secs(5))
@@ -458,7 +539,7 @@ mod tests {
     fn ids_that_are_not_drop_ids_never_reach_the_folder() {
         let scratch = Scratch::new();
         for id in ["../settings", "drop-../../x", "aurora", ""] {
-            assert!(path_of(&scratch.0, id).is_err(), "{id}");
+            assert!(path_of(&scratch.0, id, "wisscene").is_err(), "{id}");
             assert!(remove(&scratch.0, id).is_err(), "{id}");
         }
     }
@@ -471,9 +552,99 @@ mod tests {
         assert!(library(&scratch.0).unwrap().is_empty());
         remove(&scratch.0, &lava.id).unwrap();
         assert_eq!(
-            message(read(&path_of(&scratch.0, &lava.id).unwrap()).unwrap_err()),
+            message(read(&shader_path(&scratch.0, &lava.id)).unwrap_err()),
             GONE
         );
+    }
+
+    #[test]
+    fn reels_are_kept_listed_and_read_beside_shaders() {
+        let scratch = Scratch::new();
+        let nap = add(&scratch.0, &reel("Nap")).unwrap();
+        add(&scratch.0, &scene("Lava")).unwrap();
+        assert_eq!(nap.kind, SceneKind::Reel);
+        assert_eq!(
+            left_in(&scratch.0)
+                .iter()
+                .filter(|f| f.ends_with(".wisreel"))
+                .count(),
+            1
+        );
+        let kinds: Vec<_> = library(&scratch.0)
+            .unwrap()
+            .into_iter()
+            .map(|f| (f.name, f.kind))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("Lava".into(), SceneKind::Shader),
+                ("Nap".into(), SceneKind::Reel)
+            ]
+        );
+        let path = find(&scratch.0, &nap.id).unwrap().unwrap();
+        assert!(matches!(read(&path).unwrap(), SceneFile::Reel(r) if r.frames.len() == 2));
+    }
+
+    #[test]
+    fn a_reel_of_a_shader_s_name_replaces_it_under_the_same_id() {
+        let scratch = Scratch::new();
+        let lava = add(&scratch.0, &scene("Lava")).unwrap();
+        let replaced = add(&scratch.0, &reel("Lava")).unwrap();
+        assert_eq!(
+            (replaced.id.as_str(), replaced.kind),
+            (lava.id.as_str(), SceneKind::Reel)
+        );
+        assert_eq!(left_in(&scratch.0), [format!("{}.wisreel", lava.id)]);
+        remove(&scratch.0, &lava.id).unwrap();
+        assert!(left_in(&scratch.0).is_empty());
+    }
+
+    #[test]
+    fn a_shader_of_a_reel_s_name_replaces_it_under_the_same_id() {
+        let scratch = Scratch::new();
+        let nap = add(&scratch.0, &reel("Nap")).unwrap();
+        let replaced = add(&scratch.0, &scene("Nap")).unwrap();
+        assert_eq!(
+            (replaced.id.as_str(), replaced.kind),
+            (nap.id.as_str(), SceneKind::Shader)
+        );
+        assert_eq!(left_in(&scratch.0), [format!("{}.wisscene", nap.id)]);
+    }
+
+    #[test]
+    fn both_kinds_left_under_one_id_count_as_the_newer_alone() {
+        let scratch = Scratch::new();
+        let id = "drop-0123456789ab";
+        let (old, new) = (
+            shader_path(&scratch.0, id),
+            path_of(&scratch.0, id, "wisreel").unwrap(),
+        );
+        fs::write(&old, scene("Old")).unwrap();
+        fs::write(&new, reel("New")).unwrap();
+        let then = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        File::options()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_modified(then)
+            .unwrap();
+        assert_eq!(find(&scratch.0, id).unwrap(), Some(new.clone()));
+        let listed: Vec<_> = library(&scratch.0)
+            .unwrap()
+            .into_iter()
+            .map(|f| (f.id, f.name))
+            .collect();
+        assert_eq!(listed, [(id.to_string(), "New".to_string())]);
+        // Turned the other way, the shader is the one.
+        File::options()
+            .write(true)
+            .open(&new)
+            .unwrap()
+            .set_modified(then - std::time::Duration::from_secs(60))
+            .unwrap();
+        assert_eq!(find(&scratch.0, id).unwrap(), Some(old));
+        assert_eq!(names(&scratch.0), ["Old"]);
     }
 
     #[test]
@@ -488,6 +659,8 @@ mod tests {
             })
         };
         refuse_missing(&scratch.0, Some(&pick(&kept.id))).unwrap();
+        let nap = add(&scratch.0, &reel("Nap")).unwrap();
+        refuse_missing(&scratch.0, Some(&pick(&nap.id))).unwrap();
         refuse_missing(&scratch.0, Some(&pick("aurora"))).unwrap();
         refuse_missing(&scratch.0, None).unwrap();
         let missing = refuse_missing(&scratch.0, Some(&pick("drop-0123456789ab"))).unwrap_err();

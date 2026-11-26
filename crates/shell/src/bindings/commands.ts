@@ -83,7 +83,7 @@ import type {
   StoreOffer,
   UpdateSummary,
   SceneFileInfo,
-  ShaderScene,
+  SceneFileContent,
 } from '@/bindings/types'
 
 export const commands = {
@@ -514,7 +514,7 @@ export const commands = {
   },
 
   /** Reads a scene file's text without keeping it; rejects a file that is not one. */
-  async checkSceneFile(text: string): Promise<ShaderScene> {
+  async checkSceneFile(text: string): Promise<SceneFileContent> {
     return invoke('check_scene_file', { text })
   },
 
@@ -523,7 +523,7 @@ export const commands = {
     return invoke('add_scene_file', { text })
   },
 
-  async readSceneFile(id: string): Promise<ShaderScene> {
+  async readSceneFile(id: string): Promise<SceneFileContent> {
     return invoke('read_scene_file', { id })
   },
 

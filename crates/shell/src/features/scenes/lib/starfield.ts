@@ -7,6 +7,7 @@
  */
 
 import { FIGURES, STARS } from '@/features/scenes/data/stars'
+import { sliceOf } from '@/features/scenes/lib/cells'
 import { placeOf } from '@/features/scenes/lib/place'
 import type { Field, SceneExtras, ScenePrepare } from '@/features/scenes/lib/renderer'
 import { siderealTime } from '@/features/scenes/lib/sky'
@@ -223,13 +224,6 @@ function drawLabel(figure: Figure, pos: Float32Array, cols: number, rows: number
     buf[o + 1] = letter
     buf[o + 2] = LETTER
   })
-}
-
-/** The pane's part of the grid's cells. */
-function sliceOf(buf: Uint8Array, field: Field, out: Uint8Array): Uint8Array {
-  const [gw] = field.grid, [x, y] = field.origin, [w, h] = field.size
-  for (let r = 0; r < h; r++) out.set(buf.subarray(((y + r) * gw + x) * 4, ((y + r) * gw + x + w) * 4), r * w * 4)
-  return out
 }
 
 /**

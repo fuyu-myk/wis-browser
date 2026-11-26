@@ -42,9 +42,9 @@ export function useSceneEntry(id: string): SceneEntry | null {
   const drop = isDropSceneId(id)
   const files = useSceneFiles(drop)
   const file = drop ? files.find((f) => f.id === id) : undefined
-  const name = file?.name, version = file?.version
+  const name = file?.name, kind = file?.kind, version = file?.version
   return useMemo(
-    () => sceneById(id) ?? (name !== undefined && version !== undefined ? dropInEntry({ id, name, version }) : null),
-    [id, name, version],
+    () => sceneById(id) ?? (name && kind && version ? dropInEntry({ id, name, kind, version }) : null),
+    [id, name, kind, version],
   )
 }

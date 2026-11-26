@@ -33,9 +33,10 @@ pub use appearance::design::{
 };
 pub use appearance::icon::{parse_icon_ref, IconRef};
 pub use appearance::layout::{LayoutMode, MotionLevel, RailSide, ThemeMode};
+pub use appearance::reel_file::{ReelScene, MAX_REEL_FILE_BYTES};
 pub use appearance::scene_file::{
-    is_drop_scene_id, new_drop_scene_id, parse_shader_scene, ShaderScene, MAX_SCENE_FILES,
-    MAX_SCENE_FILE_BYTES,
+    is_drop_scene_id, new_drop_scene_id, parse_scene_file, SceneFile, ShaderScene, MAX_SCENE_FILES,
+    SCENE_FILE_EXTENSIONS,
 };
 pub use appearance::theme::{CustomTheme, ModeTokens, ThemeFile, ThemeTokens, THEME_FILE_VERSION};
 pub use appearance::widget::{Widget, WidgetGroup, WidgetKind};

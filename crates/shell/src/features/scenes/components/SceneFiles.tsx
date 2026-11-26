@@ -5,7 +5,7 @@ import { commands } from '@/bindings/commands'
 import type { SceneFileInfo } from '@/bindings/types'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { SCENE_FILES_KEY } from '@/features/scenes/hooks/useSceneFiles'
-import { MAX_DROP_BYTES, shaderProblem, wasLost } from '@/features/scenes/lib/dropins'
+import { contentName, MAX_REEL_BYTES, MAX_SHADER_BYTES, shaderProblem, wasLost } from '@/features/scenes/lib/dropins'
 import { cx } from '@/lib/cx'
 import { errorMessage } from '@/lib/errors'
 
@@ -62,12 +62,13 @@ export function SceneFiles({ selected, files, onAdded, onRemoving, onRemoved, ch
   }
 
   const add = (file: File) => exclusive(async () => {
-    if (file.size > MAX_DROP_BYTES) return `${file.name} is larger than ${MAX_DROP_BYTES / 1024} KB.`
+    const cap = file.name.toLowerCase().endsWith('.wisreel') ? MAX_REEL_BYTES : MAX_SHADER_BYTES
+    if (file.size > cap) return `${file.name} is larger than ${cap >= 1024 * 1024 ? '1 MB' : `${cap / 1024} KB`}.`
     try {
       const text = await file.text()
-      const scene = await commands.checkSceneFile(text)
-      const problem = await shaderProblem(scene)
-      if (problem) return `${scene.name} ${problem}`
+      const content = await commands.checkSceneFile(text)
+      const problem = 'shader' in content ? await shaderProblem(content.shader) : null
+      if (problem) return `${contentName(content)} ${problem}`
       const kept = await commands.addSceneFile(text)
       await qc.invalidateQueries({ queryKey: SCENE_FILES_KEY })
       if (mounted.current) onAdded(kept.id)
@@ -80,7 +81,7 @@ export function SceneFiles({ selected, files, onAdded, onRemoving, onRemoved, ch
   function choose(): void {
     const input = document.createElement('input')
     input.type = 'file'
-    input.accept = '.wisscene'
+    input.accept = '.wisscene,.wisreel'
     input.addEventListener('change', () => {
       const file = input.files?.[0]
       if (file) void add(file)
@@ -141,7 +142,7 @@ export function SceneFiles({ selected, files, onAdded, onRemoving, onRemoved, ch
             Remove {picked.name}…
           </button>
         )}
-        <span className="kb-scene-files-hint">or drop a .wisscene file here</span>
+        <span className="kb-scene-files-hint">or drop a .wisscene or .wisreel file here</span>
       </div>
       <p className="kb-scene-files-error" role="alert">
         {error || stalled}

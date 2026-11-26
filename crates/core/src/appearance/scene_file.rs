@@ -14,6 +14,7 @@
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::appearance::reel_file::{parse_reel, ReelScene, MAX_REEL_FILE_BYTES};
 use crate::error::{WisError, WisResult};
 
 pub const SCENE_FILE_VERSION: u32 = 1;
@@ -87,14 +88,7 @@ pub fn parse_shader_scene(text: &str) -> WisResult<ShaderScene> {
         }
     }
 
-    let name = name
-        .filter(|n| !n.is_empty())
-        .ok_or_else(|| invalid("scene file needs a name"))?;
-    if name.chars().count() > MAX_NAME_CHARS || name.chars().any(char::is_control) {
-        return Err(invalid(
-            "scene name must be up to 64 characters on one line",
-        ));
-    }
+    let name = checked_name(name)?;
     if ramps.is_empty() || ramps.len() > MAX_RAMPS {
         return Err(invalid("scene file needs one to four ramps"));
     }
@@ -136,7 +130,75 @@ pub fn new_drop_scene_id() -> String {
     )
 }
 
-fn invalid(message: &str) -> WisError {
+/// A scene file's name: given, and up to 64 characters on one line.
+pub(crate) fn checked_name(name: Option<String>) -> WisResult<String> {
+    let name = name
+        .filter(|n| !n.is_empty())
+        .ok_or_else(|| invalid("scene file needs a name"))?;
+    if name.chars().count() > MAX_NAME_CHARS || name.chars().any(char::is_control) {
+        return Err(invalid(
+            "scene name must be up to 64 characters on one line",
+        ));
+    }
+
+    Ok(name)
+}
+
+/// A drop-in scene of either kind, as the library keeps it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SceneFile {
+    Shader(ShaderScene),
+    Reel(ReelScene),
+}
+
+impl SceneFile {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Shader(scene) => &scene.name,
+            Self::Reel(reel) => &reel.name,
+        }
+    }
+
+    /// The extension its file is kept under.
+    pub fn extension(&self) -> &'static str {
+        match self {
+            Self::Shader(_) => SHADER_EXTENSION,
+            Self::Reel(_) => REEL_EXTENSION,
+        }
+    }
+}
+
+pub const SHADER_EXTENSION: &str = "wisscene";
+pub const REEL_EXTENSION: &str = "wisreel";
+pub const SCENE_FILE_EXTENSIONS: [&str; 2] = [SHADER_EXTENSION, REEL_EXTENSION];
+
+/// Parses a drop-in scene of either kind, told apart by its first line.
+/// A leading byte order mark is skipped.
+pub fn parse_scene_file(text: &str) -> WisResult<SceneFile> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    if text.len() > MAX_REEL_FILE_BYTES {
+        return Err(invalid("scene file is too large"));
+    }
+
+    let first = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    if first.starts_with("wisreel") {
+        return parse_reel(text).map(SceneFile::Reel);
+    }
+    if first.starts_with("//") {
+        return parse_shader_scene(text).map(SceneFile::Shader);
+    }
+
+    Err(invalid(
+        "not a scene file: it must start with // wisscene 1 or wisreel 1",
+    ))
+}
+
+pub(crate) fn invalid(message: &str) -> WisError {
     WisError::InvalidInput {
         message: message.to_string(),
     }
@@ -309,6 +371,56 @@ mod tests {
         );
         let big = with("// name: A\n// ramp: \" #\"") + &" ".repeat(MAX_SCENE_FILE_BYTES);
         assert_eq!(refusal(&big), "scene file is too large");
+    }
+
+    #[test]
+    fn a_drop_in_is_a_shader_or_a_reel_by_its_first_line() {
+        let shader = parse_scene_file(LAVA).unwrap();
+        assert_eq!(
+            (shader.name(), shader.extension()),
+            ("Lava lamp", "wisscene")
+        );
+        let reel = parse_scene_file("\nwisreel 1\nname: Nap\n---\nzz\n").unwrap();
+        assert_eq!((reel.name(), reel.extension()), ("Nap", "wisreel"));
+        assert!(matches!(reel, SceneFile::Reel(_)));
+        for text in ["", "lava", "# wisscene 1"] {
+            match parse_scene_file(text) {
+                Err(WisError::InvalidInput { message }) => {
+                    assert_eq!(
+                        message,
+                        "not a scene file: it must start with // wisscene 1 or wisreel 1"
+                    )
+                }
+                other => panic!("{text:?}: {other:?}"),
+            }
+        }
+        assert_eq!(serde_json::to_value(&reel).unwrap()["reel"]["name"], "Nap");
+    }
+
+    #[test]
+    fn each_kind_keeps_its_own_errors_and_size_cap() {
+        let refused = |text: &str| match parse_scene_file(text) {
+            Err(WisError::InvalidInput { message }) => message,
+            other => panic!("{text:?}: {other:?}"),
+        };
+        assert_eq!(
+            refused("// wisscene 2\n// name: A"),
+            "scene file was made by a newer Wis"
+        );
+        assert!(refused("wisreel 1\nname: A").contains("no frames"));
+        let pad = " ".repeat(100 * 1024);
+        assert!(parse_scene_file(&format!("wisreel 1\nname: A\n---\nx{pad}")).is_ok());
+        assert_eq!(refused(&format!("{LAVA}{pad}")), "scene file is too large");
+    }
+
+    #[test]
+    fn a_leading_byte_order_mark_is_skipped() {
+        assert_eq!(
+            parse_scene_file(&format!("\u{feff}{LAVA}")).unwrap(),
+            parse_scene_file(LAVA).unwrap()
+        );
+        let reel = parse_scene_file("\u{feff}wisreel 1\nname: Nap\n---\nzz\n").unwrap();
+        assert_eq!(reel.name(), "Nap");
     }
 
     #[test]

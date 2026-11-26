@@ -1,18 +1,20 @@
 /**
- * Drop-in scenes: `.wisscene` files the user adds, kept by the shell (`data/scene_files.rs`). Each draws like a
- * built-in scene, is read only when shown, and follows the clock at the time zone's place. A drop-in whose drawing
- * lost the GPU is skipped until its file changes.
+ * Drop-in scenes: `.wisscene` shaders and `.wisreel` text reels the user adds, kept by the shell
+ * (`data/scene_files.rs`). Each draws like a built-in scene and is read only when shown; a shader follows the clock
+ * at the time zone's place. A drop-in whose drawing lost the GPU is skipped until its file changes.
  */
 
 import { commands } from '@/bindings/commands'
-import type { SceneFileInfo, ShaderScene } from '@/bindings/types'
+import type { SceneFileContent, SceneFileInfo, ShaderScene } from '@/bindings/types'
 import type { SceneEntry } from '@/features/scenes/lib/catalogue'
 import type { SceneFrame, SceneRenderer, SceneSource } from '@/features/scenes/lib/renderer'
 import type { Place } from '@/features/scenes/lib/sky'
 import { errorMessage } from '@/lib/errors'
 
 /** Mirrors `MAX_SCENE_FILE_BYTES` in the Rust core; larger files are refused before they are read. */
-export const MAX_DROP_BYTES = 64 * 1024
+export const MAX_SHADER_BYTES = 64 * 1024
+/** Mirrors `MAX_REEL_FILE_BYTES` in the Rust core. */
+export const MAX_REEL_BYTES = 1024 * 1024
 export const DROP_BACKDROP = 'linear-gradient(180deg, #1d2230 0%, #141823 60%, #0b0d13 100%)'
 export const MAX_FRAME_MS = 50
 const DROP_ID = /^drop-[0-9a-f]{12}$/
@@ -53,14 +55,17 @@ export function dropInEntry(file: SceneFileInfo): SceneEntry {
     backdrop: DROP_BACKDROP,
     load: async () => {
       if (wasLost(file)) throw new Error(`${file.name} stopped the graphics processor; skipped until its file changes`)
-      const [scene, { localPlace }] = await Promise.all([
-        commands.readSceneFile(file.id),
-        import('@/features/scenes/lib/place'),
-      ])
-      return shaderSource(scene, localPlace())
+      const content = await commands.readSceneFile(file.id)
+      if ('reel' in content) return (await import('@/features/scenes/scenes/reel')).reelSource(content.reel)
+      const { localPlace } = await import('@/features/scenes/lib/place')
+      return shaderSource(content.shader, localPlace())
     },
     lost: () => markLost(file),
   }
+}
+
+export function contentName(content: SceneFileContent): string {
+  return 'reel' in content ? content.reel.name : content.shader.name
 }
 
 /** A shader compiler's log with its line numbers counted in the scene's own file. */

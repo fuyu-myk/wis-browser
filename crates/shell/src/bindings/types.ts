@@ -349,9 +349,25 @@ export interface SceneBackground {
 export interface SceneFileInfo {
   id: string
   name: string
+  kind: 'shader' | 'reel'
   /** A digest of the file. */
   version: string
 }
+
+/** A `.wisreel` file, read (`wis_core::ReelScene`). */
+export interface ReelScene {
+  name: string
+  /** 1 to 15. */
+  fps: number
+  /** `#rrggbb`. */
+  colour: string
+  background: string
+  /** Each frame's lines. */
+  frames: string[][]
+}
+
+/** A drop-in of either kind (`wis_core::SceneFile`, externally tagged). */
+export type SceneFileContent = { shader: ShaderScene } | { reel: ReelScene }
 
 /** A `.wisscene` file, read (`wis_core::ShaderScene`). */
 export interface ShaderScene {
