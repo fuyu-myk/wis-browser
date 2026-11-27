@@ -318,6 +318,31 @@ impl Workspace {
         }
     }
 
+    /// This workspace with each scene it shows or remembers under the id `renamed` gives it, if any.
+    pub fn with_scenes_renamed(
+        &self,
+        renamed: &std::collections::BTreeMap<String, String>,
+    ) -> Self {
+        let rename = |s: &SceneBackground| SceneBackground {
+            scene: renamed
+                .get(&s.scene)
+                .cloned()
+                .unwrap_or_else(|| s.scene.clone()),
+            ..s.clone()
+        };
+        Self {
+            background: match &self.background {
+                Some(Background::Scene(s)) => Some(Background::Scene(rename(s))),
+                other => other.clone(),
+            },
+            background_drafts: BackgroundDrafts {
+                scene: self.background_drafts.scene.as_ref().map(rename),
+                ..self.background_drafts.clone()
+            },
+            ..self.clone()
+        }
+    }
+
     pub fn with_background(&self, background: Option<Background>) -> Self {
         let mut background_drafts = self.background_drafts.clone();
         match &background {

@@ -5,7 +5,9 @@ import { commands } from '@/bindings/commands'
 import type { SceneFileInfo } from '@/bindings/types'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { SCENE_FILES_KEY } from '@/features/scenes/hooks/useSceneFiles'
-import { contentName, MAX_REEL_BYTES, MAX_SHADER_BYTES, shaderProblem, wasLost } from '@/features/scenes/lib/dropins'
+import {
+  contentName, lostReason, markChecked, MAX_REEL_BYTES, MAX_SHADER_BYTES, shaderProblem,
+} from '@/features/scenes/lib/dropins'
 import { cx } from '@/lib/cx'
 import { errorMessage } from '@/lib/errors'
 
@@ -35,9 +37,8 @@ export function SceneFiles({ selected, files, onAdded, onRemoving, onRemoved, ch
   const mounted = useRef(true)
   const depth = useRef(0)
   const picked = files.find((f) => f.id === selected)
-  const stalled = picked && wasLost(picked)
-    ? `${picked.name} stopped the graphics processor; add a fixed file to draw it.`
-    : ''
+  const lost = picked ? lostReason(picked) : null
+  const stalled = picked && lost !== null ? `${picked.name} ${lost}\nAdd a fixed file to draw it.` : ''
 
   useEffect(() => {
     mounted.current = true
@@ -70,6 +71,7 @@ export function SceneFiles({ selected, files, onAdded, onRemoving, onRemoved, ch
       const problem = 'shader' in content ? await shaderProblem(content.shader) : null
       if (problem) return `${contentName(content)} ${problem}`
       const kept = await commands.addSceneFile(text)
+      if ('shader' in content) markChecked(kept)
       await qc.invalidateQueries({ queryKey: SCENE_FILES_KEY })
       if (mounted.current) onAdded(kept.id)
       return null

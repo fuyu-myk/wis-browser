@@ -1,7 +1,7 @@
 /**
  * Drop-in scenes: `.wisscene` shaders and `.wisreel` text reels the user adds, kept by the shell
  * (`data/scene_files.rs`). Each draws like a built-in scene and is read only when shown; a shader follows the clock
- * at the time zone's place. A drop-in whose drawing lost the GPU is skipped until its file changes.
+ * at the time zone's place. A shader that fails its check or loses the GPU is skipped until its file changes.
  */
 
 import { commands } from '@/bindings/commands'
@@ -21,6 +21,7 @@ const DROP_ID = /^drop-[0-9a-f]{12}$/
 /** Error lines kept from a shader compiler's log. */
 const ERROR_LINES = 3
 const LOST = 'wis.scene-lost.'
+const CHECKED = 'wis.scene-checked.'
 const TEST_VIEW = { width: 1280, height: 800, hostWidth: 1280, hostHeight: 800, offsetX: 0, offsetY: 0 }
 
 export function isDropSceneId(id: string): boolean {
@@ -31,21 +32,39 @@ export function shaderSource(scene: ShaderScene, place: Place): SceneSource {
   return { ramps: scene.ramps, glsl: scene.glsl, fine: scene.fine, time: { place } }
 }
 
-/** Whether this version of the file lost the GPU when drawn. */
-export function wasLost(file: SceneFileInfo): boolean {
+function stored(key: string): string | null {
   try {
-    return window.localStorage.getItem(LOST + file.id) === file.version
+    return window.localStorage.getItem(key)
   } catch {
-    return false
+    return null
   }
 }
 
-function markLost(file: SceneFileInfo): void {
+function store(key: string, value: string): void {
   try {
-    window.localStorage.setItem(LOST + file.id, file.version)
+    window.localStorage.setItem(key, value)
   } catch {
-    // Without storage the scene is tried again next time.
+    // Without storage the file is checked, or tried, again next time.
   }
+}
+
+/** Why this version of the file could not be drawn, or null. */
+export function lostReason(file: SceneFileInfo): string | null {
+  const [version, ...reason] = (stored(LOST + file.id) ?? '').split('\n')
+  return version === file.version ? reason.join('\n') : null
+}
+
+export function markLost(file: SceneFileInfo, reason: string): void {
+  store(LOST + file.id, `${file.version}\n${reason}`)
+}
+
+/** Whether this version of the file's shader was built and timed, when added or when first shown. */
+export function wasChecked(file: SceneFileInfo): boolean {
+  return stored(CHECKED + file.id) === file.version
+}
+
+export function markChecked(file: SceneFileInfo): void {
+  store(CHECKED + file.id, file.version)
 }
 
 export function dropInEntry(file: SceneFileInfo): SceneEntry {
@@ -54,13 +73,22 @@ export function dropInEntry(file: SceneFileInfo): SceneEntry {
     name: file.name,
     backdrop: DROP_BACKDROP,
     load: async () => {
-      if (wasLost(file)) throw new Error(`${file.name} stopped the graphics processor; skipped until its file changes`)
+      const lost = lostReason(file)
+      if (lost !== null) throw new Error(`${file.name} ${lost}`)
       const content = await commands.readSceneFile(file.id)
       if ('reel' in content) return (await import('@/features/scenes/scenes/reel')).reelSource(content.reel)
+      if (!wasChecked(file)) {
+        const problem = await shaderProblem(content.shader)
+        if (problem) {
+          markLost(file, problem)
+          throw new Error(`${file.name} ${problem}`)
+        }
+        markChecked(file)
+      }
       const { localPlace } = await import('@/features/scenes/lib/place')
       return shaderSource(content.shader, localPlace())
     },
-    lost: () => markLost(file),
+    lost: () => markLost(file, 'stopped the graphics processor.'),
   }
 }
 

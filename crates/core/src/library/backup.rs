@@ -146,6 +146,9 @@ pub struct BackupPayload {
     /// passphrase-sealed payload.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cards: Option<Vec<crate::vault::card::Card>>,
+    /// Drop-in scene files, taken with the profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene_files: Option<Vec<crate::library::backup_scenes::SceneFileBackup>>,
 }
 
 impl BackupPayload {
@@ -168,6 +171,9 @@ impl BackupPayload {
         }
         if let Some(proxy) = self.global.as_ref().and_then(|g| g.upstream_proxy.as_ref()) {
             proxy.validate()?;
+        }
+        if let Some(files) = &self.scene_files {
+            crate::library::backup_scenes::check_scene_files(files)?;
         }
         if let Some(profile) = &self.profile {
             crate::library::backup_checks::check_profile(profile)?;

@@ -514,6 +514,10 @@ export interface ImportSummary {
   history_added: number
   canvases_added: number
   images_added: number
+  /** Drop-in scene files added to the library. */
+  scene_files_added: number
+  /** Ones left out: no room, or a file this build cannot read. */
+  scene_files_skipped: number
   images_incomplete: boolean
   passwords_added: number
   addresses_added: number

@@ -424,6 +424,23 @@ mod tests {
     }
 
     #[test]
+    fn the_guide_s_examples_read() {
+        let tide = parse_scene_file(include_str!(
+            "../../../../docs/scene-examples/tide-pools.wisscene"
+        ));
+        let candle = parse_scene_file(include_str!(
+            "../../../../docs/scene-examples/candle.wisreel"
+        ));
+        let (tide, candle) = (tide.unwrap(), candle.unwrap());
+        assert_eq!((tide.name(), candle.name()), ("Tide pools", "Candle"));
+        let guide = include_str!("../../../../docs/scene-files.md");
+        assert!(guide.contains(include_str!(
+            "../../../../docs/scene-examples/tide-pools.wisscene"
+        )));
+        assert!(matches!(candle, SceneFile::Reel(reel) if reel.frames.len() == 3 && reel.fps == 3));
+    }
+
+    #[test]
     fn drop_ids_are_drop_and_twelve_lowercase_hex_digits() {
         let id = new_drop_scene_id();
         assert!(is_drop_scene_id(&id), "{id}");

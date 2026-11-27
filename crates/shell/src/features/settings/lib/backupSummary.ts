@@ -27,6 +27,7 @@ export function restoreMessage(summary: ImportSummary): string {
   if (summary.settings) applied.push('settings & themes')
   const profile = profileParts(summary)
   if (profile) applied.push(profile)
+  if (summary.scene_files_added > 0) applied.push(counted(summary.scene_files_added, 'scene file'))
   if (summary.passwords_added > 0) applied.push(counted(summary.passwords_added, 'saved password'))
   if (summary.addresses_added > 0) {
     applied.push(counted(summary.addresses_added, 'address', 'addresses'))
@@ -50,6 +51,13 @@ export function restoreMessage(summary: ImportSummary): string {
     )
   }
   if (summary.images_incomplete) lines.push('Some canvas images could not be restored.')
+  if (summary.scene_files_skipped > 0) {
+    const left = summary.scene_files_skipped === 1 ? 'was' : 'were'
+    lines.push(
+      `${counted(summary.scene_files_skipped, 'scene file')} ${left} left out: ` +
+        'Wis keeps up to 32, and reads only scene files it knows.',
+    )
+  }
   if (summary.held) lines.push('Choose below whether to restore the rest.')
   return lines.join(' ')
 }

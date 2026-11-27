@@ -24,6 +24,7 @@ use wis_core::library::backup::{
 };
 use wis_core::library::backup_checks::{self, Held};
 use wis_core::library::backup_containers::GlobalBackup;
+use wis_core::library::backup_scenes::rename_scenes;
 use wis_core::{
     Tab, UserSettings, WisError, WisResult, Workspace, WorkspaceId, GLOBAL_CONTAINER_ID,
 };
@@ -71,6 +72,8 @@ pub struct ImportSummary {
     pub canvases_added: usize,
     pub images_added: usize,
     pub images_incomplete: bool,
+    pub scene_files_added: usize,
+    pub scene_files_skipped: usize,
     pub passwords_added: usize,
     pub addresses_added: usize,
     pub cards_added: usize,
@@ -113,6 +116,11 @@ pub async fn export_backup(
     } else {
         (None, None)
     };
+    let scene_files = if options.profile {
+        Some(crate::data::scene_files::for_backup(&app).await?).filter(|files| !files.is_empty())
+    } else {
+        None
+    };
     let payload = BackupPayload {
         settings,
         global,
@@ -124,6 +132,7 @@ pub async fn export_backup(
         credentials,
         addresses,
         cards,
+        scene_files,
     };
     if payload.is_empty() {
         return Err(WisError::InvalidInput {
@@ -202,9 +211,11 @@ pub async fn import_backup(
         serde_json::from_slice(&plaintext).map_err(|err| WisError::InvalidInput {
             message: format!("backup contents are unreadable: {err}"),
         })?;
+    drop(plaintext);
     payload.validate()?;
-    let payload = payload.cleaned().reminted();
-    let payload = if cfg!(target_os = "macos") {
+    let mut payload = payload.cleaned().reminted();
+    let scene_files = payload.scene_files.take();
+    let mut payload = if cfg!(target_os = "macos") {
         payload
     } else {
         payload.without_lockdown()
@@ -220,6 +231,8 @@ pub async fn import_backup(
         canvases_added: 0,
         images_added: 0,
         images_incomplete: false,
+        scene_files_added: 0,
+        scene_files_skipped: 0,
         passwords_added: 0,
         addresses_added: 0,
         cards_added: 0,
@@ -248,6 +261,12 @@ pub async fn import_backup(
         }
     }
 
+    if let (Some(files), Some(profile)) = (scene_files, payload.profile.as_mut()) {
+        let restored = crate::data::scene_files::from_backup(&app, files).await;
+        profile.workspaces = rename_scenes(&profile.workspaces, &restored.renamed);
+        summary.scene_files_added = restored.added;
+        summary.scene_files_skipped = restored.skipped;
+    }
     let imported = payload
         .profile
         .as_ref()

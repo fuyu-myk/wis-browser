@@ -6,7 +6,8 @@ import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 
 import {
-  DROP_BACKDROP, MAX_REEL_BYTES, MAX_SHADER_BYTES, contentName, inFileLines, isDropSceneId, shaderSource,
+  DROP_BACKDROP, MAX_REEL_BYTES, MAX_SHADER_BYTES, contentName, inFileLines, isDropSceneId, lostReason, markChecked,
+  markLost, shaderSource, wasChecked,
 } from '../../src/features/scenes/lib/dropins.ts'
 
 const RUST = readFileSync(new URL('../../../core/src/appearance/scene_file.rs', import.meta.url), 'utf8')
@@ -49,5 +50,27 @@ describe('drop-in scenes', () => {
     assert.equal(inFileLines("ERROR: 0:12: 'noise' : redefinition", 40), "'noise' : redefinition")
     const many = Array.from({ length: 9 }, (_, i) => `ERROR: 0:${50 + i}: x`).join('\n')
     assert.equal(inFileLines(many, 40).split('\n').length, 3)
+  })
+
+  test('remember, for each version of a file, that it was checked or why it could not be drawn', () => {
+    const store = new Map()
+    globalThis.window = {
+      localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) },
+    }
+    try {
+      const v1 = { id: 'drop-0123456789ab', name: 'Lava', kind: 'shader', version: 'aa' }
+      const v2 = { ...v1, version: 'bb' }
+      assert.equal(wasChecked(v1), false)
+      markChecked(v1)
+      assert.ok(wasChecked(v1) && !wasChecked(v2))
+      assert.equal(lostReason(v1), null)
+      markLost(v1, 'does not compile:\nline 6: x')
+      assert.equal(lostReason(v1), 'does not compile:\nline 6: x')
+      assert.equal(lostReason(v2), null)
+      assert.equal(lostReason({ ...v1, id: 'drop-0123456789ac' }), null)
+    } finally {
+      delete globalThis.window
+    }
+    assert.equal(lostReason({ id: 'drop-0123456789ab', name: 'Lava', kind: 'shader', version: 'aa' }), null)
   })
 })

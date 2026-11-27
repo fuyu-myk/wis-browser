@@ -20,6 +20,10 @@ use crate::commands::mutate_immediate;
 use crate::state::AppState;
 use crate::system::held_files;
 
+mod backup;
+
+pub(crate) use backup::{for_backup, from_backup};
+
 const SCENES_DIR: &str = "scenes";
 const CHANGED: &str = "scene-files-changed";
 const GONE: &str = "that scene file is gone";
@@ -126,14 +130,14 @@ fn read(path: &Path) -> WisResult<SceneFile> {
     parse_scene_file(&read_text(path)?)
 }
 
-/// Every scene file that reads, by name. Files that do not are left alone and logged.
-fn library(dir: &Path) -> WisResult<Vec<SceneFileInfo>> {
+/// Visits every scene file kept, the newer one per id, with its text; files that do not read are left alone and
+/// logged.
+fn each_kept(dir: &Path, mut visit: impl FnMut(SceneFileInfo, &str)) -> WisResult<()> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
-        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
         Err(err) => return Err(invalid(format!("read the scenes folder: {err}"))),
     };
-    let mut files = Vec::new();
     for entry in entries {
         let path = match entry {
             Ok(entry) => entry.path(),
@@ -160,17 +164,27 @@ fn library(dir: &Path) -> WisResult<Vec<SceneFileInfo>> {
             continue;
         }
 
-        match read_text(&path).and_then(|text| Ok((parse_scene_file(&text)?, version_of(&text)))) {
-            Ok((scene, version)) => files.push(SceneFileInfo {
-                id,
-                name: scene.name().to_string(),
-                kind: SceneKind::from(&scene),
-                version,
-            }),
+        match read_text(&path).and_then(|text| Ok((parse_scene_file(&text)?, text))) {
+            Ok((scene, text)) => visit(
+                SceneFileInfo {
+                    name: scene.name().to_string(),
+                    kind: SceneKind::from(&scene),
+                    version: version_of(&text),
+                    id,
+                },
+                &text,
+            ),
             Err(err) => log::warn!("scene file {id} skipped: {err}"),
         }
     }
 
+    Ok(())
+}
+
+/// Every scene file that reads, by name.
+fn library(dir: &Path) -> WisResult<Vec<SceneFileInfo>> {
+    let mut files = Vec::new();
+    each_kept(dir, |info, _| files.push(info))?;
     files.sort_by(|a, b| {
         a.name
             .to_lowercase()
@@ -342,29 +356,29 @@ pub async fn remove_scene_file(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use wis_core::SceneBackground;
 
-    fn shader_path(dir: &Path, id: &str) -> PathBuf {
+    pub(super) fn shader_path(dir: &Path, id: &str) -> PathBuf {
         path_of(dir, id, "wisscene").unwrap()
     }
 
-    fn glsl(file: SceneFile) -> String {
+    pub(super) fn glsl(file: SceneFile) -> String {
         match file {
             SceneFile::Shader(scene) => scene.glsl,
             other => panic!("expected a shader, got {other:?}"),
         }
     }
 
-    fn reel(name: &str) -> String {
+    pub(super) fn reel(name: &str) -> String {
         format!("wisreel 1\nname: {name}\nfps: 4\n---\n o\n---\n O\n")
     }
 
-    struct Scratch(PathBuf);
+    pub(super) struct Scratch(pub(super) PathBuf);
 
     impl Scratch {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             let dir =
                 std::env::temp_dir().join(format!("wis-scene-files-{}", uuid::Uuid::new_v4()));
             fs::create_dir_all(&dir).unwrap();
@@ -378,14 +392,14 @@ mod tests {
         }
     }
 
-    fn scene(name: &str) -> String {
+    pub(super) fn scene(name: &str) -> String {
         format!(
             "// wisscene 1\n// name: {name}\n// ramp: \" .#\"\n\
              vec4 scene(vec2 c, vec2 g, float t, inout int r, inout vec3 b) {{ return vec4(0.0); }}\n"
         )
     }
 
-    fn names(dir: &Path) -> Vec<String> {
+    pub(super) fn names(dir: &Path) -> Vec<String> {
         library(dir).unwrap().into_iter().map(|f| f.name).collect()
     }
 
@@ -396,7 +410,7 @@ mod tests {
         }
     }
 
-    fn left_in(dir: &Path) -> Vec<String> {
+    pub(super) fn left_in(dir: &Path) -> Vec<String> {
         let mut names: Vec<String> = fs::read_dir(dir)
             .unwrap()
             .flatten()
