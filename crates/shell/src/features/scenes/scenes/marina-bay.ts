@@ -1,11 +1,12 @@
 import type { SceneSource } from '@/features/scenes/lib/renderer'
+import { withWeather } from '@/features/scenes/lib/weather'
 
 /**
  * Singapore's skyline across Marina Bay from the east, at the place's own time: the sun sets behind the city, the
  * Flyer turns, rooms light by the hour, and the light show runs at 8 and 9 pm.
  * Options: clouds (Auto, Few, Some, Many) and the light show (on, off).
  */
-export const MARINA_BAY: SceneSource = {
+export const MARINA_BAY: SceneSource = withWeather({
   fine: 3,
   ramps: [' .:+*', ' .:=#', ' .-~=', ' -/|\\o()'],
   glsl: `
@@ -59,7 +60,7 @@ void setup(vec2 grid, float t) {
   gTwi = exp(-pow((s + 0.04) / 0.1, 2.0));
   float blue = exp(-pow((s + 0.1) / 0.06, 2.0));
   float low = 1.0 - smoothstep(0.05, 0.45, s);
-  gFace = max(0.0, -cos(gRel)) * cos(s) * smoothstep(-0.01, 0.05, s);
+  gFace = max(0.0, -cos(gRel)) * cos(s) * smoothstep(-0.01, 0.05, s) * wxSun();
   gGlint = gFace * low;
   gTop = 0.3 * smoothstep(0.2, 1.0, s);
   gSunCol = mix(vec3(1.0, 0.95, 0.88), vec3(1.0, 0.66, 0.4), low);
@@ -100,13 +101,14 @@ vec3 skyAt(float x, float h) {
   c += gTwi * near * band * hot * (0.3 + 0.6 * smoothstep(-0.1, 0.0, s));
   c += gTwi * fwd * max(exp(-e / 0.28) - band, 0.0) * vec3(0.6, 0.26, 0.4) * 0.3;
   c += gTwi * (1.0 - fwd) * exp(-pow((e - 0.1) / 0.06, 2.0)) * vec3(0.3, 0.15, 0.22);
-  float lift = smoothstep(-0.14, 0.0, s) * (1.0 - 0.7 * smoothstep(0.1, 0.6, s));
+  float lift = smoothstep(-0.14, 0.0, s) * (1.0 - 0.7 * smoothstep(0.1, 0.6, s)) * wxClear();
   float gold = exp(-s * s / 0.05) * gSunUp;
   c += gold * exp(-da * da / 0.3) * exp(-e / 0.35) * vec3(0.4, 0.2, -0.04);
+  c = wxSky(c, vec2(x, h));
   vec3 glare = mix(gSunCol, vec3(1.0, 0.78, 0.48), gold);
   c = mix(c, glare, exp(-g * g / 0.04) * 0.4 * lift) + exp(-g * g / 0.0015) * 0.3 * glare * lift;
   vec3 disc = mix(vec3(1.0, 0.92, 0.8), vec3(1.0, 0.7, 0.42), 1.0 - smoothstep(0.02, 0.25, s));
-  return mix(c, disc, smoothstep(0.017, 0.013, g) * gSunUp);
+  return mix(c, disc, smoothstep(0.017, 0.013, g) * gSunUp * wxClear());
 }
 
 vec4 cloudAt(float x, float h, bool cheap) {
@@ -126,7 +128,7 @@ vec4 cloudAt(float x, float h, bool cheap) {
   vec3 warm = mix(vec3(0.92, 0.42, 0.55), vec3(1.0, 0.64, 0.28), near * smoothstep(-0.1, 0.0, s));
   float lit = (0.75 + 0.6 * near) * smoothstep(-0.16, -0.06, s - 0.04 * h);
   c = mix(c, warm * lit * (1.0 - 0.45 * core) + vec3(0.06, 0.05, 0.1) * (1.0 - lit), gTwi * 0.9);
-  return vec4(c, a * 0.9);
+  return vec4(wxCloud(c), a * 0.9);
 }
 
 vec3 beams(float x, float h, float ox, bool glyph) {
@@ -432,7 +434,7 @@ vec4 water(vec2 cell, vec2 uv, float x, float t, inout int ramp, inout vec3 back
   vec3 col = mix(body, refl, k) * (0.82 + 0.36 * sw);
   col += gGlow * k * (0.3 + 1.4 * sw2 * row);
   float path = exp(-pow((x - gSun.x) / (0.012 + 0.08 * d), 2.0)) * smoothstep(-0.05, 0.02, uSun.x) * max(0.0, cos(gRel));
-  float glint = path * pow(sw2, 3.0) * 2.0 * (1.0 - smoothstep(0.1, 0.5, uSun.x));
+  float glint = path * pow(sw2, 3.0) * 2.0 * (1.0 - smoothstep(0.1, 0.5, uSun.x)) * wxClear();
   col += gSunCol * glint;
   back = col;
   float glow = dot(gGlow, vec3(0.3, 0.5, 0.2));
@@ -444,7 +446,7 @@ vec4 water(vec2 cell, vec2 uv, float x, float t, inout int ramp, inout vec3 back
   return vec4(0.0);
 }
 
-vec4 scene(vec2 cell, vec2 grid, float t, inout int ramp, inout vec3 back) {
+vec4 view(vec2 cell, vec2 grid, float t, inout int ramp, inout vec3 back) {
   setup(grid, t);
   vec2 uv = (cell + 0.5 + gSub) / grid;
   float x = uv.x * gAspect;
@@ -455,13 +457,14 @@ vec4 scene(vec2 cell, vec2 grid, float t, inout int ramp, inout vec3 back) {
   col = mix(col, cl.rgb, cl.a) + beams(x, h, 0.27 * gAspect, true);
   gCalm = 0.3 * exp(-pow((uv.x - 0.5) / 0.2, 2.0));
   float star = hash21(cell);
-  if (gInk.a == 0.0 && star > 0.996 && h > 0.2 && cl.a < 0.3 && gDay < 0.15) {
+  if (gInk.a == 0.0 && star > 0.996 + 0.004 * min(2.0 * wxG, 1.0) && h > 0.2 && cl.a < 0.3 && gDay < 0.15) {
     gInk = vec4(vec3(0.85, 0.88, 1.0) * (1.0 - gDay * 6.0), pick(star > 0.9993 ? 3.0 : 1.0, 5.0));
   }
+  if (gInk.a == 0.0) wxBolt(gInk, gRamp);
   if (h < 0.29) col = skyline(cell, x, h, col);
   back = col;
   ramp = gRamp;
   return gInk;
 }
 `,
-}
+})

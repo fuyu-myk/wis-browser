@@ -1,11 +1,12 @@
 import type { SceneSource } from '@/features/scenes/lib/renderer'
+import { withWeather } from '@/features/scenes/lib/weather'
 
 /**
  * Yosemite Valley from Tunnel View at the place's own time: El Capitan, Half Dome and Bridalveil Fall, with snow by
  * the date, trees that turn with the season, alpenglow at sunset and climbers' headlamps after dark.
  * Options: season, waterfall, valley mist and headlamps, each Auto by default.
  */
-export const YOSEMITE: SceneSource = {
+export const YOSEMITE: SceneSource = withWeather({
   fine: 3,
   ramps: [' .:|!', ' .+*', ' .:^A', ' .-~=o%'],
   glsl: `
@@ -42,9 +43,9 @@ void setup(float t) {
   SUNC = mix(vec3(1.0, 0.44, 0.42), vec3(1.0, 0.55, 0.37), smoothstep(0.0, 0.045, ALT));
   SUNC = mix(SUNC, vec3(1.0, 0.78, 0.52), smoothstep(0.04, 0.16, ALT));
   SUNC = mix(SUNC, vec3(1.0, 0.96, 0.9), smoothstep(0.16, 0.5, ALT));
-  SUNC *= smoothstep(-0.045, 0.0, ALT) * (1.0 + 0.25 * exp(-ALT * ALT / 0.002));
+  SUNC *= smoothstep(-0.045, 0.0, ALT) * (1.0 + 0.25 * exp(-ALT * ALT / 0.002)) * wxSun();
   H0 = mix(0.1, 0.2, smoothstep(-0.4, 0.4, SUN.x));
-  AFTER = BEHIND * smoothstep(-0.11, -0.035, ALT) * (1.0 - smoothstep(-0.02, 0.01, ALT));
+  AFTER = BEHIND * smoothstep(-0.11, -0.035, ALT) * (1.0 - smoothstep(-0.02, 0.01, ALT)) * wxClear();
   AMB = mix(vec3(0.075, 0.085, 0.14), vec3(0.15, 0.16, 0.28), smoothstep(-0.2, -0.08, ALT));
   AMB = mix(AMB, vec3(0.34, 0.34, 0.48), smoothstep(-0.08, 0.0, ALT));
   AMB = mix(AMB, vec3(0.36, 0.4, 0.48), smoothstep(0.0, 0.3, ALT));
@@ -81,8 +82,9 @@ vec3 skyCol(vec2 q) {
   float dx = q.x - SUNP.x;
   float arch = FRONT * smoothstep(-0.2, -0.05, ALT) * (1.0 - smoothstep(0.06, 0.3, ALT)) * exp(-dx * dx / 0.25) * (1.0 - 0.7 * g);
   c = mix(c, mix(vec3(0.85, 0.32, 0.18), vec3(1.0, 0.68, 0.38), smoothstep(-0.08, 0.04, ALT)), arch * 0.75);
+  c = wxSky(c, q);
   float d = length(q - SUNP);
-  c += mix(SUNC, vec3(1.0, 0.9, 0.75), 0.2) * FRONT * smoothstep(-0.06, 0.0, ALT) * (exp(-d * d / 0.0012) * 0.4 + exp(-d / 0.12) * 0.22);
+  c += mix(SUNC, vec3(1.0, 0.9, 0.75), 0.2) * FRONT * smoothstep(-0.06, 0.0, ALT) * wxClear() * (exp(-d * d / 0.0012) * 0.4 + exp(-d / 0.12) * 0.22);
   return c;
 }
 
@@ -316,11 +318,13 @@ vec4 shade(int id, vec2 q, float top, float h, float t, inout int ramp, inout ve
   back = skyCol(q);
   if (uFine > 1.5) return vec4(0.0);
   float sv = 1.0 - smoothstep(-0.2, -0.11, ALT);
-  if (FRONT > 0.5 && ALT > -0.02 && length(q - SUNP) < 0.013) {
+  if (FRONT > 0.5 && ALT > -0.02 && wxClear() > 0.5 && length(q - SUNP) < 0.013) {
     ramp = 1;
     return vec4(1.0, 0.97, 0.9, length(q - SUNP) < 0.007 ? 0.9 : 0.6);
   }
-  if (sv > 0.0 && h > 0.982) {
+  vec4 bolt = vec4(0.0);
+  if (wxBolt(bolt, ramp)) return bolt;
+  if (sv > 0.0 && h > 0.982 + 0.018 * min(2.0 * wxG, 1.0)) {
     float tw = 0.75 + 0.25 * sin(t * (0.5 + fract(h * 91.0) * 1.5) + h * 300.0);
     float gs = smoothstep(0.05, 0.29, (HZ - q.y) / K);
     ramp = 1;
@@ -329,7 +333,7 @@ vec4 shade(int id, vec2 q, float top, float h, float t, inout int ramp, inout ve
   return vec4(0.0);
 }
 
-vec4 scene(vec2 cell, vec2 grid, float t, inout int ramp, inout vec3 back) {
+vec4 view(vec2 cell, vec2 grid, float t, inout int ramp, inout vec3 back) {
   setup(t);
   vec2 uv = (cell + 0.5 + gSub) / grid;
   float aspect = grid.x / grid.y * CA;
@@ -341,7 +345,7 @@ vec4 scene(vec2 cell, vec2 grid, float t, inout int ramp, inout vec3 back) {
   float top;
   int layer = classify(q, top);
   vec4 g = shade(layer, q, top, h, t, ramp, back);
-  if (layer == 0 && FRONT > 0.5 && ALT > -0.02) {
+  if (layer == 0 && FRONT > 0.5 && ALT > -0.02 && wxClear() > 0.5) {
     float d = length(q - SUNP);
     if (d < 0.013) back = mix(back, mix(SUNC / max(SUNC.r, 0.01), vec3(1.0, 0.97, 0.9), smoothstep(0.08, 0.4, ALT)), 0.6);
   }
@@ -443,4 +447,4 @@ vec4 scene(vec2 cell, vec2 grid, float t, inout int ramp, inout vec3 back) {
   return g;
 }
 `,
-}
+})

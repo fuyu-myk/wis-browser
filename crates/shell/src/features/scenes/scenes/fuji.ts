@@ -1,11 +1,12 @@
 import type { SceneSource } from '@/features/scenes/lib/renderer'
+import { withWeather } from '@/features/scenes/lib/weather'
 
 /**
  * Mt Fuji behind the Chureito Pagoda at the place's own time: blossom in April, red leaves in autumn, a snow cap by
  * the date, and trees that stir now and then.
  * Options: season and clouds (Auto by default, clouds then following live weather) and wind.
  */
-export const FUJI: SceneSource = {
+export const FUJI: SceneSource = withWeather({
   fine: 3,
   ramps: [' .:-=+*#', " .'`,+*", ' .-_=|/\\#+^~', ' .,:;o*%&@'],
   glsl: `
@@ -62,7 +63,7 @@ void setup(vec2 grid, float t) {
   float alt = uSun.x;
   RA = mod(uSun.y - FACING + 3.14159265, 6.28318531) - 3.14159265;
   SUNV = vec3(cos(alt) * sin(RA), cos(alt) * cos(RA), sin(alt));
-  SUNC = sunLight(0.0);
+  SUNC = sunLight(0.0) * wxSun();
   float tw = exp(-alt * alt / 0.02) * smoothstep(-0.2, -0.02, alt);
   AMB = mix(vec3(0.022, 0.027, 0.055), vec3(0.4, 0.47, 0.6), DL) + vec3(0.1, 0.04, 0.08) * tw;
   float w = uOpts.z < 0.25 ? 1.0 : uOpts.z < 0.75 ? 0.0 : 1.8;
@@ -107,11 +108,12 @@ vec3 skyAt(vec2 p) {
   float belt = exp(-pow((h - 0.22) / 0.13, 2.0));
   c = mix(c, vec3(0.78, 0.52, 0.62) * mix(0.55, 1.0, DL), venus * belt * anti * 0.55);
   c = mix(c, c * vec3(0.7, 0.76, 0.95), venus * anti * exp(-h / 0.07) * 0.5);
+  c = wxSky(c, p);
   vec2 sp = vec2(A * 0.5 + RA * KH, HZ - alt * KV);
   float d = length(p - sp);
   vec3 sc = mix(vec3(1.0, 0.45, 0.18), vec3(1.0, 0.9, 0.75), smoothstep(0.0, 0.35, alt));
   float glare = mix(1.0, 0.6, smoothstep(0.1, 0.5, alt));
-  c += sc * (exp(-d * d / 0.004) * 0.45 + exp(-d / 0.12) * 0.22) * glare * smoothstep(-0.12, 0.0, alt);
+  c += sc * (exp(-d * d / 0.004) * 0.45 + exp(-d / 0.12) * 0.22) * glare * smoothstep(-0.12, 0.0, alt) * wxClear();
   c += vec3(0.05, 0.034, 0.022) * exp(-h / 0.12) * NIGHT;
   return c;
 }
@@ -126,20 +128,22 @@ vec4 skyLayer(vec2 p, vec2 cell, float t, inout int ramp, inout vec3 back) {
     cl = smoothstep(1.0 - CLOUD * 0.55, 1.12 - CLOUD * 0.55, n + 0.1 * band) * band;
     float az = (p.x - A * 0.5) / KH;
     float side = 0.5 + 0.5 * cos(az - RA);
-    vec3 lit = AMB * 0.95 + sunLight(0.04) * (0.3 + 0.7 * side * side) * 0.8 + vec3(0.03, 0.022, 0.016) * NIGHT;
-    c = mix(c, lit, cl * 0.8);
+    vec3 lit = AMB * 0.95 + sunLight(0.04) * (0.3 + 0.7 * side * side) * 0.8 * wxSun() + vec3(0.03, 0.022, 0.016) * NIGHT;
+    c = mix(c, wxCloud(lit), cl * 0.8);
   }
   back = c;
   vec2 sp = vec2(A * 0.5 + RA * KH, HZ - alt * KV);
   float sd = length(p - sp);
-  if (sd < 0.024 && alt > -0.02 && alt < 0.2) {
+  if (sd < 0.024 && alt > -0.02 && alt < 0.2 && wxClear() > 0.5) {
     ramp = 0;
     float k = 1.0 - sd / 0.024;
     back = mix(back, vec3(1.0, 0.85, 0.6), k * 0.6);
     return vec4(mix(vec3(1.0, 0.6, 0.3), vec3(1.0, 0.97, 0.9), smoothstep(0.0, 0.3, alt)), 0.5 + 0.5 * k);
   }
+  vec4 bolt = vec4(0.0);
+  if (wxBolt(bolt, ramp)) return bolt;
   float h = hash21(cell);
-  if (h > 0.985 && NIGHT > 0.02 && cl < 0.35) {
+  if (h > 0.985 + 0.015 * min(2.0 * wxG, 1.0) && NIGHT > 0.02 && cl < 0.35) {
     ramp = 1;
     float vis = NIGHT * smoothstep(0.02, 0.2, HZ - p.y) * (1.0 - cl * 2.5);
     float tw = 0.65 + 0.35 * sin(t * (0.7 + fract(h * 91.0) * 1.6) + h * 300.0);
@@ -615,7 +619,7 @@ vec4 behind(vec2 p, vec2 cell, float t, inout int ramp, inout vec3 back) {
   return skyLayer(p, cell, t, ramp, back);
 }
 
-vec4 scene(vec2 cell, vec2 grid, float t, inout int ramp, inout vec3 back) {
+vec4 view(vec2 cell, vec2 grid, float t, inout int ramp, inout vec3 back) {
   setup(grid, t);
   vec2 uv = (cell + 0.5 + gSub) / grid;
   vec2 p = vec2(uv.x * A, uv.y);
@@ -649,4 +653,4 @@ vec4 scene(vec2 cell, vec2 grid, float t, inout int ramp, inout vec3 back) {
   return g;
 }
 `,
-}
+})

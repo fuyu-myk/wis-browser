@@ -1,11 +1,12 @@
 import type { SceneSource } from '@/features/scenes/lib/renderer'
+import { withWeather } from '@/features/scenes/lib/weather'
 
 /**
  * The Golden Gate from Battery Spencer at the place's own time: summer fog rolls in off the Pacific on some days,
  * the hills turn gold in summer, and after dark the towers are floodlit and cars cross with their lights on.
  * Options: fog (Auto, None, Light, Thick).
  */
-export const GOLDEN_GATE: SceneSource = {
+export const GOLDEN_GATE: SceneSource = withWeather({
   fine: 3,
   ramps: [' .·+*', ' .-~=', ' .:|/\\-_=#+*', " .,':;|!*"],
   glsl: `
@@ -77,9 +78,10 @@ vec3 skyAt(vec2 q) {
   float sh = max(-alt, 0.0) + 0.012;
   c = mix(c, vec3(0.88, 0.57, 0.62), anti * exp(-pow((el - sh - 0.07) / 0.06, 2.0)) * 0.6);
   c = mix(c, vec3(0.3, 0.33, 0.52), anti * (1.0 - smoothstep(sh - 0.015, sh + 0.015, el)) * 0.5);
+  c = wxSky(c, q);
   vec2 d = q - gSunQ;
   float r2 = dot(d, d);
-  c += gSunC * gSunVis * (exp(-r2 / 0.0002) * 0.9 + exp(-r2 / 0.015) * 0.2 + exp(-r2 / 0.12) * 0.1);
+  c += gSunC * gSunVis * wxClear() * (exp(-r2 / 0.0002) * 0.9 + exp(-r2 / 0.015) * 0.2 + exp(-r2 / 0.12) * 0.1);
   float sf = 0.3 + 0.7 * smoothstep(0.02, -0.4, q.x / gAsp);
   float lp = (1.0 - gDay) * sf;
   c += vec3(0.42, 0.2, 0.08) * lp * exp(-max(el, 0.0) / 0.05) + vec3(0.1, 0.06, 0.045) * lp * exp(-max(el, 0.0) / 0.16);
@@ -102,7 +104,7 @@ void setup(vec2 grid, float t) {
   gBlue = exp(-pow((alt + 0.075) / 0.06, 2.0));
   gLit = 1.0 - smoothstep(-0.03, 0.06, alt);
   float up = smoothstep(-0.03, 0.02, alt);
-  gSunC = mix(vec3(1.0, 0.45, 0.18), vec3(1.0, 0.94, 0.86), smoothstep(0.03, 0.4, alt)) * up * (0.8 + 0.3 * smoothstep(0.0, 0.6, alt));
+  gSunC = mix(vec3(1.0, 0.45, 0.18), vec3(1.0, 0.94, 0.86), smoothstep(0.03, 0.4, alt)) * up * (0.8 + 0.3 * smoothstep(0.0, 0.6, alt)) * wxSun();
   gAmb = mix(vec3(0.02, 0.025, 0.045), vec3(0.45, 0.5, 0.6), gDay) + vec3(0.05, 0.06, 0.12) * gBlue;
   float ca = cos(alt);
   gFront = max(0.0, cos(uSun.y - 6.109)) * ca;
@@ -280,7 +282,7 @@ float hangers(vec2 q, float lat, out float dense, out float z, out float bc) {
   return (1.0 - thin) * smoothstep(0.7, 0.25, abs(dx)) * fade;
 }
 
-vec4 scene(vec2 cell, vec2 grid, float t, inout int ramp, inout vec3 back) {
+vec4 view(vec2 cell, vec2 grid, float t, inout int ramp, inout vec3 back) {
   setup(grid, t);
   bool fineP = uFine > 1.5;
   vec2 pos = cell + 0.5 + gSub;
@@ -302,13 +304,14 @@ vec4 scene(vec2 cell, vec2 grid, float t, inout int ramp, inout vec3 back) {
     col = skyAt(q);
     float el = -qc.y;
     float night = 1.0 - gDay;
-    if (h > 0.989 && el > 0.07 && night > 0.3) {
+    if (h > 0.989 + 0.011 * min(2.0 * wxG, 1.0) && el > 0.07 && night > 0.3) {
       rp = 0;
       float tw = 0.3 * sin(t * (0.5 + fract(h * 91.0) * 1.5) + h * 300.0);
       g = vec4(0.85, 0.9, 1.0, (0.3 + tw + (fract(h * 53.0) > 0.85 ? 0.35 : 0.0)) * smoothstep(0.3, 0.8, night) * smoothstep(0.07, 0.2, el));
     }
     float sd = length((qc - gSunQ) / vec2(gCol, gRow) * vec2(1.0, 1.7));
-    if (gSunVis > 0.0 && sd < 1.6 && gSunC.r > 0.05) { rp = 0; g = vec4(1.0, 0.95, 0.85, (1.0 - sd / 1.6) * gSunVis * 0.85); }
+    if (gSunVis > 0.0 && sd < 1.6 && gSunC.r > 0.05 && wxClear() > 0.5) { rp = 0; g = vec4(1.0, 0.95, 0.85, (1.0 - sd / 1.6) * gSunVis * 0.85); }
+    wxBolt(g, rp);
   }
 
   float cl = cover(q.y - ft) * step(q.y, FAR + gRow);
@@ -386,7 +389,7 @@ vec4 scene(vec2 cell, vec2 grid, float t, inout int ramp, inout vec3 back) {
       if (tr * lt > 0.2 && w2 > 0.5) wg = vec4(vec3(1.0, 0.8, 0.5) * min(1.0, tr * lt * 1.3), 0.3 + 0.5 * tr);
     }
     float qg = -gSunQ.y;
-    float glit = gSunVis * gSunC.r * exp(-pow((q.x - gSunQ.x) / (0.012 + 0.16 * qy), 2.0))
+    float glit = gSunVis * gSunC.r * wxClear() * exp(-pow((q.x - gSunQ.x) / (0.012 + 0.16 * qy), 2.0))
       * exp(-pow((q.y - qg) / (0.12 + 0.6 * clamp(qg, 0.0, 0.4)), 2.0)) * exp(-max(qg - 0.45, 0.0) * 6.0);
     wc += gSunC * glit * 0.3 * (0.4 + wave);
     if (!fineP) {
@@ -566,4 +569,4 @@ vec4 scene(vec2 cell, vec2 grid, float t, inout int ramp, inout vec3 back) {
   return g;
 }
 `,
-}
+})
