@@ -14,6 +14,7 @@
  */
 
 import { PRELUDE } from '@/features/scenes/lib/prelude'
+import type { SceneWeather } from '@/bindings/types'
 import type { SceneClock, SceneTime } from '@/features/scenes/lib/sky'
 
 export interface SceneSource {
@@ -44,6 +45,8 @@ export interface SceneFrame extends SceneClock {
   now: number
   /** One frame only, as under Reduce Motion. */
   still: boolean
+  /** Live weather at the scene's place, or none to keep to its seasons. */
+  weather?: SceneWeather | null
 }
 
 /** For scenes that follow no clock. */
@@ -120,6 +123,8 @@ uniform float uFine;
 uniform sampler2D uCells;
 uniform mat3 uMat;
 uniform vec4 uVec;
+uniform vec4 uWeather;
+uniform float uStorm;
 vec2 gSub = vec2(0.0);
 layout(location = 0) out vec4 outGlyph;
 layout(location = 1) out vec4 outBack;
@@ -251,6 +256,7 @@ export function createRenderer(canvas: HTMLCanvasElement, scene: SceneSource, ce
     Object.fromEntries(names.map((n) => [n, gl.getUniformLocation(p, n)])) as Record<string, WebGLUniformLocation | null>
   const fu = at(field, [
     'uGrid', 'uOrigin', 'uRows', 'uTime', 'uHour', 'uYear', 'uSun', 'uOpts', 'uFine', 'uCells', 'uMat', 'uVec',
+    'uWeather', 'uStorm',
   ])
   const gu = at(glyphs, ['uField', 'uAtlas', 'uBack', 'uCell', 'uOffset', 'uOrigin', 'uSize', 'uCanvasH', 'uDim', 'uRampLen', 'uAtlasCols'])
   const lens = [0, 1, 2, 3].map((i) => Math.max(1, [...(scene.ramps[i] ?? ' ')].length))
@@ -313,6 +319,9 @@ export function createRenderer(canvas: HTMLCanvasElement, scene: SceneSource, ce
       gl.uniform1f(fu.uYear, frame.year)
       gl.uniform2f(fu.uSun, frame.sun[0], frame.sun[1])
       gl.uniform4f(fu.uOpts, frame.opts[0] ?? 0, frame.opts[1] ?? 0, frame.opts[2] ?? 0, frame.opts[3] ?? 0)
+      const w = frame.weather
+      gl.uniform4f(fu.uWeather, w ? w.cloud : -1, w?.fog ?? 0, w?.rain ?? 0, w?.snow ?? 0)
+      gl.uniform1f(fu.uStorm, w?.storm ?? 0)
       gl.uniform1f(fu.uFine, 1)
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
       if (fineFbo) {

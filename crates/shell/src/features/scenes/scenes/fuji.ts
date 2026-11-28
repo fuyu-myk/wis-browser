@@ -3,7 +3,7 @@ import type { SceneSource } from '@/features/scenes/lib/renderer'
 /**
  * Mt Fuji behind the Chureito Pagoda at the place's own time: blossom in April, red leaves in autumn, a snow cap by
  * the date, and trees that stir now and then.
- * Options: season (Auto by default), clouds and wind.
+ * Options: season and clouds (Auto by default, clouds then following live weather) and wind.
  */
 export const FUJI: SceneSource = {
   fine: 3,
@@ -67,7 +67,8 @@ void setup(vec2 grid, float t) {
   AMB = mix(vec3(0.022, 0.027, 0.055), vec3(0.4, 0.47, 0.6), DL) + vec3(0.1, 0.04, 0.08) * tw;
   float w = uOpts.z < 0.25 ? 1.0 : uOpts.z < 0.75 ? 0.0 : 1.8;
   GUST = w * (0.12 + 0.88 * smoothstep(0.5, 0.85, noise(vec2(t * 0.06, 7.3))));
-  CLOUD = uOpts.y < 0.25 ? 0.45 : uOpts.y < 0.75 ? 0.0 : 0.75;
+  float co = uOpts.y, live = uWeather.x >= 0.0 ? 0.75 * uWeather.x : 0.45;
+  CLOUD = co < 0.17 ? live : co < 0.5 ? 0.45 : co < 0.83 ? 0.0 : 0.75;
   FX = A * 0.5 - 0.27;
   PGX = A - 0.2 + 0.08 * (1.0 - smoothstep(1.3, 1.7, A));
   float d = seasonDay();

@@ -4,7 +4,7 @@
  * "Theme default" clears the override.
  */
 
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { commands } from '@/bindings/commands'
@@ -33,6 +33,8 @@ const MAX_DIM = 80
 const MAX_BLUR = 40
 
 const ScenePreview = lazy(() => import('@/features/scenes/components/ScenePreview'))
+const OPEN_METEO = 'https://open-meteo.com/'
+const CC_BY = 'https://creativecommons.org/licenses/by/4.0/'
 
 const MODE_OPTIONS = [
   { value: 'theme' as const, label: 'Theme' },
@@ -48,6 +50,13 @@ interface BackgroundEditorProps {
 
 export function BackgroundEditor({ ws }: BackgroundEditorProps) {
   const qc = useQueryClient()
+  const openTab = (e: ReactMouseEvent<HTMLAnchorElement>, url: string) => {
+    e.preventDefault()
+    commands.createTab(ws.id, url).catch((err: unknown) => {
+      // eslint-disable-next-line no-console
+      console.warn('open link', err)
+    })
+  }
   const stored =
     ws.background && 'gradient' in ws.background
       ? ws.background.gradient
@@ -223,6 +232,13 @@ export function BackgroundEditor({ ws }: BackgroundEditorProps) {
             />
           </div>
         ))}
+        {sceneById(sceneDraft.scene)?.weather && picked?.weather !== 'seasonal' ? (
+          <p className="kb-ws-bg-credit">
+            Weather data by <a href={OPEN_METEO} onClick={(e) => openTab(e, OPEN_METEO)}>Open-Meteo.com</a> (
+            <a href={CC_BY} onClick={(e) => openTab(e, CC_BY)}>CC BY 4.0</a>), asked only for the scene's own place.
+            Open-Meteo sees your connection unless this workspace goes through Tor or a proxy.
+          </p>
+        ) : null}
         <label className="kb-ws-bg-angle">
           <span>Dim</span>
           <input

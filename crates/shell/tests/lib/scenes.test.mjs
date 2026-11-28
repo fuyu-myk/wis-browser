@@ -50,13 +50,13 @@ describe('scene options', () => {
     for (const s of SCENE_LIST) assert.match(s.id, ID)
     for (const s of withOptions) {
       assert.ok(s.options.length <= rustCap('MAX_SCENE_OPTIONS'), s.id)
-      const slots = s.options.map((o) => o.slot)
+      const slots = s.options.filter((o) => o.slot !== undefined).map((o) => o.slot)
       assert.equal(new Set(slots).size, slots.length, s.id)
       assert.equal(new Set(s.options.map((o) => o.id)).size, s.options.length, s.id)
       for (const o of s.options) {
         const at = `${s.id} ${o.id}`
         assert.match(o.id, ID)
-        assert.ok(Number.isInteger(o.slot) && o.slot >= 0 && o.slot < 4, at)
+        assert.ok(o.slot === undefined || (Number.isInteger(o.slot) && o.slot >= 0 && o.slot < 4), at)
         assert.ok(o.choices.length >= 2, at)
         assert.equal(new Set(o.choices.map((c) => c.id)).size, o.choices.length, at)
         assert.equal(new Set(o.choices.map((c) => c.value)).size, o.choices.length, at)
@@ -66,6 +66,33 @@ describe('scene options', () => {
         }
       }
     }
+  })
+
+  test('the landmarks follow live weather at the places the Rust core asks about, Live first', () => {
+    const rust = readFileSync(new URL('../../src-tauri/src/data/weather.rs', import.meta.url), 'utf8')
+    const at = rust.indexOf('pub const WEATHER_PLACES')
+    const places = [...rust.slice(at, rust.indexOf('];', at)).matchAll(/\("([^"]+)", (-?[\d.]+), (-?[\d.]+)\)/g)]
+      .map(([, id, lat, lon]) => [id, Number(lat), Number(lon)])
+    const weathered = SCENE_LIST.filter((s) => s.weather)
+    assert.deepEqual(weathered.map((s) => [s.id, s.time.place.lat, s.time.place.lon]), places)
+    for (const s of weathered) {
+      const option = s.options.find((o) => o.id === 'weather')
+      assert.equal(option?.slot, undefined, s.id)
+      assert.deepEqual(option.choices.map((c) => c.id), ['live', 'seasonal'], s.id)
+    }
+    for (const s of SCENE_LIST.filter((s) => !s.weather)) assert.ok(!s.options?.some((o) => o.id === 'weather'), s.id)
+  })
+
+  test('the weather a landmark draws on Auto follows the live reading', () => {
+    const auto = { 'marina-bay': 'clouds', 'golden-gate': 'fog', yosemite: 'mist', fuji: 'clouds' }
+    for (const [scene, option] of Object.entries(auto)) {
+      assert.equal(sceneById(scene).options.find((o) => o.id === option).choices[0].id, 'auto', scene)
+    }
+  })
+
+  test('the page\'s own options give the shader nothing', () => {
+    const gg = sceneById('golden-gate')
+    assert.deepStrictEqual(optionValues(gg, { weather: 'seasonal', fog: 'light' }, false), [0.6, 0, 0, 0])
   })
 
   test('a still moment picks only real choices', () => {

@@ -27,7 +27,7 @@ vec4 scene(vec2 cell, vec2 grid, float t, inout int ramp, inout vec3 back) {
 - **Inputs:** `cell` is the cell's column and row, row 0 at the top; `grid` is the whole grid's size in cells; `t` is seconds.
 - **Output:** return the glyph's colour in `rgb` and its brightness (0 to 1) in `a`, which picks the glyph from ramp `ramp`. Set `back` to the colour behind the cell, blended smoothly between cells.
 - **Clock:** `uHour` is the local hour (0 to 24), `uYear` how far through the year (0 to 1), and `uSun` the sun's altitude and azimuth in radians, all at your time zone's place. `gSub` is where in the cell a `fine` sample sits.
-- **Helpers:** `hash11`, `hash21`, `noise`, `fbm`, `daylight()` (0 at night, 1 by day) and `golden()` (highest at sunrise and sunset).
+- **Helpers:** `hash11`, `hash21`, `noise`, `fbm`, `daylight()` (0 at night, 1 by day) and `golden()` (highest at sunrise and sunset). Names starting with `u` or `g` belong to Wis, so a scene defines its own under other names. A drop-in follows no live weather.
 - **Limits:** up to 64 KB. Before keeping a file, Wis compiles it, naming the line of any error, and times one full-window frame: slower than 50 ms is refused. A file restored from a backup gets the same check the first time it is shown. A scene that fails it, or stops the graphics processor while drawing, is skipped until its file changes. Under Reduce Motion it shows one still frame of now.
 
 ## Text reels (`.wisreel`)

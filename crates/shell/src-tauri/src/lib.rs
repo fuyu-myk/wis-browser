@@ -464,6 +464,7 @@ pub fn run() {
             data::scene_files::add_scene_file,
             data::scene_files::read_scene_file,
             data::scene_files::remove_scene_file,
+            data::weather::scene_weather,
             data::themes::set_active_theme,
             data::themes::export_theme,
             data::themes::import_theme,

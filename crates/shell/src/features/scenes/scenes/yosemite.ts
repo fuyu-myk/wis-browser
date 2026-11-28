@@ -375,7 +375,8 @@ vec4 scene(vec2 cell, vec2 grid, float t, inout int ramp, inout vec3 back) {
 
   float mo = floor(uOpts.z * 2.0 + 0.5);
   float spring = 1.0 - smoothstep(0.8, 2.0, min(mdist(MONTH, 4.0), mdist(MONTH, 10.0)));
-  float vm = mo > 1.5 ? 1.0 : mo > 0.5 ? 0.0 : smoothstep(5.0, 6.5, uHour) * (1.0 - smoothstep(8.5, 10.5, uHour)) * (0.45 + 0.55 * spring);
+  float morning = smoothstep(5.0, 6.5, uHour) * (1.0 - smoothstep(8.5, 10.5, uHour)) * (0.45 + 0.55 * spring);
+  float vm = mo > 1.5 ? 1.0 : mo > 0.5 ? 0.0 : uWeather.x >= 0.0 ? uWeather.y : morning;
   if (vm > 0.0 && layer >= 2 && q.x > -0.14) {
     float band = exp(-pow((q.y - floorTop(q.x) - 0.012) / 0.035, 2.0)) * vm;
     float m = band * smoothstep(0.35, 0.7, fbm(vec2(q.x * 7.0 - t * 0.02, q.y * 22.0)));

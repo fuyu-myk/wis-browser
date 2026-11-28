@@ -8033,6 +8033,7 @@ body.motion-off .kb-wpanel-backdrop { animation-duration: 0s !important; }
 }
 .kb-scene-files-error:empty { margin-top: -6px; }
 .kb-ws-bg-add:disabled { opacity: 0.5; cursor: default; }
+.kb-ws-bg-credit { margin: 0; font-size: 11px; color: var(--text-tertiary); }
 
 /* -- Icon picker + icon rendering inside dots ---------------------------- */
 .kb-iconpick {

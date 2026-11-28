@@ -71,7 +71,7 @@ void setup(vec2 grid, float t) {
   gHotel = 0.07 + 0.62 * exp(-pow(gap24(hr, 21.0) / 3.2, 2.0)) + 0.18 * exp(-pow(gap24(hr, 6.8), 2.0));
   gOffice = 0.06 + 0.46 * smoothstep(6.5, 8.5, hr) * (1.0 - smoothstep(18.0, 22.0, hr)) + 0.14 * exp(-pow(gap24(hr, 20.5) / 2.5, 2.0));
   float cloudAuto = 0.32 + 0.33 * exp(-pow((hr - 15.5) / 2.5, 2.0));
-  gCloud = uOpts.x > 0.0 ? uOpts.x : cloudAuto;
+  gCloud = uOpts.x > 0.0 ? uOpts.x : uWeather.x >= 0.0 ? 0.05 + 0.95 * uWeather.x : cloudAuto;
   float show = smoothstep(20.0, 20.02, hr) * (1.0 - smoothstep(20.23, 20.25, hr))
     + smoothstep(21.0, 21.02, hr) * (1.0 - smoothstep(21.23, 21.25, hr));
   gShow = uOpts.y > 0.5 ? 0.0 : show;

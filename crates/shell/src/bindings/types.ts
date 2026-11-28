@@ -345,6 +345,15 @@ export interface SceneBackground {
   options?: Record<string, Record<string, string>>
 }
 
+/** Live weather at a landmark scene's place (`data/weather.rs`), each 0 to 1. */
+export interface SceneWeather {
+  cloud: number
+  fog: number
+  rain: number
+  snow: number
+  storm: number
+}
+
 /** A drop-in scene file in the library (`data/scene_files.rs`). */
 export interface SceneFileInfo {
   id: string

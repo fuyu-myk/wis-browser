@@ -118,7 +118,7 @@ void setup(vec2 grid, float t) {
   float p = 0.15 + 0.5 * exp(-pow((uYear - 0.55) / 0.16, 2.0));
   float autoF = hash11(day * 1.37 + 0.5) < p ? 0.3 + 0.7 * hash11(day * 7.91 + 3.0) : 0.0;
   autoF *= 1.0 - 0.3 * smoothstep(10.0, 13.0, uHour) * (1.0 - smoothstep(15.0, 18.0, uHour));
-  gFog = uOpts.x < 0.125 ? autoF : (uOpts.x - 0.25) / 0.75;
+  gFog = uOpts.x < 0.125 ? (uWeather.x >= 0.0 ? uWeather.y : autoF) : (uOpts.x - 0.25) / 0.75;
   gFogC = 0.9 * gAmb + mix(gSunC, vec3(dot(gSunC, vec3(0.33))), 0.45) * (0.3 + 0.2 * gBack) + vec3(0.045, 0.045, 0.06) * (1.0 - gDay);
   gFogC += vec3(0.25, 0.14, 0.15) * golden() * smoothstep(0.4, 0.8, gBack);
 }

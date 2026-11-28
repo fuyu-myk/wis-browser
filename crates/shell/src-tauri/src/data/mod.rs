@@ -18,3 +18,4 @@ pub(crate) mod suggest;
 pub(crate) mod themes;
 pub(crate) mod usage;
 pub(crate) mod wallpapers;
+pub(crate) mod weather;

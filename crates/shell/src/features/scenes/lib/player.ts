@@ -7,6 +7,7 @@
 import {
   createRenderer, NO_CLOCK, type SceneFrame, type SceneRenderer, type SceneSource, type SceneView,
 } from '@/features/scenes/lib/renderer'
+import type { SceneWeather } from '@/bindings/types'
 import { clockFor, type SceneTime } from '@/features/scenes/lib/sky'
 import { motionStill } from '@/lib/motion'
 
@@ -22,6 +23,8 @@ export interface SceneHandle {
   /** 0 to 1. */
   setDim(dim: number): void
   setOpts(opts: SceneOpts): void
+  /** Live weather at the place, or null to keep to the seasons. */
+  setWeather(weather: SceneWeather | null): void
   stop(): void
 }
 
@@ -70,6 +73,7 @@ export function startScene(setup: SceneSetup): SceneHandle {
   const still = () => setup.still === true || motion.matches || motionStill()
   let dim = setup.dim
   let opts = setup.opts
+  let weather: SceneWeather | null = null
   let view = viewOf(layer, host)
   let renderer: SceneRenderer | null = null
   let canvas: HTMLCanvasElement | null = null
@@ -118,7 +122,7 @@ export function startScene(setup: SceneSetup): SceneHandle {
   /** Animation time and clock for this frame; a timed scene's still is its own moment of the year. */
   function moment(now: number, isStill: boolean): [number, SceneFrame] {
     const { time } = setup, values = (isStill ? opts?.still : opts?.live) ?? NO_CLOCK.opts
-    const wall = Date.now(), extra = { opts: values, now: wall, still: isStill }
+    const wall = Date.now(), extra = { opts: values, now: wall, still: isStill, weather: isStill ? null : weather }
     if (!time) return [isStill ? STILL_T : (now / 1000) % PERIOD_S, { ...NO_CLOCK, ...extra }]
     const t = isStill ? (time.still?.t ?? STILL_T) : (now / 1000) % PERIOD_S
     return [t, { ...clockFor(time, wall, isStill), ...extra }]
@@ -168,6 +172,11 @@ export function startScene(setup: SceneSetup): SceneHandle {
     setDim(next) {
       if (next === dim) return
       dim = next
+      wake()
+    },
+    setWeather(next) {
+      if (next === weather) return
+      weather = next
       wake()
     },
     setOpts(next) {

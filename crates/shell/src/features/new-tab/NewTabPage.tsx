@@ -192,7 +192,12 @@ export function NewTabPage({ activeTab }: NewTabPageProps) {
     <div className="kb-newtab-page" ref={rootRef}>
       {scene ? (
         <Suspense fallback={null}>
-          <LaunchpadScene sceneId={scene.scene} dim={scene.dim} options={scene.options?.[scene.scene]} />
+          <LaunchpadScene
+            sceneId={scene.scene}
+            dim={scene.dim}
+            options={scene.options?.[scene.scene]}
+            workspaceId={activeWorkspaceId}
+          />
         </Suspense>
       ) : null}
       {pet?.coat ? (

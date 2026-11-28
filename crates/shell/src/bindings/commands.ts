@@ -84,6 +84,7 @@ import type {
   UpdateSummary,
   SceneFileInfo,
   SceneFileContent,
+  SceneWeather,
 } from '@/bindings/types'
 
 export const commands = {
@@ -506,6 +507,11 @@ export const commands = {
    *  null when the user cancels. */
   async importWallpaper(): Promise<string | null> {
     return invoke('import_wallpaper')
+  },
+
+  /** The weather now at a landmark scene's place, asked through the workspace's route; null when there is none. */
+  async sceneWeather(workspace: WorkspaceId, scene: string): Promise<SceneWeather | null> {
+    return invoke('scene_weather', { workspace, scene })
   },
 
   /** The drop-in scene files kept, by name. */
