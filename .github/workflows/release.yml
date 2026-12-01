@@ -172,8 +172,8 @@ jobs:
 
       # The AppImage built on Ubuntu 22.04 bundles libwayland 1.20; on hosts with
       # newer Mesa (1.22+: Fedora 43, Arch, Bazzite) the bundled copy shadows the
-      # host's and EGL fails with EGL_BAD_PARAMETER. Strip the three libwayland
-      # libs (every GTK system has them) so the host copies resolve, then re-sign.
+      # host's and EGL fails with EGL_BAD_PARAMETER. Strip the libwayland libs
+      # (every GTK system has them) so the host copies resolve, then re-sign.
       # The updater manifest's now-stale Linux signature is corrected in the
       # `patch-appimage-updater` job after every matrix leg has merged.
       - name: Fix AppImage Wayland libs and re-sign
@@ -200,17 +200,14 @@ jobs:
           chmod +x "./$BASENAME"
           "./$BASENAME" --appimage-extract >/dev/null
 
-          # Fail loud if Tauri/linuxdeploy stops bundling these, so a future
-          # layout change cannot silently ship an unfixed AppImage.
-          for lib in libwayland-client.so.0 libwayland-egl.so.1 libwayland-cursor.so.0; do
-            test -e "squashfs-root/usr/lib/$lib" \
-              || { echo "expected bundled lib missing: $lib (AppImage layout changed?)"; exit 1; }
-          done
-
-          rm -f squashfs-root/usr/lib/libwayland-client.so.0 \
-                squashfs-root/usr/lib/libwayland-egl.so.1 \
-                squashfs-root/usr/lib/libwayland-cursor.so.0 \
-                squashfs-root/usr/lib/libwayland-server.so.0
+          # Searched across the whole image, so a layout change cannot hide one.
+          BUNDLED=$(find squashfs-root -name 'libwayland-*.so*')
+          if [ -z "$BUNDLED" ]; then
+            echo "The AppImage bundles no libwayland libs; leaving it as built."
+            exit 0
+          fi
+          echo "Stripping: $BUNDLED"
+          find squashfs-root -name 'libwayland-*.so*' -delete
 
           curl -fsSL -o appimagetool.AppImage \
             https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
@@ -221,10 +218,8 @@ jobs:
           rm -rf squashfs-root
           chmod +x "./$BASENAME"
           "./$BASENAME" --appimage-extract >/dev/null
-          for lib in libwayland-client.so.0 libwayland-egl.so.1 libwayland-cursor.so.0; do
-            test ! -e "squashfs-root/usr/lib/$lib" \
-              || { echo "lib still present after repack: $lib"; exit 1; }
-          done
+          test -z "$(find squashfs-root -name 'libwayland-*.so*')" \
+            || { echo "libwayland libs still present after repack"; exit 1; }
           test -n "$(find squashfs-root/usr/bin -maxdepth 1 -type f -executable | head -n1)" \
             || { echo "repacked AppImage has no executable in usr/bin"; exit 1; }
           popd >/dev/null
