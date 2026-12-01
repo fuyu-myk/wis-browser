@@ -125,9 +125,7 @@ Wis needs macOS 14 (Sonoma) or later. The Windows and Linux builds are previews.
 
 ### Notes
 
-Wis isn't code-signed yet, hence users will need to bypass the security warning when opening the app on first launch.
-
-For macOS, there will be a popup stating that Apple is unable to check the app for malicious software. To work around this, you can navigate to **Settings** > **Privacy & Security**, scroll down until you see **Security**, then click **Open** and **Open Anyway**. *This button is available for about an hour after the first launch*. You will also need to enter your login password.
+The macOS build is signed and notarized by Apple, so it opens like any other app. The Windows and Linux builds aren't code-signed yet, hence users will need to bypass the security warning when opening the app on first launch.
 
 For Windows, there will be a popup stating that Windows protected your PC. To work around this, click **More info** and then **Run anyway**.
 

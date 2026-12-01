@@ -63,7 +63,8 @@
     "targets": "all",
     "createUpdaterArtifacts": true,
     "macOS": {
-      "minimumSystemVersion": "14.0"
+      "minimumSystemVersion": "14.0",
+      "entitlements": "wis.entitlements"
     },
     "icon": [
       "icons/32x32.png",

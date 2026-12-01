@@ -85,12 +85,35 @@ jobs:
         working-directory: crates/shell
         run: pnpm install --frozen-lockfile
 
+      # The macOS build is signed with the Developer ID certificate and notarized with the App Store Connect key.
+      - name: Prepare macOS signing
+        if: matrix.platform == 'macos-latest'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_API_ISSUER APPLE_API_KEY APPLE_API_PRIVATE_KEY; do
+            test -n "${!name}" || { echo "::error::repository secret $name is not set"; exit 1; }
+          done
+          umask 077
+          printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$RUNNER_TEMP/AuthKey.p8"
+          echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
+
       - name: Build installer and publish release
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ matrix.platform == 'macos-latest' && secrets.APPLE_CERTIFICATE || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ matrix.platform == 'macos-latest' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_API_ISSUER: ${{ matrix.platform == 'macos-latest' && secrets.APPLE_API_ISSUER || '' }}
+          APPLE_API_KEY: ${{ matrix.platform == 'macos-latest' && secrets.APPLE_API_KEY || '' }}
         with:
           projectPath: crates/shell
           tagName: ${{ github.event.inputs.tag || github.ref_name }}
@@ -102,11 +125,50 @@ jobs:
             - **Windows** (.msi or .exe): preview.
             - **Linux** (.deb or .AppImage): preview.
 
-            The Windows and Linux builds are previews: they are tested less than macOS, and a few features are macOS-only. Wis is not code-signed yet, so the first launch shows a security warning; the README explains how to open it.
+            The Windows and Linux builds are previews: they are tested less than macOS, and a few features are macOS-only. The macOS build is signed and notarized by Apple. The Windows and Linux builds are not code-signed yet, so their first launch shows a security warning; the README explains how to open them.
           releaseDraft: true
           prerelease: false
           includeUpdaterJson: true
           args: ${{ matrix.args }}
+
+      - name: Notarize the macOS disk image
+        if: matrix.platform == 'macos-latest'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          FOUND=$(find target crates/shell/src-tauri/target -path '*/release/bundle/dmg/Wis_*.dmg' 2>/dev/null || true)
+          COUNT=$(printf '%s' "$FOUND" | grep -c . || true)
+          test "$COUNT" -eq 1 || { echo "expected one .dmg under target/, found $COUNT"; exit 1; }
+          DMG=$(realpath "$FOUND")
+          NAME=$(basename "$DMG")
+          APP="$(dirname "$DMG")/../macos/Wis.app"
+
+          codesign --verify --strict "$APP"
+          INFO=$(codesign -dv --verbose=2 "$APP" 2>&1)
+          grep -q '^Authority=Developer ID Application:' <<< "$INFO" \
+            || { echo "Wis.app is not signed with a Developer ID certificate"; exit 1; }
+          xcrun stapler validate "$APP"
+
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' \
+            | grep -Fxq "$NAME" || { echo "release has no asset named $NAME"; exit 1; }
+
+          RESULT=$(xcrun notarytool submit "$DMG" --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" \
+            --issuer "$APPLE_API_ISSUER" --wait --output-format json)
+          if [ "$(jq -r .status <<< "$RESULT")" != "Accepted" ]; then
+            echo "notarization did not succeed: $RESULT"
+            xcrun notarytool log "$(jq -r .id <<< "$RESULT")" --key "$APPLE_API_KEY_PATH" \
+              --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" || true
+            exit 1
+          fi
+          xcrun stapler staple "$DMG"
+
+          gh release upload "$RELEASE_TAG" "$DMG" --clobber --repo "$GITHUB_REPOSITORY"
 
       # The AppImage built on Ubuntu 22.04 bundles libwayland 1.20; on hosts with
       # newer Mesa (1.22+: Fedora 43, Arch, Bazzite) the bundled copy shadows the
