@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 
 const swift = readFileSync(new URL('../../src-tauri/swift/SlideScripts.swift', import.meta.url), 'utf8')
+  .replace(/\r\n/g, '\n')
 const body = /static let matching = """\n([\s\S]*?)\n"""/.exec(swift)[1].replaceAll('\\\\', '\\')
 const { pair } = new Function(`${body}\nreturn { pair }`)()
 
