@@ -12,6 +12,7 @@ import {
   DatabaseIcon,
   GridIcon,
   ImportIcon,
+  InfoIcon,
   KeyboardIcon,
   KeyIcon,
   MapPinIcon,
@@ -45,6 +46,7 @@ import { AddressesSection } from '@/features/vault/components/AddressesSection'
 import { CardsSection } from '@/features/vault/components/CardsSection'
 import { KeyboardShortcutsSection } from '@/features/keyboard/KeyboardShortcutsSection'
 import { BackupSection } from '@/features/settings/components/BackupSection'
+import { AboutSection } from '@/features/updates/components/AboutSection'
 import { AiSection } from '@/features/ai/components/AiSection'
 import { SettingsSearch } from '@/features/settings/components/SettingsSearch'
 import { scrollBehavior } from '@/lib/motion'
@@ -83,6 +85,7 @@ const NAV_SECTIONS: ReadonlyArray<NavSection> = [
   { id: 'ai', label: 'AI assistant', icon: <SparkleIcon /> },
   { id: 'shortcuts', label: 'Shortcuts', icon: <KeyboardIcon /> },
   { id: 'backup', label: 'Backup & restore', icon: <LockIcon /> },
+  { id: 'about', label: 'About', icon: <InfoIcon /> },
 ]
 
 function focusHeading(section: Element | null | undefined): void {
@@ -318,6 +321,7 @@ export function SettingsPage({ tabId }: { tabId: TabId }) {
             onChange={(patch) => update.mutate({ keybindings: patch })}
           />
           <BackupSection settings={settings} />
+          <AboutSection />
         </div>
       </div>
     </div>

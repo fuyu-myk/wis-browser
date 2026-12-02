@@ -10,6 +10,7 @@ import { installTabFocus } from '@/lib/tabFocus'
 import '@/styles/fonts.css'
 import '@/styles/tokens.css'
 import '@/styles/window.css'
+import '@/features/updates/updates.css'
 import '@/styles/code.css'
 
 // Host OS for platform-conditional styling. Static for the session.

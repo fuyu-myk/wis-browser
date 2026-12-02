@@ -92,16 +92,14 @@ pub fn run() {
         );
 
     // Auto-update is desktop-only: the updater verifies signed bundles against
-    // the public key in tauri.conf.json, and `process` provides the relaunch
-    // after an update lands.
+    // the public key in tauri.conf.json (driven by `system::updates`).
     #[cfg(desktop)]
     {
-        builder = builder
-            .plugin(tauri_plugin_updater::Builder::new().build())
-            .plugin(tauri_plugin_process::init());
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     }
 
     builder
+        .manage(system::updates::Updates::default())
         .setup(|app| {
             let data_dir = app
                 .path()
@@ -438,6 +436,7 @@ pub fn run() {
 
             data::cookies::snapshots::start(app.handle());
             system::proxy_idle::start(app.handle());
+            system::updates::start(app.handle());
 
             Ok(())
         })
@@ -596,6 +595,10 @@ pub fn run() {
             commands::set_dock_icon,
             commands::refresh_filter_lists,
             system::external::open_in_external_browser,
+            system::updates::update_status,
+            system::updates::update_check_now,
+            system::updates::update_dismiss,
+            system::updates::update_restart,
             system::default_browser::default_browser_status,
             system::default_browser::set_default_browser,
             system::default_browser::drain_external_urls,
@@ -752,10 +755,7 @@ pub fn run() {
                 event,
                 tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
             ) {
-                let state = app_handle.state::<state::AppState>();
-                state.save_coalescer.flush(&state.storage);
-                data::usage::flush_now(&state);
-                canvas::page::flush_logged(state.storage.as_ref());
+                flush_before_exit(app_handle);
                 canvas::page::quit(app_handle);
             }
             if matches!(event, tauri::RunEvent::Exit) {
@@ -951,6 +951,16 @@ fn open_storage_resilient(
     #[cfg(target_os = "macos")]
     data::extension_storage::keep_all(&storage);
     Ok(storage)
+}
+
+/// Writes what is still waiting to be saved, before the process goes: on
+/// quit, and before an update installs (on Windows the installer ends the
+/// process itself).
+pub(crate) fn flush_before_exit(app: &tauri::AppHandle) {
+    let state = app.state::<state::AppState>();
+    state.save_coalescer.flush(&state.storage);
+    data::usage::flush_now(&state);
+    canvas::page::flush_logged(state.storage.as_ref());
 }
 
 /// Where the hydrated state came from.

@@ -42,6 +42,7 @@ import { TopTabsRail } from '@/components/TopTabsRail'
 import { FloatingUrlBar } from '@/features/urlbar/UrlBar'
 import { prefetchWidgetFavicons } from '@/features/widgets/WidgetFavicon'
 import { WindowControls } from '@/components/WindowControls'
+import { UpdateNotice } from '@/features/updates/components/UpdateNotice'
 import { isPrivate } from '@/features/workspaces/lib/containers'
 
 interface WindowProps {
@@ -155,6 +156,7 @@ export function Window({ state, settings }: WindowProps) {
               inline
             />
           </div>
+          {mode === 'hidden' && <UpdateNotice placement="top" />}
           <WindowControls />
         </div>
       )}

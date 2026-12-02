@@ -13,6 +13,7 @@ import { HorizontalTabs } from '@/features/tabs/components/HorizontalTabs'
 import { NavRow } from '@/components/NavRow'
 import { FloatingUrlBar } from '@/features/urlbar/UrlBar'
 import { WindowControls } from '@/components/WindowControls'
+import { UpdateNotice } from '@/features/updates/components/UpdateNotice'
 
 interface TopBarProps {
   state: BrowserState
@@ -103,6 +104,7 @@ export function TopBar({ state }: TopBarProps) {
         >
           <FolderPlusIcon />
         </button>
+        <UpdateNotice placement="top" />
         <WindowControls />
       </div>
       <div ref={reveal.stripRef} className="kb-topbar-row tabs" {...reveal.stripHandlers}>

@@ -11,6 +11,7 @@ pub(crate) mod idle;
 pub(crate) mod memory;
 pub(crate) mod panels;
 pub(crate) mod proxy_idle;
+pub(crate) mod updates;
 pub(crate) mod wake;
 #[cfg(windows)]
 pub(crate) mod win_default_browser;

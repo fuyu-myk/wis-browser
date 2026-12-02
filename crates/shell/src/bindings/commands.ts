@@ -85,6 +85,7 @@ import type {
   SceneFileInfo,
   SceneFileContent,
   SceneWeather,
+  AppUpdateStatus,
 } from '@/bindings/types'
 
 export const commands = {
@@ -1162,6 +1163,26 @@ export const commands = {
    */
   async openInExternalBrowser(url: string): Promise<void> {
     return invoke('open_in_external_browser', { url })
+  },
+
+  /** Where a Wis update stands; changes arrive as `wis-update-status`. */
+  async updateStatus(): Promise<AppUpdateStatus> {
+    return invoke('update_status')
+  },
+
+  /** Check for an update now; the outcome arrives as `wis-update-status`. */
+  async updateCheckNow(): Promise<void> {
+    return invoke('update_check_now')
+  },
+
+  /** Hide the sidebar card until the next launch. */
+  async updateDismiss(): Promise<void> {
+    return invoke('update_dismiss')
+  },
+
+  /** Install the downloaded update and restart into it. */
+  async updateRestart(): Promise<void> {
+    return invoke('update_restart')
   },
 
   /** True when Wis is the OS default browser. Best-effort; unknown reads false. */

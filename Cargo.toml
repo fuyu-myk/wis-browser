@@ -52,9 +52,8 @@ tauri = { version = "2.12.5", features = [
 tauri-build = "2.7.4"
 tauri-plugin-log = "2"
 # In-app updater: verifies signed update bundles against the embedded public
-# key; `process` provides relaunch after an update is installed.
+# key (driven by `system::updates`).
 tauri-plugin-updater = "2"
-tauri-plugin-process = "2"
 
 # Database
 rusqlite = { version = "0.37", features = ["bundled", "chrono", "url"] }

@@ -1309,6 +1309,15 @@ export interface CsvImportStats {
   skipped: number
 }
 
+/** Where a Wis update stands (`system/updates.rs`). `dismissed` is Later on the notice; Settings still offers it. */
+export type AppUpdateStatus =
+  | { state: 'idle' }
+  | { state: 'checking' }
+  | { state: 'up_to_date' }
+  | { state: 'ready'; version: string; notes: string | null; dismissed: boolean }
+  | { state: 'installing'; version: string }
+  | { state: 'failed'; message: string }
+
 export interface CredentialSummary {
   id: number
   host: string

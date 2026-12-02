@@ -13,6 +13,7 @@ import { TabList } from '@/features/tabs/components/TabList'
 import { TabListHead } from '@/features/tabs/components/TabListHead'
 import { VpnToggle } from '@/features/network/VpnToggle'
 import { WidgetDock } from '@/features/widgets/WidgetDock'
+import { UpdateNotice } from '@/features/updates/components/UpdateNotice'
 import { WorkspacePicker } from '@/features/workspaces/components/WorkspacePicker'
 import { containerOf, isPrivate, sharingWith } from '@/features/workspaces/lib/containers'
 
@@ -204,6 +205,7 @@ export function Sidebar({
         workspaceOrder={state.workspaces.map((w) => w.id)}
       />
       <WidgetDock widgets={settings.sidebar_widgets} variant="sidebar" />
+      {!settings.focus_mode && <UpdateNotice placement="side" />}
       <div className="kb-side-footer">
         <DownloadsButton />
         {!isPrivate(state, state.active_workspace_id) && <BookmarksButton />}

@@ -1,0 +1,68 @@
+/* The "restart to update" pill, above the sidebar footer or in the top row. */
+.kb-update-pill {
+  position: relative;
+  flex-shrink: 0;
+  display: inline-flex;
+  height: 28px;
+  border-radius: 999px;
+  background: var(--primary-500);
+  color: #fff;
+  box-shadow: var(--shadow-soft);
+  transition: background var(--dur-fast);
+}
+.kb-update-pill:not(.is-restarting):hover { background: var(--primary-600); }
+.kb-update-pill.is-restarting { opacity: 0.6; }
+.kb-update-pill.is-side {
+  display: flex;
+  width: calc(var(--sb-w) - 20px);
+  margin: 0 0 10px;
+}
+.kb-window.collapsible .kb-side:not(.is-expanded) .kb-update-pill { display: none; }
+.kb-update-pill-restart {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 30px 0 11px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.kb-update-pill.is-restarting .kb-update-pill-restart { padding-right: 12px; cursor: default; }
+.kb-update-pill-restart svg { width: 13px; height: 13px; flex-shrink: 0; }
+.kb-update-pill-later {
+  position: absolute;
+  top: 50%;
+  right: 5px;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  opacity: 0.8;
+  cursor: pointer;
+}
+.kb-update-pill-later:hover { background: rgba(255, 255, 255, 0.22); opacity: 1; }
+.kb-update-pill-later svg { width: 12px; height: 12px; }
+
+/* Settings > About: release notes of a downloaded update. */
+.kb-update-notes {
+  margin: 0;
+  padding: 10px 14px 12px;
+  max-height: 160px;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
