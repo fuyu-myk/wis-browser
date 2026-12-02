@@ -15,7 +15,7 @@ use objc2::runtime::AnyObject;
 use objc2_app_kit::{NSModalResponse, NSModalResponseOK, NSOpenPanel, NSWindowDelegate};
 use objc2_foundation::{MainThreadMarker, NSObjectProtocol};
 #[cfg(target_os = "macos")]
-use objc2_foundation::{NSArray, NSURL};
+use objc2_foundation::{NSArray, NSString, NSURL};
 
 #[cfg(target_os = "macos")]
 use objc2_web_kit::WKOpenPanelParameters;
@@ -24,6 +24,10 @@ use objc2_web_kit::{
 };
 
 use crate::{NewWindowFeatures, NewWindowResponse, PermissionKind, PermissionResponse, WryWebView};
+#[cfg(target_os = "macos")]
+use crate::wkwebview::{
+  page_text, DialogHandler, DialogReply, PageDialog, PageDialogKind, PAGE_TEXT_UNITS,
+};
 
 #[cfg(target_os = "macos")]
 struct NewWindow {
@@ -128,6 +132,48 @@ define_class!(
   unsafe impl NSObjectProtocol for WryWebViewUIDelegate {}
 
   unsafe impl WKUIDelegate for WryWebViewUIDelegate {
+    /// WIS patch: `alert`, `confirm` and `prompt` go to the embedder's hook.
+    /// See WIS-PATCH.md.
+    #[cfg(target_os = "macos")]
+    #[unsafe(method(webView:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler:))]
+    fn run_alert_panel(
+      &self,
+      webview: &WryWebView,
+      message: &NSString,
+      frame: &WKFrameInfo,
+      completion_handler: &Block<dyn Fn()>,
+    ) {
+      let reply = DialogReply::new(DialogHandler::Alert(completion_handler.copy()));
+      page_dialog(webview, PageDialogKind::Alert, message, None, frame, reply);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[unsafe(method(webView:runJavaScriptConfirmPanelWithMessage:initiatedByFrame:completionHandler:))]
+    fn run_confirm_panel(
+      &self,
+      webview: &WryWebView,
+      message: &NSString,
+      frame: &WKFrameInfo,
+      completion_handler: &Block<dyn Fn(objc2::runtime::Bool)>,
+    ) {
+      let reply = DialogReply::new(DialogHandler::Confirm(completion_handler.copy()));
+      page_dialog(webview, PageDialogKind::Confirm, message, None, frame, reply);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[unsafe(method(webView:runJavaScriptTextInputPanelWithPrompt:defaultText:initiatedByFrame:completionHandler:))]
+    fn run_text_input_panel(
+      &self,
+      webview: &WryWebView,
+      prompt: &NSString,
+      default_text: Option<&NSString>,
+      frame: &WKFrameInfo,
+      completion_handler: &Block<dyn Fn(*mut NSString)>,
+    ) {
+      let reply = DialogReply::new(DialogHandler::Prompt(completion_handler.copy()));
+      page_dialog(webview, PageDialogKind::Prompt, prompt, default_text, frame, reply);
+    }
+
     #[cfg(target_os = "macos")]
     #[unsafe(method(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:))]
     fn run_file_upload_panel(
@@ -346,6 +392,32 @@ impl WryWebViewUIDelegate {
       });
     unsafe { msg_send![super(delegate), init] }
   }
+}
+
+/// Hands a page dialog to the embedder's hook. Without one, `reply` drops,
+/// which answers as WebKit does for a delegate that cannot show dialogs.
+#[cfg(target_os = "macos")]
+fn page_dialog(
+  webview: &WryWebView,
+  kind: PageDialogKind,
+  message: &NSString,
+  default_text: Option<&NSString>,
+  frame: &WKFrameInfo,
+  reply: DialogReply,
+) {
+  let Some(hook) = crate::wkwebview::page_dialog_hook() else {
+    return;
+  };
+  let (host, main_frame) = unsafe { (frame.securityOrigin().host(), frame.isMainFrame()) };
+  let dialog = PageDialog {
+    webview: webview as *const WryWebView as *mut std::ffi::c_void,
+    kind,
+    message: page_text(message, PAGE_TEXT_UNITS),
+    default_text: default_text.map(|text| page_text(text, PAGE_TEXT_UNITS)),
+    host: page_text(&host, PAGE_TEXT_UNITS),
+    main_frame,
+  };
+  hook(dialog, reply);
 }
 
 /// Opens the print sheet for `frame`, unless the page is not on screen or its

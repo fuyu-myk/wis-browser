@@ -407,6 +407,8 @@ pub fn run() {
             system::app_launch::set_app_handle(app.handle().clone());
             #[cfg(target_os = "macos")]
             system::http_auth::install(app.handle().clone());
+            #[cfg(target_os = "macos")]
+            system::page_dialogs::install(app.handle().clone());
             #[cfg(target_os = "linux")]
             system::app_launch::install_popup_hook();
 
@@ -713,6 +715,7 @@ pub fn run() {
             protection::permissions::resolve_media_permission,
             system::app_launch::app_launch_decide,
             system::http_auth::http_auth_respond,
+            system::page_dialogs::page_dialog_respond,
             data::bookmarks::list_bookmark_folders,
             data::bookmarks::list_bookmarks,
             data::bookmarks::create_bookmark_folder,
@@ -760,6 +763,7 @@ pub fn run() {
             }
             if matches!(event, tauri::RunEvent::Exit) {
                 system::http_auth::cancel_all();
+                system::page_dialogs::cancel_all();
             }
 
             if let tauri::RunEvent::WindowEvent {

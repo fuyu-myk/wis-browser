@@ -280,7 +280,7 @@ fn shown_realm(realm: Option<String>) -> Option<String> {
 /// Whether a challenge from `host` comes from the host of the page the tab is
 /// on, or is loading. A third party's image or frame never prompts; as in
 /// Chromium and Firefox, that holds for sibling hosts of one site too.
-fn same_host(page_url: Option<&str>, host: &str) -> bool {
+pub(crate) fn same_host(page_url: Option<&str>, host: &str) -> bool {
     use url::Host;
 
     /// Lowercased and punycoded by the parse; a trailing dot names the same host.
@@ -310,12 +310,12 @@ fn same_host(page_url: Option<&str>, host: &str) -> bool {
 
 /// Tabs prompt; Peek, widget panels and Wis's hidden pages show the
 /// server's refusal instead.
-fn prompts_for(label: &str) -> bool {
+pub(crate) fn prompts_for(label: &str) -> bool {
     label.starts_with("tab-")
 }
 
 /// A browser window, whose chrome shows the card; not a popped-out video.
-fn shows_cards(window: &str) -> bool {
+pub(crate) fn shows_cards(window: &str) -> bool {
     window == "main" || window.starts_with("win-")
 }
 

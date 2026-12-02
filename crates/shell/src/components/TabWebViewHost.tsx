@@ -9,6 +9,7 @@ import { currentPlatform } from '@/lib/platform'
 import { isWindowFocused } from '@/lib/windowFocus'
 import { useAppLaunchOverlay } from '@/features/page-prompts/useAppLaunchOverlay'
 import { useHttpAuthOverlay } from '@/features/page-prompts/useHttpAuthOverlay'
+import { usePageDialogOverlay } from '@/features/page-prompts/usePageDialogOverlay'
 import { useOverlay } from '@/hooks/useOverlay'
 import { usePermissionOverlay } from '@/features/page-prompts/usePermissionOverlay'
 import { useSavedLogins } from '@/features/vault/hooks/useSavedLogins'
@@ -109,6 +110,7 @@ export function TabWebViewHost({ state, onDiscardedChange }: TabWebViewHostProps
     return activeTab ? { kind: 'leaf', tab: activeTab.id } : null
   }, [activeWorkspace?.pane_tree, activeTab])
   const treeKey = useMemo(() => JSON.stringify(effectiveTree), [effectiveTree])
+  usePageDialogOverlay(hostRef, `${treeKey}|${paneModeKey}`)
 
   // A split adding a pane while others persist plays the chrome-side glide.
   const leaves = useMemo(() => leafIdsOf(effectiveTree), [effectiveTree])

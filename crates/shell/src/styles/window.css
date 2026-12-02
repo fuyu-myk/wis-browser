@@ -615,13 +615,13 @@ body.is-overlay-surface:not(.glass-on) {
   border-color: rgba(255, 255, 255, 0.08);
 }
 .kb-perm-card.glass-menus {
-  background: rgba(255, 255, 255, 0.62);
-  border-color: rgba(255, 255, 255, 0.30);
+  background: rgba(255, 255, 255, 0.84);
+  border-color: rgba(0, 0, 0, 0.08);
   -webkit-backdrop-filter: blur(calc(28px * var(--glass-scale))) saturate(180%);
   backdrop-filter: blur(calc(28px * var(--glass-scale))) saturate(180%);
 }
 [data-mode='dark'] .kb-perm-card.glass-menus {
-  background: rgba(28, 28, 34, 0.62);
+  background: rgba(28, 28, 34, 0.86);
   border-color: rgba(255, 255, 255, 0.10);
 }
 .kb-perm-head {
@@ -671,8 +671,8 @@ body.is-overlay-surface:not(.glass-on) {
   flex: 1;
   height: 32px;
   border-radius: calc(9px * var(--radius-scale));
-  border: 1px solid var(--border);
-  background: var(--surface-raised);
+  border: 1px solid transparent;
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
   color: var(--text-primary);
   font: inherit;
   font-size: 12.5px;
@@ -683,16 +683,14 @@ body.is-overlay-surface:not(.glass-on) {
     border-color var(--dur-fast) var(--ease-standard);
 }
 .kb-perm-btn:hover {
-  background: color-mix(in srgb, var(--surface-raised) 80%, var(--text-primary) 8%);
+  background: color-mix(in srgb, var(--text-primary) 13%, transparent);
 }
 .kb-perm-btn.is-primary {
-  background: var(--primary-600);
-  border-color: var(--primary-600);
+  background: var(--primary-500);
   color: #fff;
 }
 .kb-perm-btn.is-primary:hover {
-  background: color-mix(in srgb, var(--primary-600) 88%, black);
-  border-color: color-mix(in srgb, var(--primary-600) 88%, black);
+  background: var(--primary-600);
 }
 
 /* Open-in-app prompt: the cancelled custom-scheme URL, shown in full on hover. */

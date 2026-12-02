@@ -698,6 +698,32 @@ Removal checklist: once wry keeps a download's delegate for its lifetime and
 Tauri reports downloads of closed web views, drop the delegate from the
 registry, the hook and its re-exports, and `engine.rs`.
 
+## Twenty-sixth patch: the embedder shows page dialogs (macOS) (Wis-original)
+
+The UI delegate had no `runJavaScript*Panel` methods, so WebKit answered for
+it: `alert` showed nothing, `confirm` returned false and `prompt` null.
+
+- `src/wkwebview/mod.rs`: `wry::set_page_dialog_hook(Box<dyn Fn(PageDialog,
+  DialogReply) + Send + Sync>)` (`OnceLock`, first registration wins).
+  `PageDialog` carries the `WKWebView`, the kind (`PageDialogKind`), the
+  message, a prompt's default text, and the asking frame's host and whether
+  it is the main frame. Each string is read with `wry::page_text` (UTF-16,
+  lone surrogates replaced, at most 65,536 units): `NSString`'s `Display`
+  reads `UTF8String`, which is NULL for a lone surrogate, and objc2 builds a
+  slice from it (an abort in debug builds, undefined behaviour in release). `DialogReply` holds the copied
+  completion block and answers once, on the main thread: `accept(text)` (OK,
+  with a prompt's answer) or `cancel` (an alert closes, confirm is false,
+  prompt null), and cancels when dropped unanswered, as WebKit throws on a
+  completion handler never called.
+- `src/wkwebview/class/wry_web_view_ui_delegate.rs`: the three delegate
+  methods hand each dialog to the hook; without a hook the reply drops, which
+  is the old answer.
+- `src/lib.rs`: re-exports the setter, `page_text` and the three types.
+
+The shell (`system/page_dialogs.rs`) shows them over the tab. Removal
+checklist: once wry lets the embedder answer page dialogs, move that module
+onto it and drop the hook.
+
 ## Edition 2024 (wry 0.57)
 
 wry builds as edition 2024, so the patches keep the unsafe operations of their

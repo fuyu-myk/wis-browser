@@ -21,6 +21,7 @@ pub fn terminate_page(webview: &tauri::Webview) {
         crate::protection::page_blocks::forget(&label);
         crate::tabs::sending::forget(&label);
         crate::system::http_auth::forget(&app, &label);
+        crate::system::page_dialogs::forget(&app, &label);
         let wk = w.inner() as *mut objc2::runtime::AnyObject;
         if wk.is_null() {
             return;

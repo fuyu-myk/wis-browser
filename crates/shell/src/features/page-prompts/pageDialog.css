@@ -1,0 +1,29 @@
+/* A page's alert, confirm or prompt. */
+.kb-perm-card.kb-pagedialog {
+  inset: 0 0 auto 0;
+  justify-content: flex-start;
+  gap: 10px;
+  transform-origin: top center;
+}
+.kb-pagedialog-host {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-tertiary);
+  overflow-wrap: anywhere;
+}
+.kb-pagedialog-msg {
+  margin: 0;
+  max-height: 300px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-primary);
+}
+.kb-pagedialog .kb-perm-actions { justify-content: flex-end; }
+.kb-pagedialog .kb-perm-btn {
+  flex: 0 0 auto;
+  min-width: 84px;
+  padding: 0 14px;
+}

@@ -1806,6 +1806,10 @@ export const commands = {
     return invoke('http_auth_respond', { requestId, credentials })
   },
 
+  async pageDialogRespond(requestId: number, accepted: boolean, text: string | null): Promise<void> {
+    return invoke('page_dialog_respond', { requestId, accepted, text })
+  },
+
   // -- bookmarks (per-workspace, foldered) ----------------------------------
 
   async listBookmarkFolders(workspaceId: WorkspaceId): Promise<BookmarkFolder[]> {

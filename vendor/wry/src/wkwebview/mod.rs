@@ -267,6 +267,112 @@ impl AuthReply {
   }
 }
 
+/// WIS patch: which dialog a page opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageDialogKind {
+  Alert,
+  Confirm,
+  Prompt,
+}
+
+/// WIS patch: a page's `alert`, `confirm` or `prompt`, for the embedder to
+/// answer through its [`DialogReply`]. See WIS-PATCH.md.
+pub struct PageDialog {
+  /// The `WKWebView` the dialog is for.
+  pub webview: *mut std::ffi::c_void,
+  pub kind: PageDialogKind,
+  pub message: String,
+  /// The text a `prompt` starts with.
+  pub default_text: Option<String>,
+  /// The asking frame's origin host; empty for an opaque origin or `file:`.
+  pub host: String,
+  /// The page itself asked, not one of its frames.
+  pub main_frame: bool,
+}
+
+/// The most of a page's text a [`PageDialog`] carries, in UTF-16 units.
+pub(crate) const PAGE_TEXT_UNITS: usize = 65_536;
+
+/// WIS patch: a page's string as Rust text, at most `max_units` UTF-16 units,
+/// with lone surrogates replaced. `NSString`'s `Display` reads `UTF8String`,
+/// which is NULL for such a string, and a page can make one (`"\uD800"`).
+pub fn page_text(text: &objc2_foundation::NSString, max_units: usize) -> String {
+  let len = text.length().min(max_units);
+  let mut units = vec![0u16; len];
+  if let Some(buffer) = std::ptr::NonNull::new(units.as_mut_ptr()) {
+    // SAFETY: `units` holds `len` UTF-16 units, and `len` is within the string.
+    unsafe { text.getCharacters_range(buffer, objc2_foundation::NSRange::new(0, len)) };
+  }
+  String::from_utf16_lossy(&units)
+}
+
+/// WIS patch: answers one page dialog, once, on the main thread. Dropped
+/// unanswered, it cancels: WebKit throws when a dialog's completion handler
+/// is never called.
+pub struct DialogReply {
+  handler: Option<DialogHandler>,
+}
+
+pub(crate) enum DialogHandler {
+  Alert(block2::RcBlock<dyn Fn()>),
+  Confirm(block2::RcBlock<dyn Fn(objc2::runtime::Bool)>),
+  Prompt(block2::RcBlock<dyn Fn(*mut objc2_foundation::NSString)>),
+}
+
+impl DialogReply {
+  pub(crate) fn new(handler: DialogHandler) -> Self {
+    Self {
+      handler: Some(handler),
+    }
+  }
+
+  /// OK. `text` is a prompt's answer; the other dialogs ignore it.
+  pub fn accept(mut self, text: &str) {
+    match self.handler.take() {
+      Some(DialogHandler::Alert(handler)) => handler.call(()),
+      Some(DialogHandler::Confirm(handler)) => handler.call((objc2::runtime::Bool::YES,)),
+      Some(DialogHandler::Prompt(handler)) => {
+        let text = objc2_foundation::NSString::from_str(text);
+        handler.call((Retained::as_ptr(&text) as *mut objc2_foundation::NSString,));
+      }
+      None => {}
+    }
+  }
+
+  /// Cancel: an alert closes, a confirm is false and a prompt null.
+  pub fn cancel(mut self) {
+    self.default_answer();
+  }
+
+  fn default_answer(&mut self) {
+    match self.handler.take() {
+      Some(DialogHandler::Alert(handler)) => handler.call(()),
+      Some(DialogHandler::Confirm(handler)) => handler.call((objc2::runtime::Bool::NO,)),
+      Some(DialogHandler::Prompt(handler)) => handler.call((std::ptr::null_mut(),)),
+      None => {}
+    }
+  }
+}
+
+impl Drop for DialogReply {
+  fn drop(&mut self) {
+    self.default_answer();
+  }
+}
+
+type PageDialogHook = Box<dyn Fn(PageDialog, DialogReply) + Send + Sync>;
+static PAGE_DIALOG_HOOK: std::sync::OnceLock<PageDialogHook> = std::sync::OnceLock::new();
+
+/// WIS patch: register the process-wide page dialog hook, called on the main
+/// thread. The first registration wins; later calls are ignored.
+pub fn set_page_dialog_hook(hook: PageDialogHook) {
+  let _ = PAGE_DIALOG_HOOK.set(hook);
+}
+
+pub(crate) fn page_dialog_hook() -> Option<&'static PageDialogHook> {
+  PAGE_DIALOG_HOOK.get()
+}
+
 // WIS patch: embedder hook consulted on every main-frame navigation policy
 // decision with the target URL and the navigation's `WKWebpagePreferences`
 // (as a raw object pointer), so per-site page preferences such as the
