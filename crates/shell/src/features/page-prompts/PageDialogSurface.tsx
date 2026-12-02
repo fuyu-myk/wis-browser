@@ -30,6 +30,12 @@ import {
 const EXIT_MS = 160
 const MAX_ANSWER = 65_536
 
+/** What the user set on a card whose tab left the screen. */
+interface Draft {
+  text: string
+  stop: boolean
+}
+
 export function PageDialogSurface() {
   const { data: state } = useBrowserState()
   useBrowserStateEvents()
@@ -39,10 +45,12 @@ export function PageDialogSurface() {
   const [req, setReq] = useState<PageDialogRequest | null>(null)
   const [open, setOpen] = useState(false)
   const [text, setText] = useState('')
+  const [stop, setStop] = useState(false)
   const shownRef = useRef<number | null>(null)
   const answeredRef = useRef(false)
   const textRef = useRef('')
-  const draftsRef = useRef(new Map<number, string>())
+  const stopRef = useRef(false)
+  const draftsRef = useRef(new Map<number, Draft>())
   const cardRef = useRef<HTMLFormElement | null>(null)
   const labelId = useId()
   const messageId = useId()
@@ -65,15 +73,18 @@ export function PageDialogSurface() {
       const { requestId, defaultText } = e.payload
       shownRef.current = requestId
       answeredRef.current = false
-      textRef.current = drafts.get(requestId) ?? defaultText ?? ''
+      const draft = drafts.get(requestId)
+      textRef.current = draft?.text ?? defaultText ?? ''
+      stopRef.current = draft?.stop ?? false
       setReq(e.payload)
       setText(textRef.current)
+      setStop(stopRef.current)
       requestAnimationFrame(() => setOpen(true))
     }).then(keep)
 
     void listen<PageDialogSignal>(HIDE_EVENT, (e) => {
       if (e.payload.window !== own || shownRef.current !== e.payload.requestId) return
-      drafts.set(e.payload.requestId, textRef.current)
+      drafts.set(e.payload.requestId, { text: textRef.current, stop: stopRef.current })
       clear(e.payload.requestId)
     }).then(keep)
 
@@ -118,7 +129,7 @@ export function PageDialogSurface() {
     if (answeredRef.current) return
     answeredRef.current = true
     const answer = accepted && request.kind === 'prompt' ? text : null
-    void commands.pageDialogRespond(request.requestId, accepted, answer).catch(() => undefined)
+    void commands.pageDialogRespond(request.requestId, accepted, answer, stop).catch(() => undefined)
     draftsRef.current.delete(request.requestId)
     const signal: PageDialogSignal = { window: request.window, requestId: request.requestId }
     void emit(CLOSE_EVENT, signal)
@@ -170,6 +181,19 @@ export function PageDialogSurface() {
           spellCheck={false}
           data-autofocus
         />
+      )}
+      {request.offerStop && (
+        <label className="kb-pagedialog-stop">
+          <input
+            type="checkbox"
+            checked={stop}
+            onChange={(e) => {
+              stopRef.current = e.currentTarget.checked
+              setStop(e.currentTarget.checked)
+            }}
+          />
+          <span>Don't let this page show more dialogs</span>
+        </label>
       )}
       <div className="kb-perm-actions">
         {request.kind !== 'alert' && (

@@ -21,6 +21,20 @@
   line-height: 1.45;
   color: var(--text-primary);
 }
+.kb-pagedialog-stop {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.kb-pagedialog-stop input {
+  margin: 0;
+  accent-color: var(--primary-500);
+}
 .kb-pagedialog .kb-perm-actions { justify-content: flex-end; }
 .kb-pagedialog .kb-perm-btn {
   flex: 0 0 auto;

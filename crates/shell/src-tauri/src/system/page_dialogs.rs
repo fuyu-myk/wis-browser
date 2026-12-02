@@ -6,6 +6,7 @@
 
 #[cfg(any(target_os = "macos", test))]
 use std::cell::RefCell;
+use std::collections::HashMap;
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
@@ -27,10 +28,25 @@ pub(crate) trait Answer {
     fn cancel(self);
 }
 
+/// A dialog [`Waiting::add`] holds.
+#[derive(Debug)]
+pub(crate) struct Waits {
+    pub id: u64,
+    pub offer_stop: bool,
+}
+
+/// A tab's page since it started loading.
+#[derive(Default)]
+struct Page {
+    opened: u32,
+    stopped: bool,
+}
+
 /// Dialogs waiting for the card, in the order they came.
 pub(crate) struct Waiting<R> {
     next_id: u64,
     dialogs: Vec<(u64, String, R)>,
+    pages: HashMap<String, Page>,
 }
 
 impl<R> Default for Waiting<R> {
@@ -38,22 +54,47 @@ impl<R> Default for Waiting<R> {
         Self {
             next_id: 1,
             dialogs: Vec::new(),
+            pages: HashMap::new(),
         }
     }
 }
 
 impl<R> Waiting<R> {
-    /// Holds `reply` for the tab `label`, or hands it back when too many wait.
-    pub fn add(&mut self, label: &str, reply: R) -> Result<u64, R> {
+    /// Holds `reply` for the tab `label`, or hands it back when its page
+    /// stopped dialogs or too many wait.
+    pub fn add(&mut self, label: &str, reply: R) -> Result<Waits, R> {
+        let stopped = self.pages.get(label).is_some_and(|page| page.stopped);
         let on_tab = self.dialogs.iter().filter(|(_, tab, _)| tab == label).count();
-        if on_tab >= MAX_PER_TAB || self.dialogs.len() >= MAX_WAITING {
+        if stopped || on_tab >= MAX_PER_TAB || self.dialogs.len() >= MAX_WAITING {
             return Err(reply);
         }
 
+        let page = self.pages.entry(label.to_owned()).or_default();
+        page.opened = page.opened.saturating_add(1);
+        let offer_stop = page.opened >= 2;
         let id = self.next_id;
         self.next_id += 1;
         self.dialogs.push((id, label.to_owned(), reply));
-        Ok(id)
+        Ok(Waits { id, offer_stop })
+    }
+
+    /// Stops dialogs from the page dialog `id` came from, and takes the
+    /// others it has waiting.
+    pub fn stop_page_of(&mut self, id: u64) -> Vec<(u64, R)> {
+        let Some(label) = self
+            .dialogs
+            .iter()
+            .find(|(each, _, _)| *each == id)
+            .map(|(_, tab, _)| tab.clone())
+        else {
+            return Vec::new();
+        };
+        self.pages.entry(label.clone()).or_default().stopped = true;
+        let (gone, kept) = std::mem::take(&mut self.dialogs)
+            .into_iter()
+            .partition(|(each, tab, _)| *tab == label && *each != id);
+        self.dialogs = kept;
+        gone.into_iter().map(|(id, _, reply)| (id, reply)).collect()
     }
 
     pub fn take(&mut self, id: u64) -> Option<R> {
@@ -61,7 +102,9 @@ impl<R> Waiting<R> {
         Some(self.dialogs.remove(at).2)
     }
 
+    /// Takes a tab's dialogs and forgets its page.
     pub fn take_label(&mut self, label: &str) -> Vec<(u64, R)> {
+        self.pages.remove(label);
         let (gone, kept) = std::mem::take(&mut self.dialogs)
             .into_iter()
             .partition(|(_, tab, _)| tab == label);
@@ -124,6 +167,8 @@ struct PageDialogRequest {
     host: Option<String>,
     /// A frame from another site asked.
     embedded: bool,
+    /// The page's second dialog or later.
+    offer_stop: bool,
 }
 
 #[cfg(target_os = "macos")]
@@ -177,8 +222,9 @@ fn offer(app: &AppHandle, label: String, page: Option<&str>, dialog: wry::PageDi
     let Some(window) = window else {
         return reply.cancel();
     };
-    let request_id = match WAITING.with_borrow_mut(|waiting| waiting.add(&label, reply)) {
-        Ok(id) => id,
+    let added = WAITING.with_borrow_mut(|waiting| waiting.add(&label, reply));
+    let Waits { id: request_id, offer_stop } = match added {
+        Ok(waits) => waits,
         Err(reply) => return reply.cancel(),
     };
     let (host, embedded) = asker(page, &dialog.host, dialog.main_frame);
@@ -195,6 +241,7 @@ fn offer(app: &AppHandle, label: String, page: Option<&str>, dialog: wry::PageDi
         default_text: dialog.default_text.map(kept_default),
         host,
         embedded,
+        offer_stop,
     };
     if let Err(err) = app.emit(REQUEST_EVENT, request) {
         log::warn!("page dialog {request_id} not shown: {err}");
@@ -244,14 +291,27 @@ pub async fn page_dialog_respond(
     request_id: u64,
     accepted: bool,
     text: Option<String>,
+    stop_page: bool,
 ) -> WisResult<()> {
     let text = checked_answer(text)?;
     #[cfg(target_os = "macos")]
     {
+        let main = app.clone();
         let reply = move || {
-            let reply = WAITING.with_borrow_mut(|waiting| waiting.take(request_id));
+            let (reply, others) = WAITING.with_borrow_mut(|waiting| {
+                let others = if stop_page {
+                    waiting.stop_page_of(request_id)
+                } else {
+                    Vec::new()
+                };
+                (waiting.take(request_id), others)
+            });
             if let Some(reply) = reply {
                 settle(reply, accepted, text.as_deref());
+            }
+            for (id, other) in others {
+                other.cancel();
+                dismiss(&main, id);
             }
         };
         app.run_on_main_thread(reply)
@@ -262,7 +322,7 @@ pub async fn page_dialog_respond(
 
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (app, request_id, accepted, text);
+        let _ = (app, request_id, accepted, text, stop_page);
         Ok(())
     }
 }
@@ -289,8 +349,8 @@ mod tests {
     #[test]
     fn a_dialog_is_answered_once_by_its_id() {
         let mut waiting = Waiting::default();
-        let first = waiting.add("tab-a", "first").ok().unwrap();
-        let second = waiting.add("tab-b", "second").ok().unwrap();
+        let first = waiting.add("tab-a", "first").ok().unwrap().id;
+        let second = waiting.add("tab-b", "second").ok().unwrap().id;
         assert_ne!(first, second);
         assert_eq!(waiting.take(second), Some("second"));
         assert_eq!(waiting.take(second), None);
@@ -300,9 +360,9 @@ mod tests {
     #[test]
     fn a_closing_tab_takes_only_its_own_dialogs() {
         let mut waiting = Waiting::default();
-        let a = waiting.add("tab-a", "a1").ok().unwrap();
-        let b = waiting.add("tab-b", "b1").ok().unwrap();
-        let a2 = waiting.add("tab-a", "a2").ok().unwrap();
+        let a = waiting.add("tab-a", "a1").ok().unwrap().id;
+        let b = waiting.add("tab-b", "b1").ok().unwrap().id;
+        let a2 = waiting.add("tab-a", "a2").ok().unwrap().id;
         assert_eq!(waiting.take_label("tab-a"), vec![(a, "a1"), (a2, "a2")]);
         assert_eq!(waiting.take(b), Some("b1"));
         assert!(waiting.take_label("tab-a").is_empty());
@@ -322,11 +382,54 @@ mod tests {
     }
 
     #[test]
+    fn a_page_s_second_dialog_offers_to_stop_them() {
+        let mut waiting = Waiting::default();
+        let first = waiting.add("tab-a", ()).ok().unwrap();
+        assert!(!first.offer_stop);
+        waiting.take(first.id);
+        assert!(waiting.add("tab-a", ()).ok().unwrap().offer_stop);
+        assert!(!waiting.add("tab-b", ()).ok().unwrap().offer_stop);
+    }
+
+    #[test]
+    fn a_stopped_page_s_dialogs_are_answered_at_once() {
+        let mut waiting = Waiting::default();
+        let first = waiting.add("tab-a", "a1").ok().unwrap().id;
+        let second = waiting.add("tab-a", "a2").ok().unwrap().id;
+        let other = waiting.add("tab-b", "b1").ok().unwrap().id;
+        assert_eq!(waiting.stop_page_of(second), vec![(first, "a1")]);
+        assert_eq!(waiting.take(second), Some("a2"));
+        assert_eq!(waiting.add("tab-a", "a3").err(), Some("a3"));
+        assert_eq!(waiting.take(other), Some("b1"));
+        assert!(waiting.add("tab-b", "b2").is_ok());
+    }
+
+    #[test]
+    fn a_new_page_in_the_tab_starts_afresh() {
+        let mut waiting = Waiting::default();
+        let first = waiting.add("tab-a", ()).ok().unwrap().id;
+        let second = waiting.add("tab-a", ()).ok().unwrap().id;
+        waiting.stop_page_of(second);
+        waiting.take_label("tab-a");
+        assert!(!waiting.add("tab-a", ()).ok().unwrap().offer_stop);
+        assert_eq!(waiting.take(first), None);
+    }
+
+    #[test]
+    fn stopping_needs_a_dialog_that_still_waits() {
+        let mut waiting = Waiting::default();
+        let id = waiting.add("tab-a", ()).ok().unwrap().id;
+        waiting.take(id);
+        assert!(waiting.stop_page_of(id).is_empty());
+        assert!(waiting.add("tab-a", ()).is_ok());
+    }
+
+    #[test]
     fn ok_and_cancel_reach_the_right_dialog() {
         let log = Rc::new(RefCell::new(Vec::new()));
         let mut waiting = Waiting::default();
-        let first = waiting.add("tab-a", Fake(log.clone())).ok().unwrap();
-        let second = waiting.add("tab-a", Fake(log.clone())).ok().unwrap();
+        let first = waiting.add("tab-a", Fake(log.clone())).ok().unwrap().id;
+        let second = waiting.add("tab-a", Fake(log.clone())).ok().unwrap().id;
         settle(waiting.take(second).unwrap(), true, Some("typed"));
         settle(waiting.take(first).unwrap(), false, Some("ignored"));
         assert!(waiting.take(first).is_none());
@@ -337,7 +440,7 @@ mod tests {
     fn ok_without_text_answers_a_prompt_with_empty_text() {
         let log = Rc::new(RefCell::new(Vec::new()));
         let mut waiting = Waiting::default();
-        let id = waiting.add("tab-a", Fake(log.clone())).ok().unwrap();
+        let id = waiting.add("tab-a", Fake(log.clone())).ok().unwrap().id;
         settle(waiting.take(id).unwrap(), true, None);
         assert_eq!(*log.borrow(), ["ok:"]);
     }
@@ -405,12 +508,14 @@ mod tests {
             default_text: Some("Ada".into()),
             host: Some("example.com".into()),
             embedded: false,
+            offer_stop: true,
         };
         assert_eq!(
             serde_json::to_value(request).unwrap(),
             serde_json::json!({
                 "requestId": 7, "window": "main", "tab": "tab-a", "kind": "prompt",
-                "message": "Name?", "defaultText": "Ada", "host": "example.com", "embedded": false
+                "message": "Name?", "defaultText": "Ada", "host": "example.com", "embedded": false,
+                "offerStop": true
             })
         );
     }

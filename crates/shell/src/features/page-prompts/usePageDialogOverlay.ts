@@ -39,6 +39,7 @@ export interface PageDialogRequest {
   host: string | null
   /** A frame from another site asked, not the page. */
   embedded: boolean
+  offerStop: boolean
 }
 
 /** A card's signal to the chrome, scoped to its window. */
@@ -102,7 +103,7 @@ export function usePageDialogOverlay(hostRef: RefObject<HTMLElement>, paneKey: s
         await overlay.show(rect)
       } catch {
         if (shownRef.current !== next.requestId) return
-        void commands.pageDialogRespond(next.requestId, false, null).catch(() => undefined)
+        void commands.pageDialogRespond(next.requestId, false, null, false).catch(() => undefined)
         forget(next.requestId)
         shownRef.current = null
         void reconsider()
@@ -160,7 +161,7 @@ export function usePageDialogOverlay(hostRef: RefObject<HTMLElement>, paneKey: s
       unlistens.forEach((fn) => fn())
       stopWatching()
       for (const req of queueRef.current) {
-        void commands.pageDialogRespond(req.requestId, false, null).catch(() => undefined)
+        void commands.pageDialogRespond(req.requestId, false, null, false).catch(() => undefined)
       }
       queueRef.current = []
       heights.clear()
