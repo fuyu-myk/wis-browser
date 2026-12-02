@@ -113,6 +113,22 @@ define_class!(
       print_frame(webview, frame);
     }
 
+    /// WIS patch: a page asking before it is left (`beforeunload`) goes to
+    /// the embedder's page dialog hook. Without this method WebKit never
+    /// fires the event. See WIS-PATCH.md.
+    #[cfg(target_os = "macos")]
+    #[unsafe(method(_webView:runBeforeUnloadConfirmPanelWithMessage:initiatedByFrame:completionHandler:))]
+    fn run_before_unload_panel(
+      &self,
+      webview: &WryWebView,
+      message: &NSString,
+      frame: &WKFrameInfo,
+      completion_handler: &Block<dyn Fn(objc2::runtime::Bool)>,
+    ) {
+      let reply = DialogReply::new(DialogHandler::Leave(completion_handler.copy()));
+      page_dialog(webview, PageDialogKind::Leave, message, None, frame, reply);
+    }
+
     /// `window.outerWidth`, `outerHeight`, `screenX` and `screenY`, which are
     /// all 0 without it.
     #[cfg(target_os = "macos")]

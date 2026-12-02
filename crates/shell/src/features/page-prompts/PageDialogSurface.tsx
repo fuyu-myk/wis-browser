@@ -28,6 +28,7 @@ import {
 } from '@/features/page-prompts/usePageDialogOverlay'
 
 const EXIT_MS = 160
+const LEAVE_MESSAGE = 'Leave this page? Changes you made may not be saved.'
 const MAX_ANSWER = 65_536
 
 /** What the user set on a card whose tab left the screen. */
@@ -124,6 +125,8 @@ export function PageDialogSurface() {
   if (!req) return null
   const request = req
   const label = labelFor(request)
+  const leaving = request.kind === 'leave'
+  const message = leaving ? LEAVE_MESSAGE : request.message
 
   function respond(accepted: boolean) {
     if (answeredRef.current) return
@@ -152,9 +155,9 @@ export function PageDialogSurface() {
       className={cx('kb-perm-card', 'kb-pagedialog', { 'glass-menus': glassMenus, 'is-open': open })}
       role="alertdialog"
       aria-modal="true"
-      aria-labelledby={label ? labelId : request.message ? messageId : undefined}
-      aria-label={label || request.message ? undefined : 'Message from the page'}
-      aria-describedby={label && request.message ? messageId : undefined}
+      aria-labelledby={label ? labelId : message ? messageId : undefined}
+      aria-label={label || message ? undefined : 'Message from the page'}
+      aria-describedby={label && message ? messageId : undefined}
       onSubmit={submit}
     >
       {label && (
@@ -162,9 +165,9 @@ export function PageDialogSurface() {
           {label}
         </span>
       )}
-      {request.message && (
+      {message && (
         <p className="kb-pagedialog-msg" id={messageId}>
-          {request.message}
+          {message}
         </p>
       )}
       {request.kind === 'prompt' && (
@@ -198,11 +201,11 @@ export function PageDialogSurface() {
       <div className="kb-perm-actions">
         {request.kind !== 'alert' && (
           <button type="button" className="kb-perm-btn" onClick={() => respond(false)}>
-            Cancel
+            {leaving ? 'Stay' : 'Cancel'}
           </button>
         )}
         <button type="submit" className="kb-perm-btn is-primary" data-autofocus={request.kind !== 'prompt' || undefined}>
-          OK
+          {leaving ? 'Leave' : 'OK'}
         </button>
       </div>
     </form>

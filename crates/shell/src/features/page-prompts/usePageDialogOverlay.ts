@@ -32,7 +32,7 @@ export interface PageDialogRequest {
   window: string
   /** The tab's webview label. */
   tab: string
-  kind: 'alert' | 'confirm' | 'prompt'
+  kind: 'alert' | 'confirm' | 'prompt' | 'leave'
   message: string
   defaultText: string | null
   /** The asking frame's host; null for one without. */

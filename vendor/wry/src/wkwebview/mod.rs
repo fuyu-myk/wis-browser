@@ -273,6 +273,8 @@ pub enum PageDialogKind {
   Alert,
   Confirm,
   Prompt,
+  /// The page asks before it is left (`beforeunload`).
+  Leave,
 }
 
 /// WIS patch: a page's `alert`, `confirm` or `prompt`, for the embedder to
@@ -307,8 +309,9 @@ pub fn page_text(text: &objc2_foundation::NSString, max_units: usize) -> String 
 }
 
 /// WIS patch: answers one page dialog, once, on the main thread. Dropped
-/// unanswered, it cancels: WebKit throws when a dialog's completion handler
-/// is never called.
+/// unanswered, it gives the answer WebKit gives when no dialog can be shown
+/// (an alert closes, confirm is false, prompt null, and a page asking to be
+/// left is left), since WebKit throws on a completion handler never called.
 pub struct DialogReply {
   handler: Option<DialogHandler>,
 }
@@ -317,6 +320,7 @@ pub(crate) enum DialogHandler {
   Alert(block2::RcBlock<dyn Fn()>),
   Confirm(block2::RcBlock<dyn Fn(objc2::runtime::Bool)>),
   Prompt(block2::RcBlock<dyn Fn(*mut objc2_foundation::NSString)>),
+  Leave(block2::RcBlock<dyn Fn(objc2::runtime::Bool)>),
 }
 
 impl DialogReply {
@@ -326,11 +330,13 @@ impl DialogReply {
     }
   }
 
-  /// OK. `text` is a prompt's answer; the other dialogs ignore it.
+  /// OK, or Leave. `text` is a prompt's answer; the other dialogs ignore it.
   pub fn accept(mut self, text: &str) {
     match self.handler.take() {
       Some(DialogHandler::Alert(handler)) => handler.call(()),
-      Some(DialogHandler::Confirm(handler)) => handler.call((objc2::runtime::Bool::YES,)),
+      Some(DialogHandler::Confirm(handler) | DialogHandler::Leave(handler)) => {
+        handler.call((objc2::runtime::Bool::YES,))
+      }
       Some(DialogHandler::Prompt(handler)) => {
         let text = objc2_foundation::NSString::from_str(text);
         handler.call((Retained::as_ptr(&text) as *mut objc2_foundation::NSString,));
@@ -339,8 +345,13 @@ impl DialogReply {
     }
   }
 
-  /// Cancel: an alert closes, a confirm is false and a prompt null.
+  /// Cancel, or Stay: an alert closes, confirm is false, prompt null, and a
+  /// page asking to be left is kept.
   pub fn cancel(mut self) {
+    match self.handler.take() {
+      Some(DialogHandler::Leave(handler)) => handler.call((objc2::runtime::Bool::NO,)),
+      handler => self.handler = handler,
+    }
     self.default_answer();
   }
 
@@ -349,6 +360,7 @@ impl DialogReply {
       Some(DialogHandler::Alert(handler)) => handler.call(()),
       Some(DialogHandler::Confirm(handler)) => handler.call((objc2::runtime::Bool::NO,)),
       Some(DialogHandler::Prompt(handler)) => handler.call((std::ptr::null_mut(),)),
+      Some(DialogHandler::Leave(handler)) => handler.call((objc2::runtime::Bool::YES,)),
       None => {}
     }
   }

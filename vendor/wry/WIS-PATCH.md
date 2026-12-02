@@ -744,6 +744,28 @@ through it.
 Removal checklist: once wry reads page strings without `UTF8String`, drop
 both changes.
 
+## Twenty-eighth patch: the embedder asks before a page is left (macOS) (Wis-original)
+
+Without `_webView:runBeforeUnloadConfirmPanelWithMessage:initiatedByFrame:
+completionHandler:` (WKUIDelegatePrivate) WebKit's `canRunBeforeUnloadConfirmPanel`
+is false and `FrameLoader::shouldClose` never fires `beforeunload`, so a page
+with unsaved changes was left without asking (read at tag
+WebKit-7625.2.8.11.9).
+
+- `src/wkwebview/class/wry_web_view_ui_delegate.rs`: the SPI method hands the
+  prompt to the twenty-sixth patch's hook as `PageDialogKind::Leave`.
+- `src/wkwebview/mod.rs`: `DialogHandler::Leave`. `accept` leaves, `cancel`
+  stays, and a reply dropped unanswered leaves, as WebKit did before.
+
+WebKit asks only after the user interacted with the page, never for a
+cross-origin frame, and at most once per navigation. Staying after
+`loadRequest` reports no navigation callback while `WKWebView.URL` already
+names the next page; the shell reads `_committedURL` instead (checked with an
+offscreen probe).
+
+Removal checklist: once wry asks before a page is left, move the shell's
+leave card onto it and drop this method and `DialogHandler::Leave`.
+
 ## Edition 2024 (wry 0.57)
 
 wry builds as edition 2024, so the patches keep the unsafe operations of their

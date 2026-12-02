@@ -1,8 +1,9 @@
-//! Page dialogs on macOS: a tab's `alert`, `confirm` and `prompt`. wry hands
-//! each to [`install`]'s hook on the main thread, where its reply waits until
-//! the dialog card answers through [`page_dialog_respond`]. Closing or
-//! navigating the tab, or quitting, answers what waits as Cancel. Windows and
-//! Linux show their engines' own dialogs.
+//! Page dialogs on macOS: a tab's `alert`, `confirm` and `prompt`, and a page
+//! asking before it is left. wry hands each to [`install`]'s hook on the main
+//! thread, where its reply waits until the dialog card answers through
+//! [`page_dialog_respond`]. Closing or navigating the tab, or quitting, gives
+//! what waits the engine's default. Windows and Linux show their engines' own
+//! dialogs.
 
 #[cfg(any(target_os = "macos", test))]
 use std::cell::RefCell;
@@ -22,7 +23,8 @@ const MAX_WAITING: usize = 32;
 const MAX_MESSAGE: usize = 4000;
 const MAX_ANSWER: usize = 65_536;
 
-/// An engine's answer to one dialog. Dropping it unanswered cancels.
+/// An engine's answer to one dialog. Dropping it unanswered gives the
+/// engine's default: as Cancel, except that a page asking to be left is left.
 pub(crate) trait Answer {
     fn accept(self, text: &str);
     fn cancel(self);
@@ -42,10 +44,18 @@ struct Page {
     stopped: bool,
 }
 
+struct Held<R> {
+    id: u64,
+    tab: String,
+    /// The page asks before it is left.
+    leave: bool,
+    reply: R,
+}
+
 /// Dialogs waiting for the card, in the order they came.
 pub(crate) struct Waiting<R> {
     next_id: u64,
-    dialogs: Vec<(u64, String, R)>,
+    dialogs: Vec<Held<R>>,
     pages: HashMap<String, Page>,
 }
 
@@ -63,19 +73,40 @@ impl<R> Waiting<R> {
     /// Holds `reply` for the tab `label`, or hands it back when its page
     /// stopped dialogs or too many wait.
     pub fn add(&mut self, label: &str, reply: R) -> Result<Waits, R> {
+        self.hold(label, false, reply)
+    }
+
+    /// As [`add`](Self::add), for a page asking before it is left, which does
+    /// not count as one of its dialogs.
+    pub fn add_leave(&mut self, label: &str, reply: R) -> Result<Waits, R> {
+        self.hold(label, true, reply)
+    }
+
+    fn hold(&mut self, label: &str, leave: bool, reply: R) -> Result<Waits, R> {
         let stopped = self.pages.get(label).is_some_and(|page| page.stopped);
-        let on_tab = self.dialogs.iter().filter(|(_, tab, _)| tab == label).count();
+        let on_tab = self.dialogs.iter().filter(|held| held.tab == label).count();
         if stopped || on_tab >= MAX_PER_TAB || self.dialogs.len() >= MAX_WAITING {
             return Err(reply);
         }
 
-        let page = self.pages.entry(label.to_owned()).or_default();
-        page.opened = page.opened.saturating_add(1);
-        let offer_stop = page.opened >= 2;
+        let offer_stop = !leave && {
+            let page = self.pages.entry(label.to_owned()).or_default();
+            page.opened = page.opened.saturating_add(1);
+            page.opened >= 2
+        };
         let id = self.next_id;
         self.next_id += 1;
-        self.dialogs.push((id, label.to_owned(), reply));
+        let tab = label.to_owned();
+        self.dialogs.push(Held { id, tab, leave, reply });
         Ok(Waits { id, offer_stop })
+    }
+
+    /// The tab of dialog `id`, when it is a page asking before it is left.
+    pub fn leave_tab(&self, id: u64) -> Option<String> {
+        self.dialogs
+            .iter()
+            .find(|held| held.id == id && held.leave)
+            .map(|held| held.tab.clone())
     }
 
     /// Stops dialogs from the page dialog `id` came from, and takes the
@@ -84,22 +115,22 @@ impl<R> Waiting<R> {
         let Some(label) = self
             .dialogs
             .iter()
-            .find(|(each, _, _)| *each == id)
-            .map(|(_, tab, _)| tab.clone())
+            .find(|held| held.id == id)
+            .map(|held| held.tab.clone())
         else {
             return Vec::new();
         };
         self.pages.entry(label.clone()).or_default().stopped = true;
         let (gone, kept) = std::mem::take(&mut self.dialogs)
             .into_iter()
-            .partition(|(each, tab, _)| *tab == label && *each != id);
+            .partition(|held| held.tab == label && held.id != id);
         self.dialogs = kept;
-        gone.into_iter().map(|(id, _, reply)| (id, reply)).collect()
+        gone.into_iter().map(|held| (held.id, held.reply)).collect()
     }
 
     pub fn take(&mut self, id: u64) -> Option<R> {
-        let at = self.dialogs.iter().position(|(each, _, _)| *each == id)?;
-        Some(self.dialogs.remove(at).2)
+        let at = self.dialogs.iter().position(|held| held.id == id)?;
+        Some(self.dialogs.remove(at).reply)
     }
 
     /// Takes a tab's dialogs and forgets its page.
@@ -107,9 +138,9 @@ impl<R> Waiting<R> {
         self.pages.remove(label);
         let (gone, kept) = std::mem::take(&mut self.dialogs)
             .into_iter()
-            .partition(|(_, tab, _)| tab == label);
+            .partition(|held| held.tab == label);
         self.dialogs = kept;
-        gone.into_iter().map(|(id, _, reply)| (id, reply)).collect()
+        gone.into_iter().map(|held| (held.id, held.reply)).collect()
     }
 }
 
@@ -198,7 +229,7 @@ pub fn install(app: AppHandle) {
         // SAFETY: wry calls the hook on the main thread with a live WKWebView.
         let Some(label) = (unsafe { crate::platform::native_webview::label(dialog.webview) })
         else {
-            return reply.cancel();
+            return drop(reply);
         };
         // SAFETY: as above. Only a committed document runs script.
         let page = unsafe { crate::platform::native_webview::committed_url(dialog.webview) };
@@ -206,8 +237,8 @@ pub fn install(app: AppHandle) {
     }));
 }
 
-/// On the main thread: raises the card for `dialog`, or cancels it where
-/// this webview may not show one.
+/// On the main thread: raises the card for `dialog`, or gives the engine's
+/// default where this webview may not show one.
 #[cfg(target_os = "macos")]
 fn offer(app: &AppHandle, label: String, page: Option<&str>, dialog: wry::PageDialog, reply: Reply) {
     use tauri::Manager;
@@ -220,12 +251,19 @@ fn offer(app: &AppHandle, label: String, page: Option<&str>, dialog: wry::PageDi
         .map(|webview| webview.window().label().to_string())
         .filter(|window| prompts_for(&label) && shows_cards(window));
     let Some(window) = window else {
-        return reply.cancel();
+        return drop(reply);
     };
-    let added = WAITING.with_borrow_mut(|waiting| waiting.add(&label, reply));
+    let leave = dialog.kind == wry::PageDialogKind::Leave;
+    let added = WAITING.with_borrow_mut(|waiting| {
+        if leave {
+            waiting.add_leave(&label, reply)
+        } else {
+            waiting.add(&label, reply)
+        }
+    });
     let Waits { id: request_id, offer_stop } = match added {
         Ok(waits) => waits,
-        Err(reply) => return reply.cancel(),
+        Err(reply) => return drop(reply),
     };
     let (host, embedded) = asker(page, &dialog.host, dialog.main_frame);
     let request = PageDialogRequest {
@@ -236,8 +274,13 @@ fn offer(app: &AppHandle, label: String, page: Option<&str>, dialog: wry::PageDi
             wry::PageDialogKind::Alert => "alert",
             wry::PageDialogKind::Confirm => "confirm",
             wry::PageDialogKind::Prompt => "prompt",
+            wry::PageDialogKind::Leave => "leave",
         },
-        message: clipped(&dialog.message, MAX_MESSAGE),
+        message: if leave {
+            String::new()
+        } else {
+            clipped(&dialog.message, MAX_MESSAGE)
+        },
         default_text: dialog.default_text.map(kept_default),
         host,
         embedded,
@@ -245,9 +288,7 @@ fn offer(app: &AppHandle, label: String, page: Option<&str>, dialog: wry::PageDi
     };
     if let Err(err) = app.emit(REQUEST_EVENT, request) {
         log::warn!("page dialog {request_id} not shown: {err}");
-        if let Some(reply) = WAITING.with_borrow_mut(|waiting| waiting.take(request_id)) {
-            reply.cancel();
-        }
+        drop(WAITING.with_borrow_mut(|waiting| waiting.take(request_id)));
         dismiss(app, request_id);
     }
 }
@@ -278,11 +319,55 @@ pub fn cancel_all() {
 pub fn forget(app: &AppHandle, label: &str) {
     #[cfg(target_os = "macos")]
     for (request_id, reply) in WAITING.with_borrow_mut(|waiting| waiting.take_label(label)) {
-        reply.cancel();
+        drop(reply);
         dismiss(app, request_id);
     }
     #[cfg(not(target_os = "macos"))]
     let _ = (app, label);
+}
+
+#[cfg(target_os = "macos")]
+fn kept_page(app: &AppHandle, label: &str) {
+    use tauri::Manager;
+
+    use crate::platform::native_webview;
+
+    let (Some(webview), Some(id)) = (
+        app.webviews().get(label).cloned(),
+        crate::tabs::busy::tab_of_label(label),
+    ) else {
+        return;
+    };
+    let app = app.clone();
+    let read = webview.with_webview(move |webview| {
+        // SAFETY: `with_webview` runs on the main thread with the live WKWebView.
+        let (url, title) = unsafe {
+            (
+                native_webview::committed_url(webview.inner()),
+                native_webview::title(webview.inner()),
+            )
+        };
+        let Some(url) = url else {
+            return;
+        };
+        tauri::async_runtime::spawn(async move {
+            let state = app.state::<crate::state::AppState>();
+            let set_back = crate::commands::mutate_unit(&app, &state, |s| {
+                let s = s.with_tab_url_synced(id, &url)?;
+                match title {
+                    Some(title) => s.with_tab_title(id, title),
+                    None => Ok(s),
+                }
+            })
+            .await;
+            if let Err(err) = set_back {
+                log::warn!("tab not set back after staying on its page: {err}");
+            }
+        });
+    });
+    if let Err(err) = read {
+        log::warn!("tab not set back after staying on its page: {err}");
+    }
 }
 
 #[tauri::command]
@@ -298,20 +383,24 @@ pub async fn page_dialog_respond(
     {
         let main = app.clone();
         let reply = move || {
-            let (reply, others) = WAITING.with_borrow_mut(|waiting| {
+            let (reply, others, stayed) = WAITING.with_borrow_mut(|waiting| {
+                let stayed = (!accepted).then(|| waiting.leave_tab(request_id)).flatten();
                 let others = if stop_page {
                     waiting.stop_page_of(request_id)
                 } else {
                     Vec::new()
                 };
-                (waiting.take(request_id), others)
+                (waiting.take(request_id), others, stayed)
             });
             if let Some(reply) = reply {
                 settle(reply, accepted, text.as_deref());
             }
             for (id, other) in others {
-                other.cancel();
+                drop(other);
                 dismiss(&main, id);
+            }
+            if let Some(label) = stayed {
+                kept_page(&main, &label);
             }
         };
         app.run_on_main_thread(reply)
@@ -422,6 +511,38 @@ mod tests {
         waiting.take(id);
         assert!(waiting.stop_page_of(id).is_empty());
         assert!(waiting.add("tab-a", ()).is_ok());
+    }
+
+    #[test]
+    fn a_page_asking_to_leave_is_not_counted_or_offered_the_stop() {
+        let mut waiting = Waiting::default();
+        let first = waiting.add("tab-a", ()).ok().unwrap().id;
+        waiting.take(first);
+        assert!(!waiting.add_leave("tab-a", ()).ok().unwrap().offer_stop);
+        assert!(waiting.add("tab-a", ()).ok().unwrap().offer_stop);
+        let mut fresh = Waiting::default();
+        fresh.add_leave("tab-a", ()).ok().unwrap();
+        assert!(!fresh.add("tab-a", ()).ok().unwrap().offer_stop);
+    }
+
+    #[test]
+    fn a_stopped_page_is_left_without_asking() {
+        let mut waiting = Waiting::default();
+        waiting.add("tab-a", ()).ok().unwrap();
+        let second = waiting.add("tab-a", ()).ok().unwrap().id;
+        waiting.stop_page_of(second);
+        assert!(waiting.add_leave("tab-a", ()).is_err());
+    }
+
+    #[test]
+    fn staying_on_a_page_names_its_tab_to_set_back() {
+        let mut waiting = Waiting::default();
+        let alert = waiting.add("tab-a", ()).ok().unwrap().id;
+        let leave = waiting.add_leave("tab-b", ()).ok().unwrap().id;
+        assert_eq!(waiting.leave_tab(alert), None);
+        assert_eq!(waiting.leave_tab(leave).as_deref(), Some("tab-b"));
+        waiting.take(leave);
+        assert_eq!(waiting.leave_tab(leave), None);
     }
 
     #[test]

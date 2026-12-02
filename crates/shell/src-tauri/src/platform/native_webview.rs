@@ -5,6 +5,9 @@ use objc2_06::runtime::AnyObject;
 use objc2_06::{msg_send, sel};
 use objc2_foundation::{NSString, NSURL};
 
+/// In UTF-16 units.
+const TITLE_UNITS: usize = 4096;
+
 /// The label Wis stamps on each tab's webview as its
 /// `accessibilityIdentifier`: `tab-<uuid>`.
 ///
@@ -48,6 +51,20 @@ pub unsafe fn committed_url(webview: *const std::ffi::c_void) -> Option<String> 
         .map(|s| s.to_string())
 }
 
+/// The page's title, or `None` when it has none. Read with `wry::page_text`,
+/// as a page can put a lone surrogate in it.
+///
+/// # Safety
+///
+/// Main thread only; `webview` is null or a live `WKWebView`.
+pub unsafe fn title(webview: *const std::ffi::c_void) -> Option<String> {
+    let webview = webview.cast::<AnyObject>().as_ref()?;
+    let title: Option<Retained<NSString>> = msg_send![webview, title];
+    title
+        .map(|title| wry::page_text(&title, TITLE_UNITS))
+        .filter(|title| !title.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use objc2_06::runtime::{AnyObject, Bool};
@@ -64,5 +81,6 @@ mod tests {
             .verify_sel::<(), *mut AnyObject>(sel!(_committedURL))
             .unwrap();
         webview.verify_sel::<(), Bool>(sel!(isLoading)).unwrap();
+        webview.verify_sel::<(), *mut AnyObject>(sel!(title)).unwrap();
     }
 }
