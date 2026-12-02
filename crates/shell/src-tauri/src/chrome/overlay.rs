@@ -485,6 +485,45 @@ pub async fn hide_overlay(window: tauri::Window, name: String) -> WisResult<()> 
     })
 }
 
+/// Where the cursor is in the calling window, from its top-left in points (the
+/// chrome's CSS pixels). Read from the window. `None` off macOS; an error when
+/// the window cannot be read.
+///
+/// Sync, so Tauri runs it on the main thread, as AppKit requires.
+#[tauri::command]
+pub fn cursor_in_window(window: tauri::Window) -> WisResult<Option<(f64, f64)>> {
+    #[cfg(target_os = "macos")]
+    {
+        let unreadable = |what: &str| WisError::InvalidInput {
+            message: format!("cursor_in_window: {what}"),
+        };
+        objc2_06::MainThreadMarker::new().ok_or_else(|| unreadable("not on the main thread"))?;
+        let ptr = window
+            .ns_window()
+            .map_err(|err| unreadable(&err.to_string()))?
+            .cast::<objc2_app_kit::NSWindow>();
+        // SAFETY: on the main thread (checked above), and tao's window map
+        // holds the NSWindow while the window is open.
+        let ns_window = unsafe { ptr.as_ref() }.ok_or_else(|| unreadable("no window"))?;
+        let content = ns_window
+            .contentView()
+            .ok_or_else(|| unreadable("no content view"))?;
+        let at = content.convertPoint_fromView(ns_window.mouseLocationOutsideOfEventStream(), None);
+        let y = if content.isFlipped() {
+            at.y
+        } else {
+            content.bounds().size.height - at.y
+        };
+        Ok(Some((at.x, y)))
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+        Ok(None)
+    }
+}
+
 /// Hand focus back to the webview the overlay took it from. Queued on the
 /// main thread ahead of the hide that follows, so it runs first.
 #[cfg(target_os = "macos")]

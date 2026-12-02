@@ -14,6 +14,7 @@ import { useEffect, useRef } from 'react'
 
 import { commands } from '@/bindings/commands'
 import type { LayoutMode, Tab, TabId } from '@/bindings/types'
+import { cursorOnRow } from '@/features/tabs/lib/hoverCursor'
 import { useBrowserState } from '@/hooks/useBrowserState'
 import { emitInWindow } from '@/lib/windowEvents'
 
@@ -22,6 +23,8 @@ export const TABPREVIEW_HIDE_EVENT = 'wis-tabpreview-hide'
 
 /** Hover dwell before the card appears. */
 const HOVER_DELAY_MS = 1100
+/** How often an open card checks the cursor is still on its tab. */
+const WATCH_MS = 150
 const CARD_W = 296
 const CARD_H = 246
 const GAP = 8
@@ -79,6 +82,8 @@ export function useTabHoverPreview(): void {
   }, [activeTabId, activeLoading])
 
   const timerRef = useRef<number | undefined>(undefined)
+  const watchRef = useRef<number | undefined>(undefined)
+  const watchGenRef = useRef(0)
   const hoveredRef = useRef<TabId | null>(null)
   const openRef = useRef(false)
   const ensuredRef = useRef(false)
@@ -92,15 +97,40 @@ export function useTabHoverPreview(): void {
     }
     const hide = () => {
       cancelTimer()
+      window.clearTimeout(watchRef.current)
       hoveredRef.current = null
       if (!openRef.current) return
       openRef.current = false
       void emitInWindow(TABPREVIEW_HIDE_EVENT)
       void commands.hideOverlay('tabpreview').catch(() => undefined)
     }
-    const show = async (id: TabId, anchor: DOMRect) => {
+    const watch = (id: TabId, host: Element) => {
+      window.clearTimeout(watchRef.current)
+      const gen = ++watchGenRef.current
+      const live = () => openRef.current && hoveredRef.current === id && watchGenRef.current === gen
+      watchRef.current = window.setTimeout(() => {
+        void commands.cursorInWindow().then(
+          (at) => {
+            if (!at || !live()) return
+            if (host.isConnected && cursorOnRow(host.getBoundingClientRect(), at)) watch(id, host)
+            else hide()
+          },
+          () => {
+            if (live()) watch(id, host)
+          },
+        )
+      }, WATCH_MS)
+    }
+    const show = async (id: TabId, host: Element) => {
       const tab = tabsRef.current.find((t) => t.id === id)
       if (!tab) return
+      const anchor = host.getBoundingClientRect()
+      const at = await commands.cursorInWindow().catch(() => null)
+      if (hoveredRef.current !== id) return
+      if (!cursorOnRow(anchor, at)) {
+        hoveredRef.current = null
+        return
+      }
       const { x, y } = cardRect(anchor, layoutRef.current)
       if (!ensuredRef.current) {
         try {
@@ -117,6 +147,7 @@ export function useTabHoverPreview(): void {
       }
       openRef.current = true
       void emitInWindow(TABPREVIEW_SHOW_EVENT, { tabId: id, title: tab.title, url: tab.url })
+      watch(id, host)
     }
 
     const onOver = (e: PointerEvent) => {
@@ -132,7 +163,7 @@ export function useTabHoverPreview(): void {
       if (!host) return
       timerRef.current = window.setTimeout(() => {
         timerRef.current = undefined
-        void show(id, host.getBoundingClientRect())
+        void show(id, host)
       }, HOVER_DELAY_MS)
     }
     const onOut = (e: PointerEvent) => {

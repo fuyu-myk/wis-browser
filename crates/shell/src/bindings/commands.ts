@@ -1691,6 +1691,11 @@ export const commands = {
     return invoke('hide_overlay', { name })
   },
 
+  /** The cursor in this window from its top-left, in CSS px; null off macOS, rejects when unreadable. */
+  async cursorInWindow(): Promise<[number, number] | null> {
+    return invoke('cursor_in_window')
+  },
+
   /** Raise an already-visible overlay above its siblings (summon-over-peek). */
   async promoteOverlay(name: string): Promise<void> {
     return invoke('promote_overlay', { name })

@@ -749,6 +749,7 @@ pub fn run() {
             chrome::overlay::set_overlay_position,
             chrome::overlay::size_overlay,
             chrome::overlay::hide_overlay,
+            chrome::overlay::cursor_in_window,
             chrome::overlay::promote_overlay,
             data::favicons::get_favicon_data_url,
             data::favicons::favicon_origin_hash,
