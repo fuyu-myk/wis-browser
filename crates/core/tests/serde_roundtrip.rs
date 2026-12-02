@@ -247,6 +247,7 @@ fn settings_patch_round_trips_when_all_fields_set() {
             local_data: true,
             tab_actions: true,
             canvas_model: Some("qwen3:8b".into()),
+            unknown: serde_json::Map::new(),
         }),
     };
     let after: UserSettingsPatch = roundtrip(&patch);
@@ -557,4 +558,166 @@ fn tab_without_folder_id_field_deserialises_as_loose() {
     }"#;
     let tab: wis_core::Tab = serde_json::from_str(json).expect("deserialise legacy tab");
     assert_eq!(tab.folder_id, None);
+}
+
+/// Every setting name saved so far. A setting is never renamed or removed: an
+/// older build reads a missing name as its default, which for a privacy
+/// setting is often the less private choice. A new one is added here.
+const SETTING_NAMES: &[&str] = &[
+    "accent",
+    "active_theme",
+    "address_autofill",
+    "ai",
+    "always_private",
+    "app_launch_permissions",
+    "autoplay_policy",
+    "autoplay_site_overrides",
+    "block_annoyances",
+    "block_cookie_notices",
+    "builtin_search_keywords",
+    "canvas_theme",
+    "card_autofill",
+    "compact",
+    "custom_accent_palette",
+    "custom_search_engines",
+    "custom_themes",
+    "default_privacy_mode",
+    "default_zoom_percent",
+    "design",
+    "doh_resolver",
+    "download_ask_where",
+    "download_last_dir",
+    "extension_store_search",
+    "extensions",
+    "extra_protection",
+    "filter_list_auto_update",
+    "filter_subscriptions",
+    "focus_mode",
+    "fraud_warning_enabled",
+    "glass_enabled",
+    "global_privacy_control",
+    "homepage",
+    "keybindings",
+    "launchpad_pet",
+    "layout",
+    "link_routes",
+    "media_extensions_enabled",
+    "media_permissions",
+    "motion",
+    "new_tab_target",
+    "password_offer",
+    "persist_sessions",
+    "search_engine",
+    "shortcuts",
+    "sidebar_collapsible",
+    "sidebar_widgets",
+    "site_protection_overrides",
+    "tab_archive_after",
+    "tab_sleep_enabled",
+    "tab_sleep_minutes",
+    "theme",
+    "top_tabs_max_expanded_folders",
+    "top_tabs_rail_side",
+    "ua_site_overrides",
+    "url_bar_focus_glow",
+    "usage_idle_timeout_secs",
+    "usage_tracking",
+    "user_agent_profile",
+    "user_cosmetic_rules",
+    "userscripts",
+    "video_popout_enabled",
+    "week_start",
+    "widget_keep_loaded",
+    "widget_memory_cap_enabled",
+    "widget_memory_cap_mb",
+    "widget_panel_limit",
+    "widget_panel_limit_enabled",
+    "widget_sleep_minutes",
+    "zoom_site_overrides",
+];
+
+/// The same for the AI group, whose unknown fields are kept too.
+const AI_SETTING_NAMES: &[&str] = &[
+    "provider",
+    "model",
+    "base_url",
+    "show_reasoning",
+    "web_access",
+    "local_data",
+    "tab_actions",
+    "canvas_model",
+];
+
+fn names(value: &serde_json::Value) -> std::collections::BTreeSet<&str> {
+    value
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect()
+}
+
+#[test]
+fn no_setting_is_renamed_or_removed() {
+    let saved = serde_json::to_value(UserSettings::default()).unwrap();
+    assert_eq!(
+        names(&saved),
+        SETTING_NAMES.iter().copied().collect(),
+        "a setting was renamed or removed, or a new one is missing from SETTING_NAMES"
+    );
+    assert_eq!(
+        names(&saved["ai"]),
+        AI_SETTING_NAMES.iter().copied().collect(),
+        "an AI setting was renamed or removed, or a new one is missing from AI_SETTING_NAMES"
+    );
+}
+
+#[test]
+fn settings_a_newer_build_added_survive_a_round_trip_and_known_ones_never_count() {
+    let saved = serde_json::to_value(UserSettings::default()).unwrap();
+    let read: UserSettings = serde_json::from_value(saved.clone()).unwrap();
+    assert!(read.unknown.is_empty() && read.ai.unknown.is_empty());
+
+    let mut newer = saved;
+    newer["comet"] = serde_json::json!({"tail": 2});
+    newer["ai"]["comet"] = serde_json::json!(3);
+    let read: UserSettings = serde_json::from_value(newer).unwrap();
+    assert_eq!(
+        read.unknown,
+        serde_json::Map::from_iter([("comet".into(), serde_json::json!({"tail": 2}))])
+    );
+    assert_eq!(
+        read.ai.unknown,
+        serde_json::Map::from_iter([("comet".into(), serde_json::json!(3))])
+    );
+    let again = serde_json::to_value(&read).unwrap();
+    assert_eq!(again["comet"], serde_json::json!({"tail": 2}));
+    assert_eq!(again["ai"]["comet"], serde_json::json!(3));
+    let read_again: UserSettings = serde_json::from_value(again).unwrap();
+    assert_eq!(read_again, read);
+}
+
+#[test]
+fn a_change_made_here_keeps_settings_a_newer_build_added_and_never_sets_them() {
+    let mut settings = UserSettings::default();
+    settings
+        .unknown
+        .insert("comet".into(), serde_json::json!(1));
+    settings
+        .ai
+        .unknown
+        .insert("comet".into(), serde_json::json!(1));
+    let mut ai = settings.ai.clone();
+    ai.unknown.insert("comet".into(), serde_json::json!(2));
+    ai.web_access = true;
+    let patch: UserSettingsPatch = serde_json::from_value(serde_json::json!({
+        "compact": true,
+        "comet": 3,
+        "ai": serde_json::to_value(&ai).unwrap(),
+    }))
+    .unwrap();
+    let changed = settings.with_patch(patch);
+    assert!(changed.compact && changed.ai.web_access);
+    assert_eq!(changed.unknown, settings.unknown);
+    assert_eq!(changed.ai.unknown, settings.ai.unknown);
 }

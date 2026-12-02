@@ -451,6 +451,38 @@ mod tests {
     }
 
     #[test]
+    fn a_setting_this_build_does_not_know_outlives_a_save_here() {
+        for layout in ["top_tabs", "spiral"] {
+            let mut conn = saved_db();
+            let mut value = serde_json::to_value(UserSettings::default()).unwrap();
+            value["layout"] = layout.into();
+            value["comet"] = 1.into();
+            value["ai"]["comet"] = 2.into();
+            conn.execute("UPDATE settings SET value = ?1", params![value.to_string()])
+                .unwrap();
+            let state = super::super::repo::load(&conn)
+                .unwrap()
+                .expect("a saved state");
+            let tx = conn.transaction().unwrap();
+            super::super::repo::save(&tx, &state).unwrap();
+            tx.commit().unwrap();
+            let again = super::super::repo::load(&conn)
+                .unwrap()
+                .expect("a saved state");
+            assert_eq!(
+                again.settings.ai.unknown.get("comet"),
+                Some(&2.into()),
+                "{layout}"
+            );
+            assert_eq!(
+                again.settings.unknown.get("comet"),
+                Some(&1.into()),
+                "{layout}"
+            );
+        }
+    }
+
+    #[test]
     fn an_unknown_accent_or_split_layout_falls_back_and_the_tabs_stay() {
         let before = BrowserState::new_with_defaults().tabs.len();
         let state = reloaded(

@@ -292,6 +292,11 @@ pub struct UserSettings {
     /// is set.
     #[serde(default)]
     pub ai: AiSettings,
+    /// Settings a newer build saved that this one does not know, kept so a
+    /// save here does not drop them for the build that does. Only these and
+    /// [`AiSettings::unknown`] are kept.
+    #[serde(flatten)]
+    pub unknown: serde_json::Map<String, serde_json::Value>,
 }
 
 /// BYOK AI provider configuration. Holds only non-secret fields: the provider
@@ -326,6 +331,10 @@ pub struct AiSettings {
     /// The model canvas agents use; `None` follows `model`.
     #[serde(default)]
     pub canvas_model: Option<String>,
+    /// Fields a newer build added here that this one does not know (see
+    /// [`UserSettings::unknown`]).
+    #[serde(flatten)]
+    pub unknown: serde_json::Map<String, serde_json::Value>,
 }
 
 impl AiSettings {
@@ -339,6 +348,7 @@ impl AiSettings {
             } else {
                 None
             },
+            unknown: self.unknown.clone(),
             ..next
         }
     }
@@ -355,6 +365,7 @@ impl Default for AiSettings {
             local_data: false,
             tab_actions: false,
             canvas_model: None,
+            unknown: serde_json::Map::new(),
         }
     }
 }
@@ -558,6 +569,7 @@ impl Default for UserSettings {
             motion: MotionLevel::Full,
             design: ChromeDesign::default(),
             ai: AiSettings::default(),
+            unknown: serde_json::Map::new(),
         }
     }
 }
@@ -891,6 +903,7 @@ impl UserSettings {
                     merged
                 }
             },
+            unknown: self.unknown.clone(),
         }
     }
 }

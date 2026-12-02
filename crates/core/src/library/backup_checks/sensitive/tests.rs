@@ -707,3 +707,25 @@ fn global_from_the_settings_waits_wherever_it_differs() {
         })
     );
 }
+
+#[test]
+fn settings_this_build_does_not_know_never_come_in_from_a_backup() {
+    let mut imported = mine();
+    imported
+        .unknown
+        .insert("comet".into(), serde_json::json!(1));
+    imported
+        .ai
+        .unknown
+        .insert("comet".into(), serde_json::json!(1));
+    let mut current = mine();
+    current.unknown.insert("tail".into(), serde_json::json!(2));
+    current
+        .ai
+        .unknown
+        .insert("tail".into(), serde_json::json!(2));
+    let (safe, _, changes) = hold_settings(&current, imported);
+    assert_eq!(safe.unknown, current.unknown);
+    assert_eq!(safe.ai.unknown, current.ai.unknown);
+    assert!(changes.is_empty());
+}

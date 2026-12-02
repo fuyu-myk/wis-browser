@@ -60,6 +60,8 @@ pub fn hold_settings(
     mut imported: UserSettings,
 ) -> (UserSettings, UserSettingsPatch, Vec<String>) {
     imported.download_last_dir = current.download_last_dir.clone();
+    imported.unknown = current.unknown.clone();
+    imported.ai.unknown = current.ai.unknown.clone();
     let mut holding = Holding::default();
     hold_protection(current, &mut imported, &mut holding);
     hold_engines(current, &mut imported, &mut holding);
