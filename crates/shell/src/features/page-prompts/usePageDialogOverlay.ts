@@ -6,10 +6,14 @@
  */
 
 import { useEffect, useRef, type RefObject } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 
 import { commands } from '@/bindings/commands'
+import type { TabId } from '@/bindings/types'
+import { holdTabClose } from '@/features/tabs/lib/tabClose'
+import { BROWSER_STATE_KEY, useBrowserState } from '@/hooks/useBrowserState'
 import { useOverlay } from '@/hooks/useOverlay'
 import { watchLayout } from '@/lib/layoutWatch'
 
@@ -40,6 +44,7 @@ export interface PageDialogRequest {
   /** A frame from another site asked, not the page. */
   embedded: boolean
   offerStop: boolean
+  closing: boolean
 }
 
 /** A card's signal to the chrome, scoped to its window. */
@@ -56,6 +61,10 @@ export function usePageDialogOverlay(hostRef: RefObject<HTMLElement>, paneKey: s
   const shownRef = useRef<number | null>(null)
   const heightsRef = useRef(new Map<number, number>())
   const reconsiderRef = useRef<() => void>(() => undefined)
+  const { data: state } = useBrowserState()
+  const stateRef = useRef(state)
+  stateRef.current = state
+  const qc = useQueryClient()
 
   useEffect(() => {
     let cancelled = false
@@ -64,18 +73,40 @@ export function usePageDialogOverlay(hostRef: RefObject<HTMLElement>, paneKey: s
     const own = getCurrentWindow().label
     const heights = heightsRef.current
 
-    const rectFor = (req: PageDialogRequest) => {
+    const paneOf = (req: PageDialogRequest) => {
       const id = req.tab.startsWith(TAB_PREFIX) ? req.tab.slice(TAB_PREFIX.length) : null
-      const pane = id
+      return id
         ? hostRef.current?.querySelector<HTMLElement>(`[data-pane-webview][data-pane-leaf="${CSS.escape(id)}"]`)
         : null
-      if (!pane) return null
-      const r = pane.getBoundingClientRect()
+    }
+
+    const rectIn = (area: HTMLElement, req: PageDialogRequest) => {
+      const r = area.getBoundingClientRect()
       const width = Math.min(CARD_W, r.width - 2 * MARGIN)
       const height = Math.min(heights.get(req.requestId) ?? START_H, r.height - 2 * MARGIN)
       if (width < 160 || height < 60) return null
       return { x: r.x + (r.width - width) / 2, y: r.y + MARGIN, width, height }
     }
+
+    const rectFor = (req: PageDialogRequest) => {
+      const pane = paneOf(req)
+      const inPane = pane ? rectIn(pane, req) : null
+      if (inPane || !req.closing || !hostRef.current) return inPane
+      return rectIn(hostRef.current, req)
+    }
+
+    const bringForward = async (id: TabId) => {
+      const current = stateRef.current
+      const tab = current?.tabs.find((t) => t.id === id)
+      if (tab && tab.workspace_id !== current?.active_workspace_id) {
+        await commands.setActiveWorkspace(tab.workspace_id).catch(() => undefined)
+      }
+      await commands.setActiveTab(id).catch(() => undefined)
+      void qc.invalidateQueries({ queryKey: BROWSER_STATE_KEY })
+    }
+
+    const unanswered = (req: PageDialogRequest) =>
+      commands.pageDialogRespond(req.requestId, req.kind === 'leave', null, false).catch(() => undefined)
 
     const forget = (requestId: number) => {
       queueRef.current = queueRef.current.filter((r) => r.requestId !== requestId)
@@ -103,7 +134,7 @@ export function usePageDialogOverlay(hostRef: RefObject<HTMLElement>, paneKey: s
         await overlay.show(rect)
       } catch {
         if (shownRef.current !== next.requestId) return
-        void commands.pageDialogRespond(next.requestId, false, null, false).catch(() => undefined)
+        void unanswered(next)
         forget(next.requestId)
         shownRef.current = null
         void reconsider()
@@ -131,6 +162,11 @@ export function usePageDialogOverlay(hostRef: RefObject<HTMLElement>, paneKey: s
       if (e.payload.window !== own) return
       if (!queueRef.current.some((r) => r.requestId === e.payload.requestId)) {
         queueRef.current.push(e.payload)
+      }
+      if (e.payload.closing && e.payload.tab.startsWith(TAB_PREFIX)) {
+        const id = e.payload.tab.slice(TAB_PREFIX.length) as TabId
+        holdTabClose(id)
+        if (!paneOf(e.payload)) void bringForward(id)
       }
       void reconsider()
     }).then(keep)
@@ -161,14 +197,14 @@ export function usePageDialogOverlay(hostRef: RefObject<HTMLElement>, paneKey: s
       unlistens.forEach((fn) => fn())
       stopWatching()
       for (const req of queueRef.current) {
-        void commands.pageDialogRespond(req.requestId, false, null, false).catch(() => undefined)
+        void unanswered(req)
       }
       queueRef.current = []
       heights.clear()
       if (shownRef.current !== null) void overlay.hide().catch(() => undefined)
       shownRef.current = null
     }
-  }, [overlay, hostRef])
+  }, [overlay, hostRef, qc])
 
   useEffect(() => {
     reconsiderRef.current()

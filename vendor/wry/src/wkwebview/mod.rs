@@ -385,6 +385,21 @@ pub(crate) fn page_dialog_hook() -> Option<&'static PageDialogHook> {
   PAGE_DIALOG_HOOK.get()
 }
 
+type WebViewClosedHook = Box<dyn Fn(*mut std::ffi::c_void) + Send + Sync>;
+static WEB_VIEW_CLOSED_HOOK: std::sync::OnceLock<WebViewClosedHook> = std::sync::OnceLock::new();
+
+/// WIS patch: register the process-wide hook for WebKit's `webViewDidClose:`
+/// (a page agreed to close after `_tryClose`, or called `window.close()`),
+/// called on the main thread with the `WKWebView`. The first registration
+/// wins; later calls are ignored.
+pub fn set_web_view_closed_hook(hook: WebViewClosedHook) {
+  let _ = WEB_VIEW_CLOSED_HOOK.set(hook);
+}
+
+pub(crate) fn web_view_closed_hook() -> Option<&'static WebViewClosedHook> {
+  WEB_VIEW_CLOSED_HOOK.get()
+}
+
 // WIS patch: embedder hook consulted on every main-frame navigation policy
 // decision with the target URL and the navigation's `WKWebpagePreferences`
 // (as a raw object pointer), so per-site page preferences such as the

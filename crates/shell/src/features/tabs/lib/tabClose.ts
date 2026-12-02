@@ -27,6 +27,37 @@ export function closeTabAnimated(id: TabId): void {
   void commands.closeTab(id, returnTo, recentTabs()).catch(() => undefined)
 }
 
+export const TAB_CLOSE_HELD_EVENT = 'wis-tab-close-held'
+
+export function holdTabClose(id: TabId): void {
+  window.dispatchEvent(new CustomEvent(TAB_CLOSE_HELD_EVENT, { detail: id }))
+}
+
+/**
+ * Subscribe to held closes: this webview's `holdTabClose`, and the backend's
+ * event for a close the page kept. Returns a cleanup function; the callback
+ * must be idempotent.
+ */
+export function onTabCloseHeld(cb: (id: TabId) => void): () => void {
+  const onDom = (e: Event) => {
+    const id = (e as CustomEvent<TabId>).detail
+    if (id) cb(id)
+  }
+  window.addEventListener(TAB_CLOSE_HELD_EVENT, onDom)
+
+  let unlisten: (() => void) | null = null
+  let cancelled = false
+  void listen<TabId>(TAB_CLOSE_HELD_EVENT, (e) => cb(e.payload)).then((fn) => {
+    if (cancelled) fn()
+    else unlisten = fn
+  })
+  return () => {
+    cancelled = true
+    window.removeEventListener(TAB_CLOSE_HELD_EVENT, onDom)
+    unlisten?.()
+  }
+}
+
 /**
  * Subscribe to closing-tab broadcasts; returns a cleanup function. Fires on the
  * synchronous DOM event (same webview) and the Tauri event (any webview); the

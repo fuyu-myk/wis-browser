@@ -766,6 +766,27 @@ offscreen probe).
 Removal checklist: once wry asks before a page is left, move the shell's
 leave card onto it and drop this method and `DialogHandler::Leave`.
 
+## Twenty-ninth patch: the embedder hears a page agree to close (macOS) (Wis-original)
+
+`-[WKWebView _tryClose]` returns YES when the page can close at once (no
+`beforeunload` or `unload` listener); otherwise it runs `beforeunload`, which
+asks through the twenty-eighth patch, and on leave (or a 50 ms timeout while
+no prompt is up) WebKit calls the UI delegate's `webViewDidClose:`, which
+upstream wry does not implement. A page's `window.close()` lands there too.
+
+- `src/wkwebview/class/wry_web_view_ui_delegate.rs`: `webViewDidClose:` calls
+  the hook with the `WKWebView`.
+- `src/wkwebview/mod.rs`, `src/lib.rs`: `wry::set_web_view_closed_hook`
+  (`OnceLock`, first registration wins).
+
+The shell (`system/page_close.rs`) acts only on closes it started, so a
+page's `window.close()` still does nothing. Checked with an offscreen probe:
+YES for a plain page; a prompt, then the callback on leave and nothing on
+stay.
+
+Removal checklist: once wry reports `webViewDidClose:`, move the shell onto it
+and drop this method and the hook.
+
 ## Edition 2024 (wry 0.57)
 
 wry builds as edition 2024, so the patches keep the unsafe operations of their

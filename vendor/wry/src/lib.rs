@@ -410,7 +410,8 @@ pub use wkwebview::{
   cancel_download_to, last_download_expected_bytes, on_download_ended, set_auth_challenge_hook,
   set_configuration_hook, set_content_rule_block_hook, set_main_frame_download_policy,
   set_main_frame_navigation_hook, set_page_first_menu_hook, set_server_trust_evaluator,
-  page_text, set_page_dialog_hook, set_webpage_preferences_hook, take_last_page_load_error,
+  page_text, set_page_dialog_hook, set_web_view_closed_hook, set_webpage_preferences_hook,
+  take_last_page_load_error,
   AuthChallenge, AuthReply, DialogReply, PageDialog, PageDialogKind, PrintMargin, PrintOptions,
   WryWebView,
 };

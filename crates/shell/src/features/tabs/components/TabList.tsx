@@ -11,7 +11,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { commands } from '@/bindings/commands'
 import { clearAfterClick } from '@/features/tabs/lib/dragFlag'
-import { closeTabAnimated, onTabClosing, TAB_EXIT_MS } from '@/features/tabs/lib/tabClose'
+import { closeTabAnimated, onTabCloseHeld, onTabClosing, TAB_EXIT_MS } from '@/features/tabs/lib/tabClose'
 import { closeReturnTarget, noteTabClosed, recentTabs } from '@/features/tabs/lib/tabMru'
 import type {
   TabFolder,
@@ -153,6 +153,18 @@ export function TabList({
         }, TAB_EXIT_MS + 400)
       }),
     [fold],
+  )
+  useEffect(
+    () =>
+      onTabCloseHeld((id) =>
+        setClosingIds((prev) => {
+          if (!prev.has(id)) return prev
+          const next = new Set(prev)
+          next.delete(id)
+          return next
+        }),
+      ),
+    [],
   )
   const tabAudio = useTabAudio()
   const setActive = useMutation({

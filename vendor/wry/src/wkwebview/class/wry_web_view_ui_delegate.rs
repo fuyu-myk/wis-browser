@@ -190,6 +190,16 @@ define_class!(
       page_dialog(webview, PageDialogKind::Prompt, prompt, default_text, frame, reply);
     }
 
+    /// WIS patch: WebKit asks to close the web view, for the embedder's hook.
+    /// See WIS-PATCH.md.
+    #[cfg(target_os = "macos")]
+    #[unsafe(method(webViewDidClose:))]
+    fn web_view_did_close(&self, webview: &WryWebView) {
+      if let Some(hook) = crate::wkwebview::web_view_closed_hook() {
+        hook(webview as *const WryWebView as *mut std::ffi::c_void);
+      }
+    }
+
     #[cfg(target_os = "macos")]
     #[unsafe(method(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:))]
     fn run_file_upload_panel(

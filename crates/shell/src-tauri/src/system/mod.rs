@@ -9,6 +9,7 @@ pub(crate) mod held_files;
 pub(crate) mod http_auth;
 pub(crate) mod idle;
 pub(crate) mod memory;
+pub(crate) mod page_close;
 pub(crate) mod page_dialogs;
 pub(crate) mod panels;
 pub(crate) mod proxy_idle;

@@ -20,7 +20,7 @@ import { commands } from '@/bindings/commands'
 import { isPeekOpen } from '@/features/page-tools/peekState'
 import { isWindowFocused } from '@/lib/windowFocus'
 import { nextAccent } from '@/lib/accents'
-import { closeTabAnimated } from '@/features/tabs/lib/tabClose'
+import { closeTabAnimated, onTabCloseHeld } from '@/features/tabs/lib/tabClose'
 import { noteActiveTab, previousTab, pruneTabMru } from '@/features/tabs/lib/tabMru'
 import { DOWNLOADS_OPEN_EVENT } from '@/features/downloads/downloads'
 import { BOOKMARK_PAGE_EVENT, BOOKMARKS_OPEN_EVENT } from '@/features/bookmarks/lib/bookmarkMenu'
@@ -76,6 +76,13 @@ export function useKeyActions(): void {
   useEffect(() => {
     noteActiveTab(activeTab?.id ?? null, activeWorkspace?.id ?? null)
   }, [activeTab?.id, activeWorkspace?.id])
+  useEffect(
+    () =>
+      onTabCloseHeld((id) => {
+        if (id === activeTab?.id) noteActiveTab(id, activeWorkspace?.id ?? null)
+      }),
+    [activeTab?.id, activeWorkspace?.id],
+  )
   useEffect(() => {
     if (!state) return
     const live = new Set(state.tabs.map((t) => t.id))

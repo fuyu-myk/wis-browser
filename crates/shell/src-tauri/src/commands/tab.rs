@@ -134,11 +134,17 @@ pub async fn set_pane_ratio(
     .await
 }
 
+/// A close the page kept: the strips show the tab again.
+const TAB_CLOSE_HELD_EVENT: &str = "wis-tab-close-held";
+
 /// Close a tab. `return_to` (the window's MRU previous tab) is activated in
 /// the same transition when this is a plain close of the active tab; a stale
 /// or cross-workspace target falls back to core's tab_order neighbor pick.
 /// Closing a pane in a split shows the most recent tab of `recent` not
 /// already in a pane in its place.
+///
+/// The page is asked first (macOS); when it keeps the tab, nothing closes and
+/// `wis-tab-close-held` tells the strips.
 #[tauri::command]
 pub async fn close_tab(
     app: AppHandle,
@@ -147,8 +153,40 @@ pub async fn close_tab(
     return_to: Option<TabId>,
     recent: Option<Vec<TabId>>,
 ) -> WisResult<()> {
+    close_tab_asking(app, state, id, return_to, recent)
+        .await
+        .map(|_| ())
+}
+
+/// [`close_tab`], with whether the tab closed. A background tab brought
+/// forward to ask goes back to the tab shown before.
+pub(crate) async fn close_tab_asking(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: TabId,
+    return_to: Option<TabId>,
+    recent: Option<Vec<TabId>>,
+) -> WisResult<bool> {
     /// Far past the window's own history.
     const RECENT_CAP: usize = 64;
+
+    let shown_before = {
+        let browser = state.browser.lock().await;
+        browser
+            .tab(id)
+            .ok()
+            .and_then(|tab| browser.workspace(tab.workspace_id).ok())
+            .and_then(|workspace| workspace.active_tab_id)
+    };
+    if !crate::system::page_close::may_close(&app, &format!("tab-{}", id.as_uuid())).await {
+        use tauri::Emitter;
+
+        if let Err(err) = app.emit(TAB_CLOSE_HELD_EVENT, id) {
+            log::warn!("kept tab {id} not shown again: {err}");
+        }
+        return Ok(false);
+    }
+    let return_to = return_to.or(shown_before.filter(|shown| *shown != id));
 
     let recent: Vec<TabId> = recent
         .unwrap_or_default()
@@ -244,7 +282,7 @@ pub async fn close_tab(
     .await;
     crate::vault::address_save::forget(&state, id).await;
     crate::vault::card_save::forget(&state, id).await;
-    closed
+    closed.map(|()| true)
 }
 
 /// How many closed tabs stay reopenable, archived ones included.

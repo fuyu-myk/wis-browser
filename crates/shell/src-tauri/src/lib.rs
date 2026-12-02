@@ -409,6 +409,8 @@ pub fn run() {
             system::http_auth::install(app.handle().clone());
             #[cfg(target_os = "macos")]
             system::page_dialogs::install(app.handle().clone());
+            #[cfg(target_os = "macos")]
+            system::page_close::install();
             #[cfg(target_os = "linux")]
             system::app_launch::install_popup_hook();
 
@@ -764,6 +766,7 @@ pub fn run() {
             if matches!(event, tauri::RunEvent::Exit) {
                 system::http_auth::cancel_all();
                 system::page_dialogs::cancel_all();
+                system::page_close::settle_all();
             }
 
             if let tauri::RunEvent::WindowEvent {

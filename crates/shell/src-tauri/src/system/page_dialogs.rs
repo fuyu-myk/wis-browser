@@ -101,6 +101,11 @@ impl<R> Waiting<R> {
         Ok(Waits { id, offer_stop })
     }
 
+    /// Whether tab `label` has a page asking before it is left.
+    pub fn has_leave(&self, label: &str) -> bool {
+        self.dialogs.iter().any(|held| held.leave && held.tab == label)
+    }
+
     /// The tab of dialog `id`, when it is a page asking before it is left.
     pub fn leave_tab(&self, id: u64) -> Option<String> {
         self.dialogs
@@ -200,6 +205,8 @@ struct PageDialogRequest {
     embedded: bool,
     /// The page's second dialog or later.
     offer_stop: bool,
+    /// A page asking to be left as its tab closes.
+    closing: bool,
 }
 
 #[cfg(target_os = "macos")]
@@ -265,6 +272,7 @@ fn offer(app: &AppHandle, label: String, page: Option<&str>, dialog: wry::PageDi
         Ok(waits) => waits,
         Err(reply) => return drop(reply),
     };
+    let closing = leave && super::page_close::asking(&label);
     let (host, embedded) = asker(page, &dialog.host, dialog.main_frame);
     let request = PageDialogRequest {
         request_id,
@@ -285,11 +293,24 @@ fn offer(app: &AppHandle, label: String, page: Option<&str>, dialog: wry::PageDi
         host,
         embedded,
         offer_stop,
+        closing,
     };
     if let Err(err) = app.emit(REQUEST_EVENT, request) {
         log::warn!("page dialog {request_id} not shown: {err}");
         drop(WAITING.with_borrow_mut(|waiting| waiting.take(request_id)));
         dismiss(app, request_id);
+    }
+}
+
+/// Whether tab `label` shows a page asking before it is left, on the main
+/// thread.
+pub(crate) fn leave_waiting(label: &str) -> bool {
+    #[cfg(target_os = "macos")]
+    return WAITING.with_borrow(|waiting| waiting.has_leave(label));
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = label;
+        false
     }
 }
 
@@ -333,7 +354,7 @@ fn kept_page(app: &AppHandle, label: &str) {
     use crate::platform::native_webview;
 
     let (Some(webview), Some(id)) = (
-        app.webviews().get(label).cloned(),
+        app.get_webview(label),
         crate::tabs::busy::tab_of_label(label),
     ) else {
         return;
@@ -400,7 +421,9 @@ pub async fn page_dialog_respond(
                 dismiss(&main, id);
             }
             if let Some(label) = stayed {
-                kept_page(&main, &label);
+                if !super::page_close::kept(&label) {
+                    kept_page(&main, &label);
+                }
             }
         };
         app.run_on_main_thread(reply)
@@ -535,6 +558,17 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_with_a_leave_card_up_is_known() {
+        let mut waiting = Waiting::default();
+        waiting.add("tab-a", ()).ok().unwrap();
+        let leave = waiting.add_leave("tab-b", ()).ok().unwrap().id;
+        assert!(!waiting.has_leave("tab-a"));
+        assert!(waiting.has_leave("tab-b"));
+        waiting.take(leave);
+        assert!(!waiting.has_leave("tab-b"));
+    }
+
+    #[test]
     fn staying_on_a_page_names_its_tab_to_set_back() {
         let mut waiting = Waiting::default();
         let alert = waiting.add("tab-a", ()).ok().unwrap().id;
@@ -630,13 +664,15 @@ mod tests {
             host: Some("example.com".into()),
             embedded: false,
             offer_stop: true,
+            closing: false,
         };
         assert_eq!(
             serde_json::to_value(request).unwrap(),
             serde_json::json!({
                 "requestId": 7, "window": "main", "tab": "tab-a", "kind": "prompt",
                 "message": "Name?", "defaultText": "Ada", "host": "example.com", "embedded": false,
-                "offerStop": true
+                "offerStop": true,
+                "closing": false
             })
         );
     }

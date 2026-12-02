@@ -231,10 +231,13 @@ pub async fn ai_close_tabs(
             .map(read_of)
             .collect()
     };
-    for read in &reads {
-        crate::commands::close_tab(app.clone(), state.clone(), read.id, None, None).await?;
+    let mut closed = Vec::with_capacity(reads.len());
+    for read in reads {
+        if crate::commands::close_tab_asking(app.clone(), state.clone(), read.id, None, None).await? {
+            closed.push(read);
+        }
     }
-    Ok(reads)
+    Ok(closed)
 }
 
 /// Put tabs in the workspace folder named `folder`, creating it when absent.

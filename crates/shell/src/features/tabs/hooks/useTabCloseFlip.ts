@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
 
 import { commands } from '@/bindings/commands'
 import type { TabId } from '@/bindings/types'
-import { onTabClosing, TAB_EXIT_MS } from '@/features/tabs/lib/tabClose'
+import { onTabCloseHeld, onTabClosing, TAB_EXIT_MS } from '@/features/tabs/lib/tabClose'
 import { closeReturnTarget, noteTabClosed, recentTabs } from '@/features/tabs/lib/tabMru'
 import { motionStill } from '@/lib/motion'
 
@@ -72,6 +72,19 @@ export function useTabCloseFlip(stripRef: RefObject<HTMLDivElement | null>): {
     [beginClose],
   )
   useEffect(() => onTabClosing(beginClose), [beginClose])
+  useEffect(
+    () =>
+      onTabCloseHeld((id) => {
+        handledRef.current.delete(id)
+        setClosingIds((prev) => {
+          if (!prev.has(id)) return prev
+          const next = new Set(prev)
+          next.delete(id)
+          return next
+        })
+      }),
+    [],
+  )
   useLayoutEffect(() => {
     const from = flipFromRef.current
     if (from.size === 0) return

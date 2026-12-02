@@ -65,6 +65,21 @@ pub unsafe fn title(webview: *const std::ffi::c_void) -> Option<String> {
         .filter(|title| !title.is_empty())
 }
 
+/// Asks the page to close (`_tryClose`): `true` when it may close now; `false`
+/// when WebKit asks the page first and answers through `webViewDidClose:`.
+///
+/// # Safety
+///
+/// Main thread only; `webview` is null or a live `WKWebView` that is not
+/// suspended (`_suspendPage:`), as `_tryClose` raises for one.
+pub unsafe fn try_close(webview: *const std::ffi::c_void) -> bool {
+    let Some(webview) = webview.cast::<AnyObject>().as_ref() else {
+        return true;
+    };
+    let responds: bool = msg_send![webview, respondsToSelector: sel!(_tryClose)];
+    !responds || msg_send![webview, _tryClose]
+}
+
 #[cfg(test)]
 mod tests {
     use objc2_06::runtime::{AnyObject, Bool};
@@ -82,5 +97,6 @@ mod tests {
             .unwrap();
         webview.verify_sel::<(), Bool>(sel!(isLoading)).unwrap();
         webview.verify_sel::<(), *mut AnyObject>(sel!(title)).unwrap();
+        webview.verify_sel::<(), Bool>(sel!(_tryClose)).unwrap();
     }
 }
