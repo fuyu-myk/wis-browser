@@ -5,10 +5,11 @@
  * The host renders it inside its own popover and owns dismissal.
  */
 
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 
 import { cx } from '@/lib/cx'
-import { EMOJI_CHOICES, GLYPH_NAMES, GlyphIcon } from '@/features/workspaces/lib/iconGlyphs'
+import { GlyphIcon } from '@/features/workspaces/lib/iconGlyphs'
+import { EMOJI_CHOICES, FILL_GLYPH_NAMES, GLYPH_NAMES } from '@/features/workspaces/lib/glyphPaths'
 import { moveFocusByArrow } from '@/lib/arrowNav'
 
 type Tab = 'outline' | 'filled' | 'emoji'
@@ -22,6 +23,14 @@ export function IconPicker({ value, onPick }: IconPickerProps) {
   const [tab, setTab] = useState<Tab>(
     value?.startsWith('emoji:') ? 'emoji' : value?.startsWith('glyph-fill:') ? 'filled' : 'outline',
   )
+  const gridRef = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    const grid = gridRef.current
+    if (!grid) return
+    const on = grid.querySelector<HTMLElement>('.is-on')
+    grid.scrollTop = on && on.offsetTop + on.offsetHeight > grid.clientHeight ? on.offsetTop : 0
+  }, [tab])
 
   return (
     <div className="kb-iconpick" role="group" aria-label="Icon picker">
@@ -51,7 +60,7 @@ export function IconPicker({ value, onPick }: IconPickerProps) {
           None
         </button>
       </div>
-      <div className="kb-iconpick-grid">
+      <div ref={gridRef} className="kb-iconpick-grid">
         {tab === 'emoji'
           ? EMOJI_CHOICES.map((e) => {
               const encoded = `emoji:${e}`
@@ -66,7 +75,7 @@ export function IconPicker({ value, onPick }: IconPickerProps) {
                 </button>
               )
             })
-          : GLYPH_NAMES.map((name) => {
+          : (tab === 'filled' ? FILL_GLYPH_NAMES : GLYPH_NAMES).map((name) => {
               const encoded = tab === 'filled' ? `glyph-fill:${name}` : `glyph:${name}`
               return (
                 <button

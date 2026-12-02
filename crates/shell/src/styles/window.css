@@ -8065,8 +8065,12 @@ body.motion-off .kb-wpanel-backdrop { animation-duration: 0s !important; }
 .kb-iconpick-none:disabled { opacity: 0.4; cursor: default; }
 .kb-iconpick-grid {
   display: grid;
-  grid-template-columns: repeat(6, 24px);
+  grid-template-columns: repeat(auto-fill, 24px);
   gap: 2px;
+  position: relative;
+  max-height: 90px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .kb-iconpick-cell {
   width: 24px;
@@ -8132,7 +8136,6 @@ body.motion-off .kb-wpanel-backdrop { animation-duration: 0s !important; }
 }
 .kb-ws-editpop .kb-iconpick { padding: 0; }
 .kb-ws-editpop .kb-iconpick-tabs { flex-wrap: wrap; }
-.kb-ws-editpop .kb-iconpick-grid { grid-template-columns: repeat(auto-fill, 24px); }
 .kb-ws-container {
   display: flex;
   flex-direction: column;

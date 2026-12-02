@@ -113,7 +113,7 @@ The assistant (`AiPanel`) is a chrome-side React surface docked beside the conte
 
 ## Icons
 
-Folders and workspaces carry an icon rendered inside their color dot (`set_tab_folder_icon` / `set_workspace_icon`). Encoded as a compact string (`glyph:<name>` | `glyph-fill:<name>` | `emoji:<char>`), validated by pure `wis_core::appearance::icon::parse_icon_ref` at the command boundary; glyph names are charset-checked in core and resolved in the chrome (`src/features/workspaces/lib/iconGlyphs.tsx`, Lucide-derived wire+fill shapes), unknown names fall back to the plain dot. No migration: `TabFolder.icon` rides the JSON `tab_folders` column and `Workspace.icon` repurposes an existing unused column. Glyphs tint with `currentColor`; emoji render as-is. Picked via the shared `IconPicker` (Line/Fill/Emoji tabs + None reset).
+Folders and workspaces carry an icon rendered inside their color dot (`set_tab_folder_icon` / `set_workspace_icon`). Encoded as a compact string (`glyph:<name>` | `glyph-fill:<name>` | `emoji:<char>`), validated by pure `wis_core::appearance::icon::parse_icon_ref` at the command boundary; glyph names are charset-checked in core and resolved in the chrome (`src/features/workspaces/lib/glyphPaths.ts`, 60 Lucide shapes drawn by `iconGlyphs.tsx` as lines or filled; the seven that lose their shape filled are offered and drawn as lines only), unknown names fall back to the plain dot. No migration: `TabFolder.icon` rides the JSON `tab_folders` column and `Workspace.icon` repurposes an existing unused column. Glyphs tint with `currentColor`; emoji render as-is. Picked via the shared `IconPicker` (Line/Fill/Emoji tabs + None reset), whose grid shows three and a half rows, scrolls, and opens at the current pick.
 
 ## URL-bar suggestions
 
