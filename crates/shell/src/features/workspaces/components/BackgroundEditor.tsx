@@ -14,16 +14,20 @@ import type {
   ImageBackground,
   SceneBackground,
   Workspace,
+  WorkspaceId,
 } from '@/bindings/types'
 import { SCENE_LIST, sceneById } from '@/features/scenes/lib/catalogue'
 import { SceneFiles } from '@/features/scenes/components/SceneFiles'
 import { ScenePicker } from '@/features/scenes/components/ScenePicker'
 import { useSceneFiles } from '@/features/scenes/hooks/useSceneFiles'
+import { pendingApply } from '@/features/workspaces/lib/pendingApply'
 import {
   backgroundCss, defaultGradient, fitCss, gradientCss, withSceneOption,
 } from '@/features/workspaces/lib/background'
 import { PlusIcon, XIcon } from '@/lib/icons'
 import { BROWSER_STATE_KEY } from '@/hooks/useBrowserState'
+import { errorMessage } from '@/lib/errors'
+import { showToast } from '@/lib/toast'
 import { ColorPicker, Segmented } from '@/components/controls'
 
 const APPLY_DEBOUNCE_MS = 150
@@ -82,7 +86,6 @@ export function BackgroundEditor({ ws }: BackgroundEditorProps) {
         ? 'image'
         : 'scene'
   const [mode, setModeState] = useState<Mode>(activeMode)
-  const timerRef = useRef<number | null>(null)
   const sceneFiles = useSceneFiles()
   /** The latest scene draft, for a file added after edits made while it was being checked. */
   const sceneRef = useRef(sceneDraft)
@@ -90,6 +93,8 @@ export function BackgroundEditor({ ws }: BackgroundEditorProps) {
 
   // Editing follows the selected workspace.
   const wsId = ws.id
+  const wsIdRef = useRef(wsId)
+  wsIdRef.current = wsId
   useEffect(() => {
     setDraft(stored)
     setImageDraft(storedImage)
@@ -99,50 +104,43 @@ export function BackgroundEditor({ ws }: BackgroundEditorProps) {
   }, [wsId])
 
   const apply = useMutation({
-    mutationFn: (bg: Background | null) => commands.setWorkspaceBackground(ws.id, bg),
+    mutationFn: ({ id, bg }: { id: WorkspaceId; bg: Background | null }) =>
+      commands.setWorkspaceBackground(id, bg),
     onSuccess: () => void qc.invalidateQueries({ queryKey: BROWSER_STATE_KEY }),
+    onError: (error) => showToast(errorMessage(error)),
   })
 
   // Debounce slider/picker bursts into one command.
+  const [pending] = useState(() =>
+    pendingApply<WorkspaceId, Background>((id, bg) => apply.mutate({ id, bg }), APPLY_DEBOUNCE_MS),
+  )
+  useEffect(() => () => pending.flush(), [pending])
+
   const update = (next: GradientSpec) => {
     setDraft(next)
-    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-    timerRef.current = window.setTimeout(() => {
-      apply.mutate({ gradient: next })
-    }, APPLY_DEBOUNCE_MS)
+    pending.schedule(ws.id, { gradient: next })
   }
-  useEffect(
-    () => () => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-    },
-    [],
-  )
 
   const updateImage = (next: ImageBackground) => {
     setImageDraft(next)
-    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-    timerRef.current = window.setTimeout(() => {
-      apply.mutate({ image: next })
-    }, APPLY_DEBOUNCE_MS)
+    pending.schedule(ws.id, { image: next })
   }
 
   const updateScene = (next: SceneBackground) => {
     setSceneDraft(next)
-    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-    timerRef.current = window.setTimeout(() => {
-      apply.mutate({ scene: next })
-    }, APPLY_DEBOUNCE_MS)
+    pending.schedule(ws.id, { scene: next })
   }
 
   // Switch to theme default, keeping the gradient/image drafts so the
   // other modes restore the user's configuration when reselected.
   const reset = () => {
     setModeState('theme')
-    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-    apply.mutate(null)
+    pending.cancel()
+    apply.mutate({ id: ws.id, bg: null })
   }
 
   const chooseImage = async () => {
+    const id = ws.id
     const asset = await commands.importWallpaper().catch(() => null)
     if (!asset) return
     const next: ImageBackground = {
@@ -151,14 +149,17 @@ export function BackgroundEditor({ ws }: BackgroundEditorProps) {
       dim: imageDraft?.dim ?? 0,
       blur: imageDraft?.blur ?? 0,
     }
+    apply.mutate({ id, bg: { image: next } })
+    if (wsIdRef.current !== id) return
     setImageDraft(next)
     setModeState('image')
-    apply.mutate({ image: next })
   }
 
   const setMode = (next: Mode) => {
     if (next === mode) return
-    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+    // A waiting edit would race the new mode's apply below; the image picker waits on the user.
+    if (next === 'image' && !imageDraft) pending.flush()
+    else pending.cancel()
     if (next === 'theme') {
       reset()
     } else if (next === 'gradient') {
@@ -166,15 +167,15 @@ export function BackgroundEditor({ ws }: BackgroundEditorProps) {
       const seed = draft ?? stored ?? defaultGradient(dark)
       setDraft(seed)
       setModeState('gradient')
-      apply.mutate({ gradient: seed })
+      apply.mutate({ id: ws.id, bg: { gradient: seed } })
     } else if (next === 'scene') {
       const seed = sceneDraft ?? { scene: SCENE_LIST[0].id, dim: 0 }
       setSceneDraft(seed)
       setModeState('scene')
-      apply.mutate({ scene: seed })
+      apply.mutate({ id: ws.id, bg: { scene: seed } })
     } else if (imageDraft) {
       setModeState('image')
-      apply.mutate({ image: imageDraft })
+      apply.mutate({ id: ws.id, bg: { image: imageDraft } })
     } else {
       // Image mode needs an asset; the current background stays until one
       // is chosen, so cancelling the picker changes nothing.
@@ -208,7 +209,7 @@ export function BackgroundEditor({ ws }: BackgroundEditorProps) {
             if (sceneRef.current) updateScene({ ...sceneRef.current, scene })
           }}
           onRemoving={() => {
-            if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+            pending.cancel()
           }}
           onRemoved={() => {
             setSceneDraft((d) => d && { ...d, scene: SCENE_LIST[0].id })
