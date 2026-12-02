@@ -112,23 +112,10 @@ pub fn run() {
             let db_path = data_dir.join("wis.db");
 
             log::info!("opening database at {}", db_path.display());
-            let storage = match open_storage_resilient(&data_dir, &db_path) {
-                Ok(storage) => storage,
-                Err(fault) => {
-                    let message = fault.user_message(&db_path);
-                    log::error!("refusing to launch: {message}");
-                    system::fatal_dialog::show("Wis cannot open this profile", &message);
-                    std::process::exit(1);
-                }
+            let (storage, browser_state, origin) = match open_profile(&data_dir, &db_path) {
+                Ok(opened) => opened,
+                Err(fault) => refuse_to_launch(&fault, &db_path),
             };
-
-            let (browser_state, origin) = hydrate_state(&storage);
-
-            if origin == StateOrigin::Disk {
-                if let Err(err) = storage.backup_to(&data_dir.join("wis.db.bak")) {
-                    log::warn!("session backup failed (non-fatal): {err}");
-                }
-            }
 
             let storage: Arc<dyn Storage> = Arc::new(storage);
 
@@ -827,11 +814,22 @@ pub fn run() {
 
 /// A profile that refuses to launch over, because launching would either lose
 /// data or pretend a broken profile is fine.
+#[derive(Debug)]
 enum ProfileFault {
     /// Written by a build newer than this one.
     TooNew { found: usize, supported: usize },
     /// Passes SQLite's integrity check but still would not open.
     Unreadable(String),
+    /// Opens, but its saved workspaces or settings do not read.
+    StateUnreadable(String),
+}
+
+/// Tells the user why this profile cannot open, then quits without touching it.
+fn refuse_to_launch(fault: &ProfileFault, db_path: &std::path::Path) -> ! {
+    let message = fault.user_message(db_path);
+    log::error!("refusing to launch: {message}");
+    system::fatal_dialog::show("Wis cannot open this profile", &message);
+    std::process::exit(1);
 }
 
 impl ProfileFault {
@@ -849,6 +847,13 @@ impl ProfileFault {
             Self::Unreadable(err) => format!(
                 "Wis could not open your profile, but the file is undamaged. \
                  \n\n{err}\n\n{}",
+                db_path.display()
+            ),
+            Self::StateUnreadable(err) => format!(
+                "Wis could not read the workspaces or settings saved in this profile. A newer \
+                 version of Wis may have saved them.\n\n\
+                 Your data is safe and untouched. Launch the newer build to open it, \
+                 or move the profile aside to start fresh.\n\n{err}\n\n{}",
                 db_path.display()
             ),
         }
@@ -957,10 +962,28 @@ enum StateOrigin {
     Fresh,
 }
 
-/// Load persisted state, falling back to defaults on corruption or absence.
-/// Logs the chosen path so a user can tell from the dev console whether their
-/// data survived a restart.
-fn hydrate_state(storage: &SqliteStorage) -> (BrowserState, StateOrigin) {
+/// Opens the profile and reads its saved state, refreshing `wis.db.bak` only
+/// from a state that loaded. A [`ProfileFault`] comes back before anything is
+/// written, so the caller can refuse to launch with the profile as it was.
+fn open_profile(
+    data_dir: &std::path::Path,
+    db_path: &std::path::Path,
+) -> Result<(SqliteStorage, BrowserState, StateOrigin), ProfileFault> {
+    let storage = open_storage_resilient(data_dir, db_path)?;
+    let (state, origin) = hydrate_state(&storage)?;
+    if origin == StateOrigin::Disk {
+        if let Err(err) = storage.backup_to(&data_dir.join("wis.db.bak")) {
+            log::warn!("session backup failed (non-fatal): {err}");
+        }
+    }
+    Ok((storage, state, origin))
+}
+
+/// Load persisted state, falling back to defaults when there is none. A saved
+/// state that does not read is a [`ProfileFault`], as starting fresh would
+/// save over it. Logs the chosen path so a user can tell from the dev console
+/// whether their data survived a restart.
+fn hydrate_state(storage: &SqliteStorage) -> Result<(BrowserState, StateOrigin), ProfileFault> {
     let (state, origin) = match storage.load_state() {
         Ok(Some(state)) => {
             log::info!(
@@ -974,10 +997,7 @@ fn hydrate_state(storage: &SqliteStorage) -> (BrowserState, StateOrigin) {
             log::info!("no persisted state found, starting with defaults");
             (BrowserState::new_first_run(), StateOrigin::Fresh)
         }
-        Err(err) => {
-            log::warn!("failed to load persisted state ({err}); starting with defaults");
-            (BrowserState::new_first_run(), StateOrigin::Fresh)
-        }
+        Err(err) => return Err(ProfileFault::StateUnreadable(err.to_string())),
     };
 
     let mut healed = if cfg!(target_os = "macos") {
@@ -1023,7 +1043,7 @@ fn hydrate_state(storage: &SqliteStorage) -> (BrowserState, StateOrigin) {
         }
     }
 
-    (healed, origin)
+    Ok((healed, origin))
 }
 
 /// Disable the window shadow so the liquid-glass chrome does not briefly flash a
@@ -1047,10 +1067,11 @@ fn apply_transparent_chrome_webview(app: &tauri::App) {
 
 #[cfg(test)]
 mod profile_open_tests {
-    use super::{open_storage_resilient, set_aside, ProfileFault};
+    use super::{open_profile, open_storage_resilient, set_aside, ProfileFault};
     use std::fs;
     use std::path::PathBuf;
-    use wis_storage::SqliteStorage;
+    use wis_core::BrowserState;
+    use wis_storage::{SqliteStorage, Storage};
 
     fn temp_data_dir(tag: &str) -> PathBuf {
         let dir =
@@ -1084,6 +1105,43 @@ mod profile_open_tests {
     }
 
     #[test]
+    fn a_saved_state_that_does_not_read_refuses_the_launch_and_keeps_the_backup() {
+        let dir = temp_data_dir("unreadable-state");
+        let db = dir.join("wis.db");
+        let backup = dir.join("wis.db.bak");
+        let storage = SqliteStorage::open(&db).expect("create DB");
+        storage
+            .save_state(&BrowserState::new_with_defaults())
+            .expect("save state");
+        storage.backup_to(&backup).expect("back up");
+        drop(storage);
+        let backed_up = fs::read(&backup).expect("read backup");
+        rusqlite::Connection::open(&db)
+            .expect("open DB")
+            .execute("UPDATE workspaces SET privacy_mode = 'paranoid'", [])
+            .expect("write a newer build's value");
+
+        match open_profile(&dir, &db) {
+            Err(ProfileFault::StateUnreadable(err)) => {
+                assert!(err.contains("privacy mode"), "{err}")
+            }
+            Err(other) => panic!("expected StateUnreadable, got {other:?}"),
+            Ok(_) => panic!("expected the launch to be refused"),
+        }
+        assert_eq!(fs::read(&backup).expect("read backup"), backed_up);
+        let kept: i64 = rusqlite::Connection::open(&db)
+            .expect("open DB")
+            .query_row(
+                "SELECT COUNT(*) FROM workspaces WHERE privacy_mode = 'paranoid'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("count");
+        assert!(kept > 0, "the saved workspaces were replaced");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn healthy_profile_opens() {
         let dir = temp_data_dir("healthy");
         let db = dir.join("wis.db");
@@ -1103,7 +1161,9 @@ mod profile_open_tests {
 
         match open_storage_resilient(&dir, &db) {
             Err(ProfileFault::TooNew { found, .. }) => assert_eq!(found, 9_999),
-            Err(ProfileFault::Unreadable(err)) => panic!("expected TooNew, got Unreadable: {err}"),
+            Err(ProfileFault::Unreadable(err) | ProfileFault::StateUnreadable(err)) => {
+                panic!("expected TooNew, got: {err}")
+            }
             Ok(_) => panic!("expected the open to be refused"),
         }
 
@@ -1217,7 +1277,7 @@ mod hydrate_tests {
     fn main_reopens_on_the_first_window_saved_at_quit() {
         let state = BrowserState::new_with_defaults();
         let (state, second) = state.with_new_workspace("Second".into(), AccentColor::Mint);
-        let (hydrated, _) = hydrate_state(&saved(&state, &[second.id]));
+        let (hydrated, _) = hydrate_state(&saved(&state, &[second.id])).expect("hydrate");
         assert_eq!(hydrated.active_workspace_id, second.id);
     }
 
@@ -1226,7 +1286,7 @@ mod hydrate_tests {
         let mut state = BrowserState::new_with_defaults();
         state.settings.always_private = true;
         let (state, second) = state.with_new_workspace("Second".into(), AccentColor::Mint);
-        let (hydrated, _) = hydrate_state(&saved(&state, &[second.id]));
+        let (hydrated, _) = hydrate_state(&saved(&state, &[second.id])).expect("hydrate");
         assert!(matches!(
             hydrated.is_private(hydrated.active_workspace_id),
             Ok(true)

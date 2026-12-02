@@ -14,6 +14,7 @@ use wis_core::{
 
 use crate::error::{StorageError, StorageResult};
 use crate::sqlite::convert::{enum_from_text, enum_to_text};
+use crate::sqlite::salvage;
 
 const META_ACTIVE_WORKSPACE: &str = "active_workspace_id";
 const META_WINDOWED_WORKSPACES: &str = "windowed_workspaces";
@@ -398,8 +399,9 @@ pub fn stored_container_ids(conn: &Connection) -> StorageResult<Vec<String>> {
     Ok(ids.collect::<Result<_, _>>()?)
 }
 
-/// A row that does not read is skipped: [`linked`] rebuilds its workspaces'
-/// containers from their own columns.
+/// A row that does not read fails the load: rebuilding it from its
+/// workspaces' columns, as [`linked`] does for a lost one, could browse on a
+/// weaker mode or route.
 fn load_containers(conn: &Connection) -> StorageResult<Vec<Container>> {
     let mut stmt = conn.prepare(
         "SELECT id, name, kind, privacy_mode, upstream_proxy, lockdown
@@ -408,10 +410,7 @@ fn load_containers(conn: &Connection) -> StorageResult<Vec<Container>> {
     let mut rows = stmt.query([])?;
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
-        match read_container(row) {
-            Ok(container) => out.push(container),
-            Err(err) => tracing::warn!("storage: a container row did not read ({err}); skipped"),
-        }
+        out.push(read_container(row).map_err(|err| context("a container", err))?);
     }
     Ok(out)
 }
@@ -445,20 +444,17 @@ fn load_workspaces(conn: &Connection) -> StorageResult<Vec<(Workspace, Container
     while let Some(row) = rows.next()? {
         let id_str: String = row.get(0)?;
         let active_tab_id_str: Option<String> = row.get(5)?;
-        let pane_tree_json: Option<String> = row.get(6)?;
-        let pane_tree = pane_tree_json
-            .as_deref()
-            .map(serde_json::from_str)
-            .transpose()?;
+        let pane_tree = lenient(row.get::<_, Option<String>>(6)?, "split layout", &id_str);
         let upstream_proxy_json: Option<String> = row.get(7)?;
         let upstream_proxy = upstream_proxy_json
             .as_deref()
             .map(serde_json::from_str)
-            .transpose()?;
+            .transpose()
+            .map_err(|err| context(&format!("workspace {id_str}'s proxy"), err.into()))?;
         let tab_folders_json: Option<String> = row.get(8)?;
         let tab_folders: Vec<TabFolder> = tab_folders_json
             .as_deref()
-            .map(serde_json::from_str)
+            .map(|json| salvage::folders(json, &id_str))
             .transpose()?
             .unwrap_or_default();
         let background = lenient(row.get::<_, Option<String>>(9)?, "background", &id_str);
@@ -471,7 +467,8 @@ fn load_workspaces(conn: &Connection) -> StorageResult<Vec<(Workspace, Container
 
         let id = WorkspaceId::from(parse_uuid(&id_str)?);
         let name: String = row.get(1)?;
-        let mode = enum_from_text::<PrivacyMode>(&row.get::<_, String>(4)?)?;
+        let mode = enum_from_text::<PrivacyMode>(&row.get::<_, String>(4)?)
+            .map_err(|err| context(&format!("workspace {id_str}'s privacy mode"), err))?;
         let own = Container::own(id, &name, false, mode)
             .with_upstream_proxy(upstream_proxy)
             .with_lockdown(row.get(12)?);
@@ -484,7 +481,14 @@ fn load_workspaces(conn: &Connection) -> StorageResult<Vec<(Workspace, Container
         let workspace = Workspace {
             id,
             name,
-            accent: enum_from_text::<AccentColor>(&row.get::<_, String>(2)?)?,
+            accent: enum_from_text::<AccentColor>(&row.get::<_, String>(2)?).unwrap_or_else(
+                |err| {
+                    tracing::warn!(
+                        "storage: workspace {id_str}'s accent did not read ({err}); default used"
+                    );
+                    AccentColor::default()
+                },
+            ),
             icon: row.get(3)?,
             active_tab_id: active_tab_id_str
                 .as_deref()
@@ -508,8 +512,8 @@ fn load_workspaces(conn: &Connection) -> StorageResult<Vec<(Workspace, Container
     Ok(out)
 }
 
-/// A background a newer build saved, of a kind this one cannot draw, loads
-/// as none.
+/// A value a newer build saved, of a kind this one cannot read, loads as
+/// none.
 fn lenient<T: serde::de::DeserializeOwned>(
     json: Option<String>,
     column: &str,
@@ -602,7 +606,7 @@ fn load_settings(conn: &Connection) -> StorageResult<Option<UserSettings>> {
             other => Err(other),
         })?;
 
-    Ok(json.map(|s| serde_json::from_str(&s)).transpose()?)
+    json.as_deref().map(salvage::settings).transpose()
 }
 
 fn load_active_workspace(conn: &Connection) -> StorageResult<Option<WorkspaceId>> {
@@ -662,6 +666,11 @@ fn assemble_workspaces(
 // ===========================================================================
 // Helpers
 // ===========================================================================
+
+/// Names what did not read.
+fn context(what: &str, err: StorageError) -> StorageError {
+    StorageError::DataCorruption(format!("{what}: {err}"))
+}
 
 fn uuid_string(id: Uuid) -> String {
     id.to_string()

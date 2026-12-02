@@ -671,7 +671,7 @@ mod tests {
     }
 
     #[test]
-    fn a_lost_global_container_comes_back_and_a_bad_container_row_is_rebuilt() {
+    fn a_lost_global_container_comes_back() {
         let mut conn = Connection::open_in_memory().expect("open in-memory db");
         run(&mut conn).expect("migrate");
         let state = wis_core::BrowserState::new_with_defaults();
@@ -680,18 +680,15 @@ mod tests {
         let tx = conn.transaction().expect("tx");
         crate::sqlite::repo::save(&tx, &state).expect("save");
         tx.commit().expect("commit");
-        conn.execute_batch(
-            "DELETE FROM containers WHERE kind = 'global';
-             UPDATE containers SET privacy_mode = 'nonsense';",
-        )
-        .expect("damage");
+        conn.execute("DELETE FROM containers WHERE kind = 'global'", [])
+            .expect("damage");
 
         let loaded = crate::sqlite::repo::load(&conn)
             .expect("load")
             .expect("state");
         assert!(loaded.invariant_violations().is_empty());
         assert!(loaded.container(wis_core::GLOBAL_CONTAINER_ID).is_ok());
-        assert_eq!(loaded.container_of(id).expect("rebuilt").id, own.id);
+        assert_eq!(loaded.container_of(id).expect("own").id, own.id);
     }
 
     #[test]

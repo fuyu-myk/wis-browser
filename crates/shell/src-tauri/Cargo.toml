@@ -48,6 +48,9 @@ wis-network = { workspace = true }
 wis-secrets = { workspace = true }
 wis-import = { workspace = true }
 
+[dev-dependencies]
+rusqlite = { workspace = true }
+
 [features]
 # Built-in Tor client (Arti) is bundled by default. Build with
 # `--no-default-features` to omit it.

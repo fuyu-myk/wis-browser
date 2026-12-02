@@ -20,6 +20,7 @@ mod downloads;
 mod history;
 mod migrations;
 mod repo;
+mod salvage;
 mod searches;
 mod usage;
 
