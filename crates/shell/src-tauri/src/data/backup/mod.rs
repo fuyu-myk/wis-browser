@@ -207,10 +207,7 @@ pub async fn import_backup(
         }
     })??;
 
-    let payload: BackupPayload =
-        serde_json::from_slice(&plaintext).map_err(|err| WisError::InvalidInput {
-            message: format!("backup contents are unreadable: {err}"),
-        })?;
+    let payload: BackupPayload = serde_json::from_slice(&plaintext).map_err(unreadable_payload)?;
     drop(plaintext);
     payload.validate()?;
     let mut payload = payload.cleaned().reminted();
@@ -629,9 +626,53 @@ fn suggested_name() -> String {
     )
 }
 
+fn unreadable_payload(err: serde_json::Error) -> WisError {
+    use serde_json::error::Category;
+    let message = match err.classify() {
+        Category::Data => "backup holds something this version of Wis cannot \
+            read; if a newer Wis made it, update Wis and try again"
+            .to_string(),
+        Category::Syntax | Category::Eof | Category::Io => {
+            format!("backup contents are unreadable: {err}")
+        }
+    };
+    WisError::InvalidInput { message }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn message_for(json: &[u8], category: serde_json::error::Category) -> String {
+        let err = serde_json::from_slice::<BackupPayload>(json).unwrap_err();
+        assert_eq!(err.classify(), category);
+        match unreadable_payload(err) {
+            WisError::InvalidInput { message } => message,
+            other => panic!("expected InvalidInput, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_value_this_build_lacks_is_named_as_a_newer_backup_and_never_quoted() {
+        use serde_json::error::Category;
+
+        let quoted = message_for(br#"{"settings":"hunter2"}"#, Category::Data);
+        assert!(quoted.contains("newer"), "{quoted}");
+        assert!(!quoted.contains("hunter2"), "{quoted}");
+        let variant = message_for(br#"{"settings":{"layout":"spiral"}}"#, Category::Data);
+        assert!(
+            variant.contains("newer") && !variant.contains("spiral"),
+            "{variant}"
+        );
+
+        let cut = message_for(br#"{"settings":"#, Category::Eof);
+        assert!(
+            cut.contains("unreadable") && cut.contains("EOF while parsing"),
+            "{cut}"
+        );
+        let syntax = message_for(br#"{"settings":}"#, Category::Syntax);
+        assert!(syntax.contains("unreadable"), "{syntax}");
+    }
 
     #[test]
     fn the_backup_json_fills_one_buffer_of_exactly_its_size() {
