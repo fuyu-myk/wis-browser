@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-License-Identifier: MIT
 
-use std::{ffi::CStr, panic::AssertUnwindSafe};
+use std::panic::AssertUnwindSafe;
 
 use http::Request;
 use objc2::{
@@ -44,26 +44,24 @@ define_class!(
         let ipc_handler = &this.ivars().ipc_handler;
         let body = msg.body();
         if let Ok(body) = body.downcast::<NSString>() {
-          let js_utf8 = body.UTF8String();
+          // WIS patch: `UTF8String` is NULL for a lone surrogate, which any
+          // page can post here, so both are read with `page_text`. See
+          // WIS-PATCH.md.
+          let js = crate::wkwebview::page_text(&body, usize::MAX);
 
           let frame_info = msg.frameInfo();
           let request = frame_info.request();
           let url = request.URL().unwrap();
           let absolute_url = url.absoluteString().unwrap();
-          let url_utf8 = absolute_url.UTF8String();
+          let url = crate::wkwebview::page_text(&absolute_url, usize::MAX);
 
-          if let (Ok(url), Ok(js)) = (
-            CStr::from_ptr(url_utf8).to_str(),
-            CStr::from_ptr(js_utf8).to_str(),
-          ) {
-            if let Ok(r) = Request::builder().uri(url).body(js.to_string()) {
-              ipc_handler(r);
-            } else {
-              #[cfg(feature = "tracing")]
-              tracing::warn!("WebView received invalid IPC request: {}", js);
-            }
-            return;
+          if let Ok(r) = Request::builder().uri(url.as_str()).body(js) {
+            ipc_handler(r);
+          } else {
+            #[cfg(feature = "tracing")]
+            tracing::warn!("WebView received invalid IPC request");
           }
+          return;
         }
 
         #[cfg(feature = "tracing")]

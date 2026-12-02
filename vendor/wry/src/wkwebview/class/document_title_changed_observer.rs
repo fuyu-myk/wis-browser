@@ -40,8 +40,13 @@ define_class!(
           if key_path.isEqualToString(ns_string!("title")) {
             let handler = &self.ivars().handler;
             // if !handler.is_null() {
+            // WIS patch: a page can set a title holding a lone surrogate, and
+            // `title` can be nil. See WIS-PATCH.md.
             let title: *const NSString = msg_send![object, title];
-            handler((*title).to_string());
+            let title = title.as_ref().map_or_else(String::new, |title| {
+              crate::wkwebview::page_text(title, crate::wkwebview::PAGE_TEXT_UNITS)
+            });
+            handler(title);
             // }
           }
         }

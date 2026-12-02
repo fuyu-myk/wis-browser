@@ -724,6 +724,26 @@ The shell (`system/page_dialogs.rs`) shows them over the tab. Removal
 checklist: once wry lets the embedder answer page dialogs, move that module
 onto it and drop the hook.
 
+## Twenty-seventh patch: page text with a lone surrogate cannot crash (macOS) (Wis-original)
+
+A JS string can hold a lone UTF-16 surrogate (`"\uD800"`). WebKit hands it
+over as an `NSString` whose `UTF8String` is NULL, and upstream read page text
+through it.
+
+- `src/wkwebview/class/wry_web_view_delegate.rs`: the `ipc` message handler
+  sits in the page world, so any page can post to it, and it passed
+  `UTF8String` straight to `CStr::from_ptr`: a NULL read that crashed release
+  builds too. The body and the frame's URL are now read with `page_text`
+  (twenty-sixth patch), uncapped.
+- `src/wkwebview/class/document_title_changed_observer.rs`: `document.title`
+  went through `NSString`'s `Display`, which builds a slice from that NULL
+  (an abort in debug builds, undefined behaviour in release), and a nil
+  title was dereferenced. Now `page_text`, capped like a dialog's text, and
+  empty for nil.
+
+Removal checklist: once wry reads page strings without `UTF8String`, drop
+both changes.
+
 ## Edition 2024 (wry 0.57)
 
 wry builds as edition 2024, so the patches keep the unsafe operations of their
