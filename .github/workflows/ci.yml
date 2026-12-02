@@ -95,31 +95,7 @@ jobs:
       - name: Test
         run: cargo test --workspace --all-targets
 
-      - name: Upload the macOS binary
+      - name: Check symbols against the oldest supported macOS
         if: matrix.os == 'macos-latest'
-        uses: actions/upload-artifact@v7
-        with:
-          name: wis-browser-macos
-          path: target/debug/wis-browser
-          if-no-files-found: error
-          retention-days: 1
-
-  older-macos:
-    name: symbols (macos-14)
-    needs: build
-    runs-on: macos-14
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          sparse-checkout: crates/shell/scripts
-
-      - name: Download the macOS binary
-        uses: actions/download-artifact@v8
-        with:
-          name: wis-browser-macos
-          path: ${{ runner.temp }}/app
-
-      - name: Check every strong symbol resolves
-        run: python3 -I crates/shell/scripts/missing-symbols.py "$RUNNER_TEMP/app/wis-browser"
+        working-directory: crates/shell
+        run: node scripts/macos-symbols.mjs check ../../target/debug/wis-browser
