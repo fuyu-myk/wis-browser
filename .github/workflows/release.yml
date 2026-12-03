@@ -95,14 +95,22 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+          APPLE_PROVISIONING_PROFILE: ${{ secrets.APPLE_PROVISIONING_PROFILE }}
         run: |
           set -euo pipefail
-          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_API_ISSUER APPLE_API_KEY APPLE_API_PRIVATE_KEY; do
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_API_ISSUER APPLE_API_KEY APPLE_API_PRIVATE_KEY APPLE_PROVISIONING_PROFILE; do
             test -n "${!name}" || { echo "::error::repository secret $name is not set"; exit 1; }
           done
           umask 077
           printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$RUNNER_TEMP/AuthKey.p8"
           echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
+
+          # wis.entitlements needs the profile embedded; local builds sign nothing.
+          PROFILE="$RUNNER_TEMP/embedded.provisionprofile"
+          printf '%s' "$APPLE_PROVISIONING_PROFILE" | base64 --decode > "$PROFILE"
+          printf '{"bundle":{"macOS":{"files":{"embedded.provisionprofile":"%s"}}}}\n' "$PROFILE" \
+            > "$RUNNER_TEMP/macos-profile.json"
+          echo "MACOS_BUILD_ARGS=--config $RUNNER_TEMP/macos-profile.json" >> "$GITHUB_ENV"
 
       - name: Build installer and publish release
         uses: tauri-apps/tauri-action@v0
@@ -129,7 +137,7 @@ jobs:
           releaseDraft: true
           prerelease: false
           includeUpdaterJson: true
-          args: ${{ matrix.args }}
+          args: ${{ matrix.args }} ${{ env.MACOS_BUILD_ARGS }}
 
       - name: Notarize the macOS disk image
         if: matrix.platform == 'macos-latest'
@@ -153,6 +161,11 @@ jobs:
           INFO=$(codesign -dv --verbose=2 "$APP" 2>&1)
           grep -q '^Authority=Developer ID Application:' <<< "$INFO" \
             || { echo "Wis.app is not signed with a Developer ID certificate"; exit 1; }
+          test -f "$APP/Contents/embedded.provisionprofile" \
+            || { echo "Wis.app has no embedded provisioning profile"; exit 1; }
+          ENTITLEMENTS=$(codesign -d --entitlements - --xml "$APP" 2>/dev/null)
+          grep -q 'MB4J226ZK3\.app\.myk\.wis' <<< "$ENTITLEMENTS" \
+            || { echo "Wis.app is not signed with its application identifier"; exit 1; }
           xcrun stapler validate "$APP"
 
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' \
