@@ -16,6 +16,7 @@ use wis_secrets::EncryptedBlob;
 use zeroize::Zeroizing;
 
 use crate::state::AppState;
+use crate::vault::biometrics::Approval;
 
 /// Lock state + whether a vault has ever been set up (a master key exists).
 #[derive(Debug, Serialize)]
@@ -66,30 +67,33 @@ pub async fn vault_unlock(_app: AppHandle, state: State<'_, AppState>) -> WisRes
             message: "Unlock with your vault password".to_string(),
         });
     }
-    let authed =
-        crate::vault::store::confirm_user(&state, "Unlock your saved passwords", None).await?;
-    if !authed {
+    let Some(approval) =
+        crate::vault::store::confirm_user(&state, "Unlock your saved passwords", None).await?
+    else {
         return Ok(false);
-    }
+    };
 
-    load_key(&state).await?;
+    load_key(&state, approval).await?;
 
     Ok(true)
 }
 
-pub(crate) async fn load_key(state: &State<'_, AppState>) -> WisResult<()> {
+/// Loads the vault key for the session unless it is loaded, with the check
+/// the user just passed, which the keychain asks for too.
+pub(crate) async fn load_key(state: &State<'_, AppState>, approval: Approval) -> WisResult<()> {
     let mut key = state.vault_key.lock().await;
     if key.is_none() && crate::vault::store::uses_password() {
         return Err(locked());
     }
     if key.is_none() {
         let storage = state.storage.clone();
+        let context = approval.into_context();
         let loaded = tokio::task::spawn_blocking(move || {
             let saved = crate::vault::store::has_sealed_data(&*storage).unwrap_or_else(|err| {
                 log::warn!("vault: could not tell whether passwords are saved: {err}");
                 true
             });
-            wis_secrets::master_key_or_new(!saved)
+            wis_secrets::master_key_or_new(!saved, context.as_ref())
         })
         .await
         .map_err(|err| WisError::PersistenceFailed {
@@ -123,14 +127,13 @@ pub(crate) async fn authorize_vault(
         return Err(unsupported());
     }
 
-    let authed = crate::vault::store::confirm_user(state, reason, password).await?;
-    if !authed {
+    let Some(approval) = crate::vault::store::confirm_user(state, reason, password).await? else {
         return Err(WisError::InvalidInput {
             message: "Authentication was cancelled".to_string(),
         });
-    }
+    };
 
-    load_key(state).await
+    load_key(state, approval).await
 }
 
 /// Decrypt every saved login for an export, unlocking the vault first

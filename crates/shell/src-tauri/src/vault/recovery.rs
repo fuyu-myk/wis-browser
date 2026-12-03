@@ -111,7 +111,7 @@ pub async fn vault_remove_recovery_key(
         vault_password.as_deref().map(String::as_str),
     )
     .await?;
-    if !confirmed {
+    if confirmed.is_none() {
         return Ok(false);
     }
     let path = copy_path(&app)?;
@@ -149,7 +149,9 @@ pub async fn vault_recover(
         return Err(invalid("There is nothing saved to recover"));
     }
     if !uses_password
-        && !crate::vault::store::confirm_user(&state, "Recover your saved passwords", None).await?
+        && crate::vault::store::confirm_user(&state, "Recover your saved passwords", None)
+            .await?
+            .is_none()
     {
         return Ok(RecoverOutcome::Cancelled);
     }
@@ -250,8 +252,10 @@ pub async fn vault_reset(
     let new_password = new_password.map(Zeroizing::new);
     let uses_password = crate::vault::store::uses_password();
     crate::vault::store::check_password_for_mode(new_password.as_deref().map(String::as_str))?;
-    let confirmed = if uses_password {
-        confirm_erase_natively(&app).await?
+    let approval = if uses_password {
+        confirm_erase_natively(&app)
+            .await?
+            .then(crate::vault::biometrics::Approval::plain)
     } else {
         crate::vault::store::confirm_user(
             &state,
@@ -260,9 +264,9 @@ pub async fn vault_reset(
         )
         .await?
     };
-    if !confirmed {
+    let Some(approval) = approval else {
         return Ok(false);
-    }
+    };
 
     {
         let mut slot = state.vault_key.lock().await;
@@ -292,7 +296,7 @@ pub async fn vault_reset(
         }
     }
     if !uses_password {
-        load_key(&state).await?;
+        load_key(&state, approval).await?;
     }
 
     Ok(true)

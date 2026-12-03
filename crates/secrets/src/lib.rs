@@ -3,12 +3,14 @@
 //! - **Crypto:** entries are sealed with ChaCha20-Poly1305 (AEAD) under a
 //!   32-byte master key, with a fresh random nonce per seal.
 //! - **Master key:** generated once with the OS CSPRNG and kept in the OS
-//!   secure store, this-device-only: the macOS login Keychain, or on Windows a
-//!   DPAPI-sealed blob in the per-user app data folder. It is released into
-//!   memory only after a successful biometric check (Touch ID via
-//!   `LocalAuthentication`, or Windows Hello via `UserConsentVerifier`,
-//!   enforced by the shell before calling [`keychain_load`]); the in-memory
-//!   copy zeroizes on drop.
+//!   secure store, this-device-only: on macOS the data-protection keychain
+//!   under Wis's access group, behind user presence, where the build is signed
+//!   for it (the login Keychain otherwise, which the key moves out of), or on
+//!   Windows a DPAPI-sealed blob in the per-user app data folder. It is
+//!   released into memory only after a successful biometric check (Touch ID
+//!   via `LocalAuthentication`, or Windows Hello via `UserConsentVerifier`,
+//!   enforced by the shell before calling [`master_key_or_new`]); the
+//!   in-memory copy zeroizes on drop.
 //! - **AI provider key:** A variable-length UTF-8 API key, stored under its own
 //!   dedicated account, distinct from the vault master key and the session-cookie
 //!   key. Like the session-cookie key, it is not biometric-gated. Returns
@@ -21,6 +23,21 @@
 //! are never logged or persisted.
 
 pub mod breach;
+#[cfg(any(target_os = "macos", test))]
+mod key_store;
+#[cfg(target_os = "macos")]
+mod keychain;
+
+#[cfg(target_os = "macos")]
+pub use keychain::AuthContext;
+
+#[cfg(not(target_os = "macos"))]
+pub struct AuthContext(());
+
+#[cfg(not(target_os = "macos"))]
+fn load_master_key(_auth: Option<&AuthContext>) -> Result<Option<MasterKey>, VaultError> {
+    keychain_load()
+}
 pub mod password;
 pub mod password_rules;
 pub mod password_vault;
@@ -79,8 +96,11 @@ pub fn generate_master_key() -> MasterKey {
 
 /// The stored master key, or a new one stored when there is none and
 /// `may_create`.
-pub fn master_key_or_new(may_create: bool) -> Result<MasterKey, VaultError> {
-    stored_or_new(keychain_load(), may_create, || {
+pub fn master_key_or_new(
+    may_create: bool,
+    auth: Option<&AuthContext>,
+) -> Result<MasterKey, VaultError> {
+    stored_or_new(load_master_key(auth), may_create, || {
         let key = generate_master_key();
         keychain_store(&key)?;
         Ok(key)
@@ -186,28 +206,65 @@ pub fn decrypt_for(
 // Master-key storage (macOS Keychain)
 // ---------------------------------------------------------------------------
 
+/// Where every build kept its keys in the login keychain.
 #[cfg(target_os = "macos")]
 const KEYCHAIN_SERVICE: &str = "dev.wis.browser.vault";
+/// A development build's own vault key.
+#[cfg(target_os = "macos")]
+const DEV_SERVICE: &str = "dev.wis.browser.vault.debug";
 #[cfg(target_os = "macos")]
 const KEYCHAIN_ACCOUNT: &str = "master-key";
 
-/// Load the master key from the Keychain, or `None` if the vault was never set
-/// up. Callers must gate this behind a successful biometric check.
+/// The master key's protected item, read with `auth`, and its login-keychain
+/// predecessor; a development build's adopts the shared key the first time.
 #[cfg(target_os = "macos")]
-pub fn keychain_load() -> Result<Option<MasterKey>, VaultError> {
-    use security_framework::passwords::get_generic_password;
-    match get_generic_password(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT) {
-        Ok(bytes) => {
-            if bytes.len() != 32 {
-                return Err(VaultError::Malformed);
-            }
-            let mut key = Zeroizing::new([0u8; 32]);
-            key.copy_from_slice(&bytes);
-            Ok(Some(key))
-        }
-        Err(err) if err.code() == ERR_SEC_ITEM_NOT_FOUND => Ok(None),
-        Err(err) => Err(VaultError::Keychain(err.to_string())),
+fn master_key_items(
+    auth: Option<&AuthContext>,
+) -> (
+    keychain::ProtectedItem<'_>,
+    key_store::Adopting<keychain::LoginItem, keychain::LoginItem>,
+) {
+    let service = if cfg!(debug_assertions) {
+        DEV_SERVICE
+    } else {
+        KEYCHAIN_SERVICE
+    };
+    let item = |service| keychain::LoginItem {
+        service,
+        account: KEYCHAIN_ACCOUNT,
+    };
+    let protected = keychain::ProtectedItem {
+        service,
+        account: KEYCHAIN_ACCOUNT,
+        access: keychain::Access::UserPresence,
+        auth,
+    };
+    let login = key_store::Adopting {
+        own: item(service),
+        earlier: cfg!(debug_assertions).then(|| item(KEYCHAIN_SERVICE)),
+    };
+    (protected, login)
+}
+
+/// The master key, or `None` if the vault was never set up. Callers gate this
+/// behind a biometric check and pass its context, which macOS requires too
+/// before it hands over the protected key.
+#[cfg(target_os = "macos")]
+fn load_master_key(auth: Option<&AuthContext>) -> Result<Option<MasterKey>, VaultError> {
+    let (protected, login) = master_key_items(auth);
+    key_store::load(&protected, &login)?
+        .map(|bytes| master_key_from(&bytes))
+        .transpose()
+}
+
+#[cfg(target_os = "macos")]
+fn master_key_from(bytes: &[u8]) -> Result<MasterKey, VaultError> {
+    if bytes.len() != 32 {
+        return Err(VaultError::Malformed);
     }
+    let mut key = Zeroizing::new([0u8; 32]);
+    key.copy_from_slice(bytes);
+    Ok(key)
 }
 
 /// errSecItemNotFound.
@@ -217,39 +274,23 @@ const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
 /// Whether a master key is stored, without reading it.
 #[cfg(target_os = "macos")]
 pub fn has_master_key() -> Result<bool, VaultError> {
-    use security_framework::item::{ItemClass, ItemSearchOptions};
-    match ItemSearchOptions::new()
-        .class(ItemClass::generic_password())
-        .service(KEYCHAIN_SERVICE)
-        .account(KEYCHAIN_ACCOUNT)
-        .load_attributes(true)
-        .search()
-    {
-        Ok(found) => Ok(!found.is_empty()),
-        Err(err) if err.code() == ERR_SEC_ITEM_NOT_FOUND => Ok(false),
-        Err(err) => Err(VaultError::Keychain(err.to_string())),
-    }
+    let (protected, login) = master_key_items(None);
+    key_store::exists(&protected, &login)
 }
 
-/// Persist the master key in the Keychain (this-device login keychain).
+/// Keep the master key this device only, in the protected keychain where the
+/// build can reach it.
 #[cfg(target_os = "macos")]
 fn keychain_store(key: &MasterKey) -> Result<(), VaultError> {
-    use security_framework::passwords::set_generic_password;
-
-    keychain_delete()?;
-    set_generic_password(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, key.as_ref())
-        .map_err(|err| VaultError::Keychain(err.to_string()))
+    let (protected, login) = master_key_items(None);
+    key_store::store(&protected, &login, key.as_ref())
 }
 
 /// Remove the master key (renders all stored credentials undecryptable).
 #[cfg(target_os = "macos")]
 pub fn keychain_delete() -> Result<(), VaultError> {
-    use security_framework::passwords::delete_generic_password;
-    match delete_generic_password(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT) {
-        Ok(()) => Ok(()),
-        Err(err) if err.code() == ERR_SEC_ITEM_NOT_FOUND => Ok(()),
-        Err(err) => Err(VaultError::Keychain(err.to_string())),
-    }
+    let (protected, login) = master_key_items(None);
+    key_store::delete(&protected, &login)
 }
 
 /// Keychain account for the session-cookie encryption key (distinct from the

@@ -76,7 +76,7 @@ blake2 = "0.10"
 icu_normalizer = { version = "2.2", default-features = false, features = ["compiled_data"] }
 rand = "0.8"
 zeroize = { version = "1", features = ["derive"] }
-security-framework = "2.11"
+security-framework = { version = "3.7", features = ["OSX_10_15"] }
 # Passphrase key derivation for portable encrypted backups.
 argon2 = { version = "0.5", features = ["zeroize"] }
 

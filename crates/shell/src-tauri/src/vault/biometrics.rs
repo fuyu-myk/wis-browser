@@ -10,17 +10,43 @@
 //!
 //! Either way the API is a simple `async fn -> bool`.
 
+/// The device owner passed the check. On macOS it carries the passed
+/// `LAContext`, which the keychain accepts for the vault key too.
+pub(crate) struct Approval(Option<wis_secrets::AuthContext>);
+
+impl Approval {
+    /// A pass with no context to hand on: a vault password, or Windows Hello.
+    pub(crate) fn plain() -> Self {
+        Self(None)
+    }
+
+    pub(crate) fn into_context(self) -> Option<wis_secrets::AuthContext> {
+        self.0
+    }
+}
+
 /// Prompt the device owner to authenticate (Touch ID / Windows Hello, with the
-/// OS password/PIN fallback where the platform offers one). Returns `true` only
-/// on success. Unsupported platforms return `false`.
-pub async fn authenticate(reason: String) -> bool {
-    tokio::task::spawn_blocking(move || authenticate_blocking(&reason))
+/// OS password/PIN fallback where the platform offers one). `None` unless they
+/// pass; unsupported platforms never do.
+pub(crate) async fn authenticate(reason: String) -> Option<Approval> {
+    tokio::task::spawn_blocking(move || approve(&reason))
         .await
-        .unwrap_or(false)
+        .ok()
+        .flatten()
 }
 
 #[cfg(target_os = "macos")]
-fn authenticate_blocking(reason: &str) -> bool {
+fn approve(reason: &str) -> Option<Approval> {
+    authenticate_blocking(reason).map(|context| Approval(Some(context)))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn approve(reason: &str) -> Option<Approval> {
+    authenticate_blocking(reason).then(Approval::plain)
+}
+
+#[cfg(target_os = "macos")]
+fn authenticate_blocking(reason: &str) -> Option<wis_secrets::AuthContext> {
     use block2::RcBlock;
     use objc2::runtime::{AnyObject, Bool};
     use objc2::{class, msg_send};
@@ -35,12 +61,12 @@ fn authenticate_blocking(reason: &str) -> bool {
     unsafe {
         let ctx: *mut AnyObject = msg_send![class!(LAContext), new];
         if ctx.is_null() {
-            return false;
+            return None;
         }
 
-        let reason_c = match CString::new(reason) {
-            Ok(s) => s,
-            Err(_) => return false,
+        let Ok(reason_c) = CString::new(reason) else {
+            let _: () = msg_send![ctx, release];
+            return None;
         };
         let reason_ns: *mut AnyObject =
             msg_send![class!(NSString), stringWithUTF8String: reason_c.as_ptr()];
@@ -62,9 +88,12 @@ fn authenticate_blocking(reason: &str) -> bool {
             reply: &*reply,
         ];
 
-        let result = rx.recv_timeout(Duration::from_secs(120)).unwrap_or(false);
+        if rx.recv_timeout(Duration::from_secs(120)).unwrap_or(false) {
+            // SAFETY: `ctx` is the +1 LAContext from `new` above, just passed.
+            return Some(wis_secrets::AuthContext::from_owned(ctx.cast()));
+        }
         let _: () = msg_send![ctx, release];
-        result
+        None
     }
 }
 

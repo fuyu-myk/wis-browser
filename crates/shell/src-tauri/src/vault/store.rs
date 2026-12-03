@@ -11,6 +11,7 @@ use wis_secrets::{password_vault, MasterKey, VaultError};
 use zeroize::Zeroizing;
 
 use crate::state::AppState;
+use crate::vault::biometrics::Approval;
 use crate::vault::passwords::{unsupported, vault_err};
 
 const FREE_TRIES: u32 = 3;
@@ -165,23 +166,23 @@ pub(crate) fn check_new_password(password: &str) -> WisResult<()> {
 }
 
 /// User confirmation through a biometric check, or with `password`
-/// on platforms without biometrics.
+/// on platforms without biometrics; `None` when the user does not confirm.
 pub(crate) async fn confirm_user(
     state: &State<'_, AppState>,
     reason: &str,
     password: Option<&str>,
-) -> WisResult<bool> {
+) -> WisResult<Option<Approval>> {
     if !uses_password() {
         return Ok(crate::vault::biometrics::authenticate(reason.to_string()).await);
     }
     let Some(password) = password else {
-        return Ok(false);
+        return Ok(None);
     };
     let password = Zeroizing::new(password.to_string());
     let mut slot = state.vault_key.lock().await;
     let key = blocking(move || open_with_password(&password)).await?;
     *slot = Some(key);
-    Ok(true)
+    Ok(Some(Approval::plain()))
 }
 
 /// Set up a vault sealed with `password`, for a device with no vault and no
