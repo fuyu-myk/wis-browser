@@ -15,7 +15,9 @@ static ASKING: std::sync::Mutex<BTreeSet<String>> = std::sync::Mutex::new(BTreeS
 
 #[cfg(target_os = "macos")]
 fn asking_windows() -> std::sync::MutexGuard<'static, BTreeSet<String>> {
-    ASKING.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    ASKING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// A window's place in [`ASKING`], given up however its ask ends.
@@ -85,13 +87,22 @@ async fn ask(app: AppHandle, place: Asking) {
         let preferred: Vec<String> = workspace
             .and_then(|w| w.active_tab_id)
             .into_iter()
-            .chain(workspace.into_iter().chain(others).flat_map(|w| w.tab_order.iter().copied()))
+            .chain(
+                workspace
+                    .into_iter()
+                    .chain(others)
+                    .flat_map(|w| w.tab_order.iter().copied()),
+            )
             .map(|id| format!("tab-{}", id.as_uuid()))
             .collect();
         let before = Before {
             workspace: shown,
             primary: browser.active_workspace_id,
-            actives: browser.workspaces.iter().map(|w| (w.id, w.active_tab_id)).collect(),
+            actives: browser
+                .workspaces
+                .iter()
+                .map(|w| (w.id, w.active_tab_id))
+                .collect(),
         };
         (preferred, before)
     };
@@ -134,7 +145,10 @@ async fn close_now(
 ) -> Option<bool> {
     let (closing, label, asked) = (app.clone(), window.to_owned(), asked.clone());
     let closed = crate::tabs::handover::on_main(app, move || {
-        if tab_labels(&closing, &label).iter().any(|tab| !asked.contains(tab)) {
+        if tab_labels(&closing, &label)
+            .iter()
+            .any(|tab| !asked.contains(tab))
+        {
             return false;
         }
 
@@ -174,7 +188,11 @@ async fn put_back(app: &AppHandle, window: &str, before: &Before, asked: &BTreeS
     let mine: Vec<(WorkspaceId, Option<TabId>)> = before
         .actives
         .iter()
-        .filter(|(id, _)| state.window_for_workspace(*id, &live).is_none_or(|w| w == window))
+        .filter(|(id, _)| {
+            state
+                .window_for_workspace(*id, &live)
+                .is_none_or(|w| w == window)
+        })
         .copied()
         .collect();
     let primary = (window == crate::chrome::multi_window::MAIN_WINDOW).then_some(before.primary);
@@ -189,7 +207,8 @@ async fn put_back(app: &AppHandle, window: &str, before: &Before, asked: &BTreeS
         return;
     }
 
-    let put = crate::commands::mutate_unit(app, &state, |s| Ok(restore(s).unwrap_or_else(|| s.clone())));
+    let put =
+        crate::commands::mutate_unit(app, &state, |s| Ok(restore(s).unwrap_or_else(|| s.clone())));
     if let Err(err) = put.await {
         log::warn!("tabs shown before {window} closed not restored: {err}");
     }
@@ -204,7 +223,11 @@ fn restored(
     primary: Option<WorkspaceId>,
     asked: &BTreeSet<TabId>,
 ) -> Option<BrowserState> {
-    let now: Vec<_> = s.workspaces.iter().map(|w| (w.id, w.active_tab_id)).collect();
+    let now: Vec<_> = s
+        .workspaces
+        .iter()
+        .map(|w| (w.id, w.active_tab_id))
+        .collect();
     let tabs = shown_again(mine, &now, |tab| asked.contains(&tab));
     let primary = primary
         .filter(|id| *id != s.active_workspace_id)
@@ -213,7 +236,10 @@ fn restored(
         return None;
     }
     let start = primary.unwrap_or_else(|| s.clone());
-    Some(tabs.into_iter().fold(start, |next, tab| next.with_active_tab(tab).unwrap_or(next)))
+    Some(
+        tabs.into_iter()
+            .fold(start, |next, tab| next.with_active_tab(tab).unwrap_or(next)),
+    )
 }
 
 /// The tab each workspace showed before, where one of `asked` took its place.
@@ -306,7 +332,13 @@ mod tests {
 
     #[test]
     fn each_workspace_gets_back_the_tab_a_page_that_asked_replaced() {
-        let before = [(1, Some(10)), (2, Some(20)), (3, Some(30)), (4, None), (5, Some(50))];
+        let before = [
+            (1, Some(10)),
+            (2, Some(20)),
+            (3, Some(30)),
+            (4, None),
+            (5, Some(50)),
+        ];
         let now = [(1, Some(11)), (2, Some(21)), (3, Some(30)), (4, Some(41))];
         let asked = |tab| tab == 11 || tab == 30 || tab == 41;
         assert_eq!(shown_again(&before, &now, asked), [10]);

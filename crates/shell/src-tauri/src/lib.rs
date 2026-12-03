@@ -224,7 +224,10 @@ pub fn run() {
                             if chrome::window_close::hold(&app_handle, "main") {
                                 api.prevent_close();
                             } else {
-                                platform::webview_close::terminate_window_pages(&app_handle, "main");
+                                platform::webview_close::terminate_window_pages(
+                                    &app_handle,
+                                    "main",
+                                );
                             }
                         }
                         tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {

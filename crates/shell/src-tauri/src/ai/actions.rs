@@ -233,7 +233,9 @@ pub async fn ai_close_tabs(
     };
     let mut closed = Vec::with_capacity(reads.len());
     for read in reads {
-        if crate::commands::close_tab_asking(app.clone(), state.clone(), read.id, None, None).await? {
+        if crate::commands::close_tab_asking(app.clone(), state.clone(), read.id, None, None)
+            .await?
+        {
             closed.push(read);
         }
     }

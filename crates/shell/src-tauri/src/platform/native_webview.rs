@@ -96,7 +96,9 @@ mod tests {
             .verify_sel::<(), *mut AnyObject>(sel!(_committedURL))
             .unwrap();
         webview.verify_sel::<(), Bool>(sel!(isLoading)).unwrap();
-        webview.verify_sel::<(), *mut AnyObject>(sel!(title)).unwrap();
+        webview
+            .verify_sel::<(), *mut AnyObject>(sel!(title))
+            .unwrap();
         webview.verify_sel::<(), Bool>(sel!(_tryClose)).unwrap();
     }
 }

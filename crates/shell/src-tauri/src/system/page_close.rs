@@ -110,7 +110,8 @@ impl<S: Settle> Closes<S> {
 
     /// WebKit closed the page at `now`.
     pub fn closed(&mut self, label: &str, now: Instant) {
-        let heard = |pending: &Pending<S>| pending.asked || now.duration_since(pending.since) < DEADLINE;
+        let heard =
+            |pending: &Pending<S>| pending.asked || now.duration_since(pending.since) < DEADLINE;
         if self.tabs.get(label).is_some_and(heard) {
             self.settle(label, true);
         }
@@ -118,7 +119,11 @@ impl<S: Settle> Closes<S> {
 
     /// The page finished with close `id`, without asking or after Leave.
     pub fn answered(&mut self, label: &str, id: u64) {
-        if self.tabs.get(label).is_some_and(|pending| pending.id == id && (!pending.asked || pending.left)) {
+        if self
+            .tabs
+            .get(label)
+            .is_some_and(|pending| pending.id == id && (!pending.asked || pending.left))
+        {
             self.settle(label, true);
         }
     }
@@ -147,7 +152,11 @@ impl<S: Settle> Closes<S> {
     }
 
     pub fn withdraw(&mut self, label: &str) {
-        if self.tabs.get(label).is_some_and(|pending| pending.asked && !pending.left) {
+        if self
+            .tabs
+            .get(label)
+            .is_some_and(|pending| pending.asked && !pending.left)
+        {
             self.settle(label, false);
         }
     }
@@ -198,7 +207,11 @@ pub async fn may_close(app: &tauri::AppHandle, label: &str) -> bool {
 
 /// [`may_close`], for a tab of a window whose close asks its pages when
 /// `closing_window`.
-pub(crate) async fn may_close_with(app: &tauri::AppHandle, label: &str, closing_window: bool) -> bool {
+pub(crate) async fn may_close_with(
+    app: &tauri::AppHandle,
+    label: &str,
+    closing_window: bool,
+) -> bool {
     #[cfg(target_os = "macos")]
     {
         use tauri::Manager;
@@ -241,7 +254,8 @@ pub(crate) async fn may_close_with(app: &tauri::AppHandle, label: &str, closing_
                 return answer.unwrap_or(true);
             }
             let tab = label.to_owned();
-            let give_up = move || CLOSES.with_borrow_mut(|closes| closes.give_up(&tab, Instant::now()));
+            let give_up =
+                move || CLOSES.with_borrow_mut(|closes| closes.give_up(&tab, Instant::now()));
             if app.run_on_main_thread(give_up).is_err() {
                 return true;
             }
@@ -273,7 +287,13 @@ async fn route_for(app: &tauri::AppHandle, webview: &tauri::Webview, closing: bo
     let own = webview.window().label().to_owned();
     let state = app.state::<crate::state::AppState>();
     let workspace = match crate::tabs::busy::tab_of_label(webview.label()) {
-        Some(id) => state.browser.lock().await.tab(id).ok().map(|tab| tab.workspace_id),
+        Some(id) => state
+            .browser
+            .lock()
+            .await
+            .tab(id)
+            .ok()
+            .map(|tab| tab.workspace_id),
         None => None,
     };
     let live = crate::chrome::multi_window::is_live(app);

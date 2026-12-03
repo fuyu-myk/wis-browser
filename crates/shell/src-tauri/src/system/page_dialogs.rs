@@ -121,7 +121,9 @@ impl<R> Waiting<R> {
 
     /// Whether tab `label`'s page waits on an alert, confirm or prompt.
     pub fn has_dialog(&self, label: &str) -> bool {
-        self.dialogs.iter().any(|held| !held.leave && held.tab == label)
+        self.dialogs
+            .iter()
+            .any(|held| !held.leave && held.tab == label)
     }
 
     /// Takes the dialogs whose card is in `window`.
@@ -207,7 +209,10 @@ fn asker(page_url: Option<&str>, host: &str, main_frame: bool) -> (Option<String
 
 /// A prompt's answer, or why it cannot be sent.
 fn checked_answer(text: Option<String>) -> WisResult<Option<String>> {
-    if text.as_ref().is_some_and(|text| text.chars().count() > MAX_ANSWER) {
+    if text
+        .as_ref()
+        .is_some_and(|text| text.chars().count() > MAX_ANSWER)
+    {
         return Err(WisError::InvalidInput {
             message: "that answer is too long".into(),
         });
@@ -284,7 +289,13 @@ pub fn install(app: AppHandle) {
 /// On the main thread: raises the card for `dialog`, or gives the engine's
 /// default where this webview may not show one.
 #[cfg(target_os = "macos")]
-fn offer(app: &AppHandle, label: String, page: Option<&str>, dialog: wry::PageDialog, reply: Reply) {
+fn offer(
+    app: &AppHandle,
+    label: String,
+    page: Option<&str>,
+    dialog: wry::PageDialog,
+    reply: Reply,
+) {
     use tauri::Manager;
 
     use super::http_auth::{prompts_for, shows_cards};
@@ -313,7 +324,10 @@ fn offer(app: &AppHandle, label: String, page: Option<&str>, dialog: wry::PageDi
             waiting.add(&label, &window, reply)
         }
     });
-    let Waits { id: request_id, offer_stop } = match added {
+    let Waits {
+        id: request_id,
+        offer_stop,
+    } = match added {
         Ok(waits) => waits,
         Err(reply) => return drop(reply),
     };
@@ -631,7 +645,13 @@ mod tests {
         let mut waiting = Waiting::default();
         let first = waiting.add("tab-a", "main", ()).ok().unwrap().id;
         waiting.take(first);
-        assert!(!waiting.add_leave("tab-a", "main", ()).ok().unwrap().offer_stop);
+        assert!(
+            !waiting
+                .add_leave("tab-a", "main", ())
+                .ok()
+                .unwrap()
+                .offer_stop
+        );
         assert!(waiting.add("tab-a", "main", ()).ok().unwrap().offer_stop);
         let mut fresh = Waiting::default();
         fresh.add_leave("tab-a", "main", ()).ok().unwrap();
@@ -674,9 +694,16 @@ mod tests {
         let mut waiting = Waiting::default();
         let alert = waiting.add("tab-a", "win-2", "alert").ok().unwrap().id;
         waiting.add("tab-b", "main", "other").ok().unwrap();
-        let leave = waiting.add_leave("tab-c", "win-2", "leave").ok().unwrap().id;
+        let leave = waiting
+            .add_leave("tab-c", "win-2", "leave")
+            .ok()
+            .unwrap()
+            .id;
         let gone = waiting.take_window("win-2");
-        let gone: Vec<_> = gone.iter().map(|held| (held.id, held.tab.as_str(), held.leave)).collect();
+        let gone: Vec<_> = gone
+            .iter()
+            .map(|held| (held.id, held.tab.as_str(), held.leave))
+            .collect();
         assert_eq!(gone, [(alert, "tab-a", false), (leave, "tab-c", true)]);
         assert!(waiting.take_window("win-2").is_empty());
         assert_eq!(waiting.take_label("tab-b").len(), 1);
@@ -697,8 +724,16 @@ mod tests {
     fn ok_and_cancel_reach_the_right_dialog() {
         let log = Rc::new(RefCell::new(Vec::new()));
         let mut waiting = Waiting::default();
-        let first = waiting.add("tab-a", "main", Fake(log.clone())).ok().unwrap().id;
-        let second = waiting.add("tab-a", "main", Fake(log.clone())).ok().unwrap().id;
+        let first = waiting
+            .add("tab-a", "main", Fake(log.clone()))
+            .ok()
+            .unwrap()
+            .id;
+        let second = waiting
+            .add("tab-a", "main", Fake(log.clone()))
+            .ok()
+            .unwrap()
+            .id;
         settle(waiting.take(second).unwrap(), true, Some("typed"));
         settle(waiting.take(first).unwrap(), false, Some("ignored"));
         assert!(waiting.take(first).is_none());
@@ -709,7 +744,11 @@ mod tests {
     fn ok_without_text_answers_a_prompt_with_empty_text() {
         let log = Rc::new(RefCell::new(Vec::new()));
         let mut waiting = Waiting::default();
-        let id = waiting.add("tab-a", "main", Fake(log.clone())).ok().unwrap().id;
+        let id = waiting
+            .add("tab-a", "main", Fake(log.clone()))
+            .ok()
+            .unwrap()
+            .id;
         settle(waiting.take(id).unwrap(), true, None);
         assert_eq!(*log.borrow(), ["ok:"]);
     }
@@ -725,15 +764,30 @@ mod tests {
     #[test]
     fn the_card_names_who_asked() {
         let page = Some("https://shop.example.com/cart");
-        assert_eq!(asker(page, "shop.example.com", true), (Some("shop.example.com".into()), false));
-        assert_eq!(asker(page, "shop.example.com", false), (Some("shop.example.com".into()), false));
-        assert_eq!(asker(page, "ads.tracker.net", false), (Some("ads.tracker.net".into()), true));
-        assert_eq!(asker(Some("file:///Users/me/a.html"), "", true), (None, false));
+        assert_eq!(
+            asker(page, "shop.example.com", true),
+            (Some("shop.example.com".into()), false)
+        );
+        assert_eq!(
+            asker(page, "shop.example.com", false),
+            (Some("shop.example.com".into()), false)
+        );
+        assert_eq!(
+            asker(page, "ads.tracker.net", false),
+            (Some("ads.tracker.net".into()), true)
+        );
+        assert_eq!(
+            asker(Some("file:///Users/me/a.html"), "", true),
+            (None, false)
+        );
         // A sandboxed or `data:` frame has no host, and is still not the page.
         assert_eq!(asker(page, "", false), (None, true));
         // Mid-navigation the tab's URL is already the next site's.
         let next = Some("https://next.example.org/");
-        assert_eq!(asker(next, "shop.example.com", true), (Some("shop.example.com".into()), false));
+        assert_eq!(
+            asker(next, "shop.example.com", true),
+            (Some("shop.example.com".into()), false)
+        );
     }
 
     #[test]
@@ -761,7 +815,10 @@ mod tests {
     #[test]
     fn a_prompt_answer_has_a_size_limit() {
         assert_eq!(checked_answer(None).unwrap(), None);
-        assert_eq!(checked_answer(Some("fine".into())).unwrap().as_deref(), Some("fine"));
+        assert_eq!(
+            checked_answer(Some("fine".into())).unwrap().as_deref(),
+            Some("fine")
+        );
         let err = checked_answer(Some("x".repeat(MAX_ANSWER + 1))).unwrap_err();
         assert!(matches!(err, WisError::InvalidInput { .. }));
     }
