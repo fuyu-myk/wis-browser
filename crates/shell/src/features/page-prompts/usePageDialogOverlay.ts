@@ -18,6 +18,7 @@ import { useOverlay } from '@/hooks/useOverlay'
 import { watchLayout } from '@/lib/layoutWatch'
 
 const REQUEST_EVENT = 'wis-page-dialog-request'
+const REVEAL_EVENT = 'wis-page-dialog-reveal'
 export const DISMISS_EVENT = 'wis-page-dialog-dismiss'
 export const SHOW_EVENT = 'wis-pagedialog-show'
 export const HIDE_EVENT = 'wis-pagedialog-hide'
@@ -45,6 +46,15 @@ export interface PageDialogRequest {
   embedded: boolean
   offerStop: boolean
   closing: boolean
+  /** The chrome may bring the closing tab forward to ask. */
+  bring: boolean
+}
+
+/** A tab whose leave card waits out of view: brought forward when `bring`, else shown over the content area. */
+interface RevealRequest {
+  window: string
+  tab: string
+  bring: boolean
 }
 
 /** A card's signal to the chrome, scoped to its window. */
@@ -94,6 +104,9 @@ export function usePageDialogOverlay(hostRef: RefObject<HTMLElement>, paneKey: s
       if (inPane || !req.closing || !hostRef.current) return inPane
       return rectIn(hostRef.current, req)
     }
+
+    const tabOf = (label: string) =>
+      label.startsWith(TAB_PREFIX) ? (label.slice(TAB_PREFIX.length) as TabId) : null
 
     const bringForward = async (id: TabId) => {
       const current = stateRef.current
@@ -163,11 +176,20 @@ export function usePageDialogOverlay(hostRef: RefObject<HTMLElement>, paneKey: s
       if (!queueRef.current.some((r) => r.requestId === e.payload.requestId)) {
         queueRef.current.push(e.payload)
       }
-      if (e.payload.closing && e.payload.tab.startsWith(TAB_PREFIX)) {
-        const id = e.payload.tab.slice(TAB_PREFIX.length) as TabId
+      const id = e.payload.closing ? tabOf(e.payload.tab) : null
+      if (id) {
         holdTabClose(id)
-        if (!paneOf(e.payload)) void bringForward(id)
+        if (e.payload.bring && !paneOf(e.payload)) void bringForward(id)
       }
+      void reconsider()
+    }).then(keep)
+
+    void listen<RevealRequest>(REVEAL_EVENT, (e) => {
+      const id = e.payload.window === own ? tabOf(e.payload.tab) : null
+      const waiting = queueRef.current.find((r) => r.tab === e.payload.tab && r.kind === 'leave')
+      if (!id || !waiting || paneOf(waiting)) return
+      queueRef.current = queueRef.current.map((r) => (r === waiting ? { ...r, closing: true } : r))
+      if (e.payload.bring) void bringForward(id)
       void reconsider()
     }).then(keep)
 

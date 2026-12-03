@@ -220,8 +220,12 @@ pub fn run() {
                 main.on_window_event(move |event| {
                     match event {
                         // Same page teardown as secondary windows (windows.rs).
-                        tauri::WindowEvent::CloseRequested { .. } => {
-                            platform::webview_close::terminate_window_pages(&app_handle, "main");
+                        tauri::WindowEvent::CloseRequested { api, .. } => {
+                            if chrome::window_close::hold(&app_handle, "main") {
+                                api.prevent_close();
+                            } else {
+                                platform::webview_close::terminate_window_pages(&app_handle, "main");
+                            }
                         }
                         tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
                             chrome::multi_window::record_window_geometry(&app_handle, "main");

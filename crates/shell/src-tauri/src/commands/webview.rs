@@ -443,6 +443,7 @@ pub async fn create_tab_webview(
                     let forget = move || {
                         crate::system::http_auth::forget(&app_for_auth, &label);
                         crate::system::page_dialogs::forget(&app_for_auth, &label);
+                        crate::system::page_close::withdrawn(&label);
                     };
                     if let Err(err) = app.run_on_main_thread(forget) {
                         log::debug!("sign-in prompts and page dialogs kept on navigation: {err}");

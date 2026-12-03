@@ -128,11 +128,15 @@ pub async fn spawn_window(
                 let app_for_event = app_for_build.clone();
                 let label_for_event = label_for_build.clone();
                 window.on_window_event(move |event| match event {
-                    tauri::WindowEvent::CloseRequested { .. } => {
-                        crate::platform::webview_close::terminate_window_pages(
-                            &app_for_event,
-                            &label_for_event,
-                        );
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
+                        if super::window_close::hold(&app_for_event, &label_for_event) {
+                            api.prevent_close();
+                        } else {
+                            crate::platform::webview_close::terminate_window_pages(
+                                &app_for_event,
+                                &label_for_event,
+                            );
+                        }
                     }
                     tauri::WindowEvent::Destroyed => {
                         prompts_closed_with(&app_for_event, &label_for_event);
@@ -523,6 +527,7 @@ pub(crate) fn removal(
 pub(crate) fn prompts_closed_with(app: &AppHandle, window: &str) {
     crate::protection::permissions::refuse_pending_in(app, window);
     crate::system::app_launch::drop_pending_in(app, window);
+    crate::system::page_dialogs::window_gone(app, window);
 }
 
 /// The window that keeps its binding once closed. It reopens on that
