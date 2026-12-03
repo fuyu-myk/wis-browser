@@ -3,7 +3,7 @@
 
 use zeroize::Zeroizing;
 
-use crate::VaultError;
+use crate::{MasterKey, VaultError};
 
 pub(crate) type Secret = Zeroizing<Vec<u8>>;
 
@@ -20,6 +20,10 @@ pub(crate) trait Store {
     /// Succeeds when there is nothing to delete.
     fn delete(&self) -> Result<(), StoreError>;
     fn exists(&self) -> Result<bool, StoreError>;
+    /// Names the key in logs.
+    fn name(&self) -> &'static str {
+        "a key"
+    }
 }
 
 /// The key, from the protected store, else from the login store, moving it
@@ -47,20 +51,32 @@ pub(crate) fn load(
 /// login copy, and removes a protected copy that reads back wrong.
 fn move_across(protected: &impl Store, login: &impl Store, secret: &Secret) {
     if let Err(err) = protected.store(secret) {
-        log::warn!("keychain: a key stays in the login keychain: {err:?}");
+        log::warn!(
+            "keychain: {} stays in the login keychain: {err:?}",
+            protected.name()
+        );
         return;
     }
     match protected.load() {
         Ok(Some(copy)) if copy == *secret => {
             if let Err(err) = login.delete() {
-                log::warn!("keychain: the login copy of a moved key stays: {err:?}");
+                log::warn!(
+                    "keychain: the login copy of moved {} stays: {err:?}",
+                    protected.name()
+                );
             }
         }
         read_back => {
-            log::warn!("keychain: a moved key read back wrong, so it stays in the login keychain");
+            log::warn!(
+                "keychain: moved {} read back wrong, so it stays in the login keychain",
+                protected.name()
+            );
             if matches!(read_back, Ok(Some(_))) {
                 if let Err(err) = protected.delete() {
-                    log::warn!("keychain: a wrong protected copy stays: {err:?}");
+                    log::warn!(
+                        "keychain: a wrong protected copy of {} stays: {err:?}",
+                        protected.name()
+                    );
                 }
             }
         }
@@ -77,13 +93,40 @@ pub(crate) fn store(
     match protected.store(secret) {
         Ok(()) => {
             if let Err(err) = login.delete() {
-                log::warn!("keychain: the login copy of a replaced key stays: {err:?}");
+                log::warn!(
+                    "keychain: the login copy of replaced {} stays: {err:?}",
+                    protected.name()
+                );
             }
             Ok(())
         }
         Err(StoreError::Unavailable) => login.store(secret).map_err(failed),
         Err(StoreError::Failed(err)) => Err(err),
     }
+}
+
+/// The kept 32-byte key, or one from `new`, kept, when there is none. A key
+/// that cannot be read is an error and never replaced.
+pub(crate) fn key_or_new(
+    protected: &impl Store,
+    login: &impl Store,
+    new: impl FnOnce() -> MasterKey,
+) -> Result<MasterKey, VaultError> {
+    if let Some(bytes) = load(protected, login)? {
+        return fixed_key(&bytes);
+    }
+    let key = new();
+    store(protected, login, key.as_ref())?;
+    Ok(key)
+}
+
+pub(crate) fn fixed_key(bytes: &[u8]) -> Result<MasterKey, VaultError> {
+    if bytes.len() != 32 {
+        return Err(VaultError::Malformed);
+    }
+    let mut key = Zeroizing::new([0u8; 32]);
+    key.copy_from_slice(bytes);
+    Ok(key)
 }
 
 pub(crate) fn delete(protected: &impl Store, login: &impl Store) -> Result<(), VaultError> {
@@ -119,7 +162,10 @@ impl<A: Store, B: Store> Store for Adopting<A, B> {
         let found = earlier.load()?;
         if let Some(secret) = &found {
             if let Err(err) = self.own.store(secret) {
-                log::warn!("keychain: an earlier build's key was not copied: {err:?}");
+                log::warn!(
+                    "keychain: an earlier build's {} was not copied: {err:?}",
+                    self.own.name()
+                );
             }
         }
         Ok(found)
@@ -131,6 +177,10 @@ impl<A: Store, B: Store> Store for Adopting<A, B> {
 
     fn delete(&self) -> Result<(), StoreError> {
         self.own.delete()
+    }
+
+    fn name(&self) -> &'static str {
+        self.own.name()
     }
 
     fn exists(&self) -> Result<bool, StoreError> {
@@ -350,23 +400,94 @@ mod tests {
         assert!(!exists(&Fake::default(), &Fake::default()).unwrap());
     }
 
+    struct Broken;
+
+    impl Store for Broken {
+        fn load(&self) -> Result<Option<Secret>, StoreError> {
+            Err(StoreError::Failed(VaultError::Keychain("broken".into())))
+        }
+        fn store(&self, _: &[u8]) -> Result<(), StoreError> {
+            Err(StoreError::Failed(VaultError::Keychain("broken".into())))
+        }
+        fn delete(&self) -> Result<(), StoreError> {
+            Err(StoreError::Failed(VaultError::Keychain("broken".into())))
+        }
+        fn exists(&self) -> Result<bool, StoreError> {
+            Err(StoreError::Failed(VaultError::Keychain("broken".into())))
+        }
+    }
+
+    fn never() -> MasterKey {
+        panic!("must not make a key")
+    }
+
+    #[test]
+    fn a_missing_key_is_made_and_kept() {
+        let (protected, login) = (Fake::default(), Fake::default());
+        let key = key_or_new(&protected, &login, || Zeroizing::new([7; 32])).unwrap();
+        assert_eq!(*key, [7; 32]);
+        assert_eq!(protected.held(), Some(vec![7; 32]));
+        assert_eq!(*key_or_new(&protected, &login, never).unwrap(), [7; 32]);
+    }
+
+    #[test]
+    fn a_missing_key_is_kept_in_the_login_store_without_the_protected_one() {
+        let (protected, login) = (Fake::unavailable(), Fake::default());
+        key_or_new(&protected, &login, || Zeroizing::new([7; 32])).unwrap();
+        assert_eq!(login.held(), Some(vec![7; 32]));
+    }
+
+    #[test]
+    fn a_kept_key_is_used_as_it_is() {
+        let (protected, login) = (Fake::default(), Fake::holding(&[3; 32]));
+        assert_eq!(*key_or_new(&protected, &login, never).unwrap(), [3; 32]);
+        assert_eq!(protected.held(), Some(vec![3; 32]));
+    }
+
+    #[test]
+    fn a_key_that_cannot_be_read_or_kept_is_never_replaced() {
+        let short = Fake::holding(b"short");
+        assert!(matches!(
+            key_or_new(&short, &Fake::default(), never),
+            Err(VaultError::Malformed)
+        ));
+        assert_eq!(short.held(), Some(b"short".to_vec()));
+        assert!(matches!(
+            key_or_new(&Broken, &Fake::default(), never),
+            Err(VaultError::Keychain(_))
+        ));
+        let refuses = Fake {
+            refuses: true,
+            ..Fake::default()
+        };
+        assert!(matches!(
+            key_or_new(&refuses, &Fake::default(), || Zeroizing::new([7; 32])),
+            Err(VaultError::Keychain(_))
+        ));
+    }
+
+    #[test]
+    fn a_login_key_that_cannot_be_read_is_never_replaced() {
+        let protected = Fake::default();
+        assert!(matches!(
+            key_or_new(&protected, &Broken, never),
+            Err(VaultError::Keychain(_))
+        ));
+        assert_eq!(protected.held(), None);
+
+        let adopting = Adopting {
+            own: Fake::default(),
+            earlier: Some(Broken),
+        };
+        assert!(matches!(
+            key_or_new(&Fake::unavailable(), &adopting, never),
+            Err(VaultError::Keychain(_))
+        ));
+        assert_eq!(adopting.own.held(), None);
+    }
+
     #[test]
     fn a_protected_store_error_is_not_hidden_by_the_login_store() {
-        struct Broken;
-        impl Store for Broken {
-            fn load(&self) -> Result<Option<Secret>, StoreError> {
-                Err(StoreError::Failed(VaultError::Keychain("broken".into())))
-            }
-            fn store(&self, _: &[u8]) -> Result<(), StoreError> {
-                Err(StoreError::Failed(VaultError::Keychain("broken".into())))
-            }
-            fn delete(&self) -> Result<(), StoreError> {
-                Err(StoreError::Failed(VaultError::Keychain("broken".into())))
-            }
-            fn exists(&self) -> Result<bool, StoreError> {
-                Err(StoreError::Failed(VaultError::Keychain("broken".into())))
-            }
-        }
         let login = Fake::holding(b"old");
         assert!(matches!(
             load(&Broken, &login),

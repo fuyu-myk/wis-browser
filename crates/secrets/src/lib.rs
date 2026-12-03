@@ -11,10 +11,11 @@
 //!   via `LocalAuthentication`, or Windows Hello via `UserConsentVerifier`,
 //!   enforced by the shell before calling [`master_key_or_new`]); the
 //!   in-memory copy zeroizes on drop.
-//! - **AI provider key:** A variable-length UTF-8 API key, stored under its own
-//!   dedicated account, distinct from the vault master key and the session-cookie
-//!   key. Like the session-cookie key, it is not biometric-gated. Returns
-//!   `Zeroizing<Vec<u8>>` because the length is arbitrary.
+//! - **Session-cookie and AI provider keys:** each under its own account in the
+//!   same store as the master key, but not biometric-gated: macOS hands them
+//!   to Wis without asking once the Mac has been unlocked since it started.
+//!   The AI key is a variable-length UTF-8 API key, returned as
+//!   `Zeroizing<Vec<u8>>`.
 //!
 //! The `keychain_*` names are the cross-platform key-store surface; on Windows
 //! they are DPAPI-on-disk, not a literal keychain.
@@ -209,39 +210,71 @@ pub fn decrypt_for(
 /// Where every build kept its keys in the login keychain.
 #[cfg(target_os = "macos")]
 const KEYCHAIN_SERVICE: &str = "dev.wis.browser.vault";
-/// A development build's own vault key.
+/// A development build's own keys.
 #[cfg(target_os = "macos")]
 const DEV_SERVICE: &str = "dev.wis.browser.vault.debug";
 #[cfg(target_os = "macos")]
 const KEYCHAIN_ACCOUNT: &str = "master-key";
 
-/// The master key's protected item, read with `auth`, and its login-keychain
+#[cfg(target_os = "macos")]
+type KeyItems<'a> = (
+    keychain::ProtectedItem<'a>,
+    key_store::Adopting<keychain::LoginItem, keychain::LoginItem>,
+);
+
+/// A key's protected item, read with `auth`, and its login-keychain
 /// predecessor; a development build's adopts the shared key the first time.
 #[cfg(target_os = "macos")]
-fn master_key_items(
-    auth: Option<&AuthContext>,
-) -> (
-    keychain::ProtectedItem<'_>,
-    key_store::Adopting<keychain::LoginItem, keychain::LoginItem>,
-) {
+fn key_items<'a>(
+    account: &'static str,
+    access: keychain::Access,
+    auth: Option<&'a AuthContext>,
+) -> KeyItems<'a> {
     let service = if cfg!(debug_assertions) {
         DEV_SERVICE
     } else {
         KEYCHAIN_SERVICE
     };
-    let item = |service| keychain::LoginItem {
-        service,
-        account: KEYCHAIN_ACCOUNT,
-    };
+    let item = |service| keychain::LoginItem { service, account };
     let protected = keychain::ProtectedItem {
         service,
-        account: KEYCHAIN_ACCOUNT,
-        access: keychain::Access::UserPresence,
+        account,
+        access,
         auth,
     };
     let login = key_store::Adopting {
         own: item(service),
         earlier: cfg!(debug_assertions).then(|| item(KEYCHAIN_SERVICE)),
+    };
+    (protected, login)
+}
+
+#[cfg(target_os = "macos")]
+fn master_key_items(auth: Option<&AuthContext>) -> KeyItems<'_> {
+    key_items(KEYCHAIN_ACCOUNT, keychain::Access::UserPresence, auth)
+}
+
+#[cfg(target_os = "macos")]
+fn cookie_key_items() -> KeyItems<'static> {
+    key_items(
+        KEYCHAIN_COOKIE_ACCOUNT,
+        keychain::Access::AfterFirstUnlock,
+        None,
+    )
+}
+
+/// A development build never adopts the AI key: it opens no saved data, and
+/// one removed would come back from the shared copy.
+#[cfg(target_os = "macos")]
+fn ai_key_items() -> KeyItems<'static> {
+    let (protected, login) = key_items(
+        KEYCHAIN_AI_KEY_ACCOUNT,
+        keychain::Access::AfterFirstUnlock,
+        None,
+    );
+    let login = key_store::Adopting {
+        earlier: None,
+        ..login
     };
     (protected, login)
 }
@@ -253,23 +286,9 @@ fn master_key_items(
 fn load_master_key(auth: Option<&AuthContext>) -> Result<Option<MasterKey>, VaultError> {
     let (protected, login) = master_key_items(auth);
     key_store::load(&protected, &login)?
-        .map(|bytes| master_key_from(&bytes))
+        .map(|bytes| key_store::fixed_key(&bytes))
         .transpose()
 }
-
-#[cfg(target_os = "macos")]
-fn master_key_from(bytes: &[u8]) -> Result<MasterKey, VaultError> {
-    if bytes.len() != 32 {
-        return Err(VaultError::Malformed);
-    }
-    let mut key = Zeroizing::new([0u8; 32]);
-    key.copy_from_slice(bytes);
-    Ok(key)
-}
-
-/// errSecItemNotFound.
-#[cfg(target_os = "macos")]
-const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
 
 /// Whether a master key is stored, without reading it.
 #[cfg(target_os = "macos")]
@@ -301,37 +320,26 @@ const KEYCHAIN_COOKIE_ACCOUNT: &str = "session-cookie-key";
 /// Load (creating it on first use) the symmetric key that encrypts persisted
 /// session cookies. Unlike the vault master key this is deliberately **not**
 /// gated by Touch ID: it must be available automatically at launch, since
-/// session cookies are restored before any user interaction. It lives in the
-/// login Keychain ACL'd to this app, so the on-disk blob is useless without
-/// Keychain access (mirrors Chrome's "Safe Storage" key). 256-bit, OS CSPRNG.
+/// session cookies are restored before any user interaction. It is kept like
+/// the master key, this device only, but read without asking once the Mac has
+/// been unlocked since it started, so the on-disk blob is useless without
+/// Wis's keychain access (mirrors Chrome's "Safe Storage" key). 256-bit, OS
+/// CSPRNG.
 #[cfg(target_os = "macos")]
 pub fn session_key_load_or_create() -> Result<MasterKey, VaultError> {
-    use security_framework::passwords::{get_generic_password, set_generic_password};
-
-    match get_generic_password(KEYCHAIN_SERVICE, KEYCHAIN_COOKIE_ACCOUNT) {
-        Ok(bytes) => {
-            if bytes.len() != 32 {
-                return Err(VaultError::Malformed);
-            }
-            let mut key = Zeroizing::new([0u8; 32]);
-            key.copy_from_slice(&bytes);
-            Ok(key)
-        }
-        Err(err) if err.code() == ERR_SEC_ITEM_NOT_FOUND => {
-            let key = generate_master_key();
-            set_generic_password(KEYCHAIN_SERVICE, KEYCHAIN_COOKIE_ACCOUNT, key.as_ref())
-                .map_err(|e| VaultError::Keychain(e.to_string()))?;
-            Ok(key)
-        }
-        Err(err) => Err(VaultError::Keychain(err.to_string())),
-    }
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (protected, login) = cookie_key_items();
+    key_store::key_or_new(&protected, &login, generate_master_key)
 }
 
 // ---------------------------------------------------------------------------
 // BYOK AI provider key storage
 // ---------------------------------------------------------------------------
 
-/// macOS: login Keychain generic password. Account distinct from
+/// macOS: kept like the session-cookie key. Account distinct from
 /// `master-key` and `session-cookie-key`.
 #[cfg(target_os = "macos")]
 const KEYCHAIN_AI_KEY_ACCOUNT: &str = "ai-provider-key";
@@ -339,36 +347,23 @@ const KEYCHAIN_AI_KEY_ACCOUNT: &str = "ai-provider-key";
 /// Store (overwriting any existing) the provider API key. Not biometric-gated.
 #[cfg(target_os = "macos")]
 pub fn ai_key_store(secret: &[u8]) -> Result<(), VaultError> {
-    use security_framework::passwords::{delete_generic_password, set_generic_password};
-
-    let _ = delete_generic_password(KEYCHAIN_SERVICE, KEYCHAIN_AI_KEY_ACCOUNT);
-    set_generic_password(KEYCHAIN_SERVICE, KEYCHAIN_AI_KEY_ACCOUNT, secret)
-        .map_err(|e| VaultError::Keychain(e.to_string()))
+    let (protected, login) = ai_key_items();
+    key_store::store(&protected, &login, secret)
 }
 
 /// Load the stored provider API key, or `None` when never set. Not
 /// biometric-gated.
 #[cfg(target_os = "macos")]
 pub fn ai_key_load() -> Result<Option<Zeroizing<Vec<u8>>>, VaultError> {
-    use security_framework::passwords::get_generic_password;
-
-    match get_generic_password(KEYCHAIN_SERVICE, KEYCHAIN_AI_KEY_ACCOUNT) {
-        Ok(bytes) => Ok(Some(Zeroizing::new(bytes))),
-        Err(err) if err.code() == ERR_SEC_ITEM_NOT_FOUND => Ok(None),
-        Err(err) => Err(VaultError::Keychain(err.to_string())),
-    }
+    let (protected, login) = ai_key_items();
+    key_store::load(&protected, &login)
 }
 
 /// Delete the stored provider API key (idempotent).
 #[cfg(target_os = "macos")]
 pub fn ai_key_delete() -> Result<(), VaultError> {
-    use security_framework::passwords::delete_generic_password;
-
-    match delete_generic_password(KEYCHAIN_SERVICE, KEYCHAIN_AI_KEY_ACCOUNT) {
-        Ok(()) => Ok(()),
-        Err(err) if err.code() == ERR_SEC_ITEM_NOT_FOUND => Ok(()),
-        Err(err) => Err(VaultError::Keychain(err.to_string())),
-    }
+    let (protected, login) = ai_key_items();
+    key_store::delete(&protected, &login)
 }
 
 // ---------------------------------------------------------------------------
@@ -666,6 +661,38 @@ mod tests {
             stored_or_new(Ok(None), false, never),
             Err(VaultError::Missing)
         ));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_the_vault_key_asks_before_it_is_read() {
+        use keychain::Access;
+        assert_eq!(master_key_items(None).0.access, Access::UserPresence);
+        assert_eq!(cookie_key_items().0.access, Access::AfterFirstUnlock);
+        assert_eq!(ai_key_items().0.access, Access::AfterFirstUnlock);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn each_key_keeps_its_name_and_a_development_build_its_own_copy() {
+        let shared = "dev.wis.browser.vault";
+        let own = if cfg!(debug_assertions) {
+            "dev.wis.browser.vault.debug"
+        } else {
+            shared
+        };
+        for (account, adopts, (protected, login)) in [
+            ("master-key", true, master_key_items(None)),
+            ("session-cookie-key", true, cookie_key_items()),
+            ("ai-provider-key", false, ai_key_items()),
+        ] {
+            assert_eq!((protected.service, protected.account), (own, account));
+            assert_eq!((login.own.service, login.own.account), (own, account));
+            assert_eq!(
+                login.earlier.map(|item| (item.service, item.account)),
+                (cfg!(debug_assertions) && adopts).then_some((shared, account))
+            );
+        }
     }
 
     #[test]

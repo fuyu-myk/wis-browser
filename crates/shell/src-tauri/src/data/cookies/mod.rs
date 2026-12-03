@@ -352,10 +352,7 @@ fn session_cookie_key() -> Option<wis_secrets::MasterKey> {
     }
 
     match wis_secrets::session_key_load_or_create() {
-        Ok(k) => {
-            let _ = KEY.set(k.clone());
-            Some(k)
-        }
+        Ok(k) => Some(KEY.get_or_init(|| k).clone()),
         Err(err) => {
             log::warn!("session-cookie key unavailable; not persisting cookies: {err}");
             None

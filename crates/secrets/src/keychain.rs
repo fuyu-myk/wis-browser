@@ -7,7 +7,7 @@
 
 use std::ffi::c_void;
 
-use core_foundation::base::{CFType, CFTypeRef, TCFType};
+use core_foundation::base::{CFOptionFlags, CFType, CFTypeRef, TCFType};
 use core_foundation::boolean::CFBoolean;
 use core_foundation::dictionary::CFDictionary;
 use core_foundation::string::{CFString, CFStringRef};
@@ -48,11 +48,25 @@ impl AuthContext {
 }
 
 /// Who may read a protected item.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Access {
     /// Touch ID, Apple Watch or the login password, each time, while the Mac
     /// is unlocked.
     UserPresence,
+    /// Wis, without asking, once the Mac has been unlocked since it started.
+    AfterFirstUnlock,
+}
+
+impl Access {
+    fn rule(self) -> (ProtectionMode, CFOptionFlags) {
+        match self {
+            Self::UserPresence => (
+                ProtectionMode::AccessibleWhenUnlockedThisDeviceOnly,
+                AccessControlOptions::USER_PRESENCE.bits(),
+            ),
+            Self::AfterFirstUnlock => (ProtectionMode::AccessibleAfterFirstUnlockThisDeviceOnly, 0),
+        }
+    }
 }
 
 pub(crate) struct LoginItem {
@@ -85,6 +99,10 @@ impl Store for LoginItem {
     fn exists(&self) -> Result<bool, StoreError> {
         found(self.options())
     }
+
+    fn name(&self) -> &'static str {
+        self.account
+    }
 }
 
 pub(crate) struct ProtectedItem<'a> {
@@ -103,13 +121,15 @@ impl ProtectedItem<'_> {
     }
 
     fn access_control(&self) -> Result<SecAccessControl, StoreError> {
-        let (mode, flags) = match self.access {
-            Access::UserPresence => (
-                ProtectionMode::AccessibleWhenUnlockedThisDeviceOnly,
-                AccessControlOptions::USER_PRESENCE.bits(),
-            ),
-        };
+        let (mode, flags) = self.access.rule();
         SecAccessControl::create_with_protection(Some(mode), flags).map_err(failed)
+    }
+
+    fn add_options(&self) -> Result<PasswordOptions, StoreError> {
+        let control = self.access_control()?;
+        let mut options = self.options();
+        options.set_access_control(control);
+        Ok(options)
     }
 }
 
@@ -128,10 +148,8 @@ impl Store for ProtectedItem<'_> {
     }
 
     fn store(&self, secret: &[u8]) -> Result<(), StoreError> {
-        let control = self.access_control()?;
+        let options = self.add_options()?;
         self.delete()?;
-        let mut options = self.options();
-        options.set_access_control(control);
         set_generic_password_options(secret, options).map_err(failed)
     }
 
@@ -142,6 +160,10 @@ impl Store for ProtectedItem<'_> {
     /// Attributes only, which read without a prompt.
     fn exists(&self) -> Result<bool, StoreError> {
         found(self.options())
+    }
+
+    fn name(&self) -> &'static str {
+        self.account
     }
 }
 
@@ -210,19 +232,44 @@ fn failed(err: Error) -> StoreError {
 
 #[cfg(test)]
 mod tests {
+    use security_framework_sys::item::kSecAttrAccessControl;
+
     use super::*;
 
-    /// The value `options` gives `kSecUseDataProtectionKeychain`, if any.
-    fn keychain_flag(options: &PasswordOptions) -> Option<bool> {
-        // SAFETY: a Security framework constant.
-        let key = unsafe { CFString::wrap_under_get_rule(kSecUseDataProtectionKeychain) };
+    fn value(options: &PasswordOptions, key: CFStringRef) -> Option<CFType> {
+        // SAFETY: `key` is a Security framework constant.
+        let key = unsafe { CFString::wrap_under_get_rule(key) };
         #[allow(deprecated)]
         options
             .query
             .iter()
             .find(|(name, _)| *name == key)
-            .and_then(|(_, value)| value.downcast::<CFBoolean>())
+            .map(|(_, value)| value.clone())
+    }
+
+    /// The value `options` gives `kSecUseDataProtectionKeychain`, if any.
+    fn keychain_flag(options: &PasswordOptions) -> Option<bool> {
+        // SAFETY: a Security framework constant.
+        value(options, unsafe { kSecUseDataProtectionKeychain })
+            .and_then(|value| value.downcast::<CFBoolean>())
             .map(bool::from)
+    }
+
+    #[test]
+    fn a_protected_item_is_added_with_its_access_control() {
+        for access in [Access::AfterFirstUnlock, Access::UserPresence] {
+            let item = ProtectedItem {
+                service: "wis-test",
+                account: "key",
+                access,
+                auth: None,
+            };
+            let options = item.add_options().unwrap();
+            assert_eq!(keychain_flag(&options), Some(true));
+            // SAFETY: a Security framework constant.
+            let control = value(&options, unsafe { kSecAttrAccessControl });
+            assert!(control.is_some_and(|control| control.instance_of::<SecAccessControl>()));
+        }
     }
 
     #[test]
@@ -232,6 +279,28 @@ mod tests {
             account: "key",
         };
         assert_eq!(keychain_flag(&item.options()), Some(false));
+    }
+
+    #[test]
+    fn only_a_user_presence_item_asks_before_it_is_read() {
+        assert!(matches!(
+            Access::AfterFirstUnlock.rule(),
+            (ProtectionMode::AccessibleAfterFirstUnlockThisDeviceOnly, 0)
+        ));
+        assert!(matches!(
+            Access::UserPresence.rule(),
+            (ProtectionMode::AccessibleWhenUnlockedThisDeviceOnly, flags)
+                if flags == AccessControlOptions::USER_PRESENCE.bits()
+        ));
+        for access in [Access::AfterFirstUnlock, Access::UserPresence] {
+            let item = ProtectedItem {
+                service: "wis-test",
+                account: "key",
+                access,
+                auth: None,
+            };
+            assert!(item.access_control().is_ok());
+        }
     }
 
     #[test]
