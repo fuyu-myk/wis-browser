@@ -250,7 +250,8 @@ async fn drop_site(app: &AppHandle, container: ContainerId, site: &str) -> Resul
             return drop_snapshot(app, container, None).await;
         }
     };
-    let Some(records) = super::open_cookies(&sealed) else {
+    let super::Opened::Cookies(records) = super::open_cookies(&sealed) else {
+        log::warn!("session cookies of {container} did not open, so the whole snapshot goes");
         return drop_snapshot(app, container, None).await;
     };
     let before = records.len();
@@ -310,44 +311,48 @@ const SNAPSHOT_STAYED: &str = "the saved sign-ins could not be removed";
 /// Hold a saved container's store for the run (macOS), then restore its saved
 /// session cookies into it. Call before the container's first page loads. The
 /// hold comes before any early return: without it a session dies with its
-/// last page. False when saved cookies could not be put back.
-pub async fn restore_session_cookies(app: &AppHandle, container: ContainerId) -> bool {
+/// last page.
+pub async fn restore_session_cookies(app: &AppHandle, container: ContainerId) -> Restored {
     #[cfg(target_os = "macos")]
     {
         crate::data::kept_stores::hold(app, container).await;
         if !super::persistence_enabled(app).await {
-            return true;
+            return Restored::Done;
         }
 
         let lock = app.state::<AppState>().restored_cookies.lock_of(container);
         let _held = lock.lock().await;
         let storage = app.state::<AppState>().storage.clone();
-        let json = tokio::task::spawn_blocking(move || {
-            storage.load_session_cookies(container, super::SESSION_COOKIE_TTL_DAYS)
+        let found = tokio::task::spawn_blocking(move || {
+            let loaded = storage
+                .load_session_cookies(container, super::SESSION_COOKIE_TTL_DAYS)
+                .map_err(|err| err.to_string());
+            if let Err(err) = &loaded {
+                log::warn!("session cookies of {container} unreadable: {err}");
+            }
+            to_restore(loaded, super::open_cookies)
         })
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .flatten();
-        let Some(sealed) = json else { return true };
-        let Some(records) = super::open_cookies(&sealed) else {
-            return true;
+        .await;
+        let records = match found {
+            Ok(Ok(records)) => records,
+            Ok(Err(restored)) => return restored,
+            Err(err) => {
+                log::warn!("reading session cookies of {container} panicked: {err}");
+                return Restored::Unread;
+            }
         };
-        if records.is_empty() {
-            return true;
-        }
 
         let bytes = crate::data::site_store::store_identity(container);
         let restoring = super::restore_session_cookies_mac(app, bytes, records);
         match tokio::time::timeout(RESTORE_WAIT, restoring).await {
-            Ok(Ok(())) => true,
+            Ok(Ok(())) => Restored::Done,
             Ok(Err(err)) => {
                 log::warn!("session-cookie restore for {container} failed: {err}");
-                false
+                Restored::Retry
             }
             Err(_) => {
                 log::warn!("session-cookie restore for {container} timed out");
-                false
+                Restored::Retry
             }
         }
     }
@@ -355,7 +360,33 @@ pub async fn restore_session_cookies(app: &AppHandle, container: ContainerId) ->
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (app, container);
-        true
+        Restored::Done
+    }
+}
+
+/// How a container's restore ended this run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Restored {
+    Done,
+    Retry,
+    Unread,
+}
+
+/// The cookies to put back, or how the restore ends without any.
+#[cfg(target_os = "macos")]
+fn to_restore(
+    loaded: Result<Option<String>, String>,
+    open: impl FnOnce(&str) -> super::Opened,
+) -> Result<Vec<super::SessionCookie>, Restored> {
+    let sealed = match loaded {
+        Ok(Some(sealed)) => sealed,
+        Ok(None) => return Err(Restored::Done),
+        Err(_) => return Err(Restored::Unread),
+    };
+    match open(&sealed) {
+        super::Opened::Cookies(records) if !records.is_empty() => Ok(records),
+        super::Opened::Cookies(_) | super::Opened::Unreadable => Err(Restored::Done),
+        super::Opened::NoKey => Err(Restored::Unread),
     }
 }
 
@@ -393,7 +424,7 @@ pub async fn purge_all_sessions(app: &AppHandle) {
 /// restore that did not finish is never saved over.
 #[derive(Default)]
 pub struct RestoredCookies {
-    cells: Mutex<HashMap<ContainerId, Arc<OnceCell<bool>>>>,
+    cells: Mutex<HashMap<ContainerId, Arc<OnceCell<Restored>>>>,
     /// One per container, held across a restore, a snapshot and its save, a
     /// clear with its change to the saved snapshot, and a deleted container's
     /// snapshot drop, so none of them interleave.
@@ -404,7 +435,7 @@ pub struct RestoredCookies {
 }
 
 impl RestoredCookies {
-    pub async fn once<F: Future<Output = bool>>(
+    pub async fn once<F: Future<Output = Restored>>(
         &self,
         container: ContainerId,
         restore: impl FnOnce() -> F,
@@ -412,7 +443,7 @@ impl RestoredCookies {
         let cell = {
             let mut cells = self.cells.lock().await;
             let cell = cells.entry(container).or_default();
-            if cell.get() == Some(&false) {
+            if cell.get() == Some(&Restored::Retry) {
                 *cell = Arc::default();
             }
             cell.clone()
@@ -478,7 +509,7 @@ impl RestoredCookies {
             .lock()
             .await
             .get(&container)
-            .is_some_and(|cell| cell.get() == Some(&true))
+            .is_some_and(|cell| cell.get() == Some(&Restored::Done))
     }
 
     pub async fn forget(&self, container: ContainerId) {
@@ -496,7 +527,7 @@ impl RestoredCookies {
         cells.retain(|id, _| saved.contains(id));
         cells
             .iter()
-            .filter(|(_, cell)| cell.get() == Some(&true))
+            .filter(|(_, cell)| cell.get() == Some(&Restored::Done))
             .map(|(id, _)| *id)
             .collect()
     }
@@ -509,7 +540,7 @@ mod tests {
     use wis_core::AccentColor;
 
     async fn restore(restored: &RestoredCookies, container: ContainerId) {
-        restored.once(container, || async { true }).await;
+        restored.once(container, || async { Restored::Done }).await;
     }
 
     #[tokio::test]
@@ -642,14 +673,14 @@ mod tests {
         let first = restored.once(container, || async {
             finishing.await.ok();
             note("restored");
-            true
+            Restored::Done
         });
         let second = async {
             tokio::task::yield_now().await;
             restored
                 .once(container, || async {
                     note("restored again");
-                    true
+                    Restored::Done
                 })
                 .await;
             note("second tab loads");
@@ -671,17 +702,69 @@ mod tests {
         assert!(!restored.is_restored(container).await);
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_snapshot_that_cannot_be_read_now_is_left_for_the_next_launch() {
+        use super::super::{Opened, SessionCookie};
+        let cookie = || SessionCookie {
+            name: "sid".into(),
+            value: "1".into(),
+            domain: "example.com".into(),
+            path: "/".into(),
+            secure: true,
+        };
+        let sealed = || Ok(Some("sealed".to_string()));
+        let never = |_: &str| -> Opened { panic!("nothing to open") };
+
+        let outcome = |found: Result<Vec<SessionCookie>, Restored>| found.err();
+        let unread = Some(Restored::Unread);
+        assert_eq!(outcome(to_restore(Err("locked".into()), never)), unread);
+        assert_eq!(outcome(to_restore(sealed(), |_| Opened::NoKey)), unread);
+        let nothing = Some(Restored::Done);
+        assert_eq!(outcome(to_restore(Ok(None), never)), nothing);
+        assert_eq!(
+            outcome(to_restore(sealed(), |_| Opened::Unreadable)),
+            nothing
+        );
+        assert_eq!(
+            outcome(to_restore(sealed(), |_| Opened::Cookies(Vec::new()))),
+            nothing
+        );
+        assert!(matches!(
+            to_restore(sealed(), |_| Opened::Cookies(vec![cookie()])),
+            Ok(cookies) if cookies.len() == 1
+        ));
+    }
+
+    #[tokio::test]
+    async fn an_unread_snapshot_is_read_once_a_run_and_never_saved_over() {
+        use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+        let restored = RestoredCookies::default();
+        let container = ContainerId::new();
+        let reads = AtomicU32::new(0);
+        let read = |outcome| {
+            reads.fetch_add(1, SeqCst);
+            async move { outcome }
+        };
+        restored.once(container, || read(Restored::Unread)).await;
+        restored.once(container, || read(Restored::Done)).await;
+
+        assert_eq!(reads.load(SeqCst), 1);
+        assert!(!restored.is_restored(container).await);
+        assert!(restored.kept(&HashSet::from([container])).await.is_empty());
+    }
+
     #[tokio::test]
     async fn a_restore_that_did_not_finish_is_never_saved_over() {
         let restored = RestoredCookies::default();
         let container = ContainerId::new();
-        restored.once(container, || async { false }).await;
+        restored.once(container, || async { Restored::Retry }).await;
         let saved = HashSet::from([container]);
 
         assert!(!restored.is_restored(container).await);
         assert!(restored.kept(&saved).await.is_empty());
 
-        restored.once(container, || async { true }).await;
+        restored.once(container, || async { Restored::Done }).await;
         assert!(
             restored.is_restored(container).await,
             "the next tab retries"

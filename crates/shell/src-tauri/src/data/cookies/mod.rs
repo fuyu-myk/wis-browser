@@ -354,7 +354,7 @@ fn session_cookie_key() -> Option<wis_secrets::MasterKey> {
     match wis_secrets::session_key_load_or_create() {
         Ok(k) => Some(KEY.get_or_init(|| k).clone()),
         Err(err) => {
-            log::warn!("session-cookie key unavailable; not persisting cookies: {err}");
+            log::warn!("session-cookie key unavailable: {err}");
             None
         }
     }
@@ -363,9 +363,13 @@ fn session_cookie_key() -> Option<wis_secrets::MasterKey> {
 /// Encrypt the cookie list to the on-disk sealed JSON, or `None` on failure.
 #[cfg(target_os = "macos")]
 fn seal_cookies(records: &[SessionCookie]) -> Option<String> {
-    let key = session_cookie_key()?;
+    seal_with(&session_cookie_key()?, records)
+}
+
+#[cfg(target_os = "macos")]
+fn seal_with(key: &wis_secrets::MasterKey, records: &[SessionCookie]) -> Option<String> {
     let plaintext = serde_json::to_vec(records).ok()?;
-    let blob = wis_secrets::encrypt(&key, &plaintext).ok()?;
+    let blob = wis_secrets::encrypt(key, &plaintext).ok()?;
     serde_json::to_string(&SealedCookies {
         n: blob.nonce,
         c: blob.ciphertext,
@@ -373,17 +377,34 @@ fn seal_cookies(records: &[SessionCookie]) -> Option<String> {
     .ok()
 }
 
-/// Decrypt a sealed snapshot back into the cookie list, or `None` on failure.
+/// A saved snapshot, opened.
 #[cfg(target_os = "macos")]
-fn open_cookies(sealed: &str) -> Option<Vec<SessionCookie>> {
-    let key = session_cookie_key()?;
-    let SealedCookies { n, c } = serde_json::from_str(sealed).ok()?;
-    let blob = wis_secrets::EncryptedBlob {
-        ciphertext: c,
-        nonce: n,
+enum Opened {
+    Cookies(Vec<SessionCookie>),
+    Unreadable,
+    NoKey,
+}
+
+#[cfg(target_os = "macos")]
+fn open_cookies(sealed: &str) -> Opened {
+    open_with(session_cookie_key().as_ref(), sealed)
+}
+
+#[cfg(target_os = "macos")]
+fn open_with(key: Option<&wis_secrets::MasterKey>, sealed: &str) -> Opened {
+    let Some(key) = key else {
+        return Opened::NoKey;
     };
-    let plaintext = wis_secrets::decrypt(&key, &blob).ok()?;
-    serde_json::from_slice(&plaintext).ok()
+    let opened = || {
+        let SealedCookies { n, c } = serde_json::from_str(sealed).ok()?;
+        let blob = wis_secrets::EncryptedBlob {
+            ciphertext: c,
+            nonce: n,
+        };
+        let plaintext = wis_secrets::decrypt(key, &blob).ok()?;
+        serde_json::from_slice(&plaintext).ok()
+    };
+    opened().map_or(Opened::Unreadable, Opened::Cookies)
 }
 
 /// Make an autoreleased `NSString*` from a Rust string.
@@ -574,6 +595,35 @@ pub use snapshots::{persist_session_cookies, purge_all_sessions, restore_session
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn saved_cookies_open_only_under_their_key_and_wait_for_a_missing_one() {
+        let key = wis_secrets::generate_master_key();
+        let cookie = SessionCookie {
+            name: "sid".into(),
+            value: "1".into(),
+            domain: "example.com".into(),
+            path: "/".into(),
+            secure: true,
+        };
+        let sealed = seal_with(&key, &[cookie]).expect("sealed");
+
+        assert!(matches!(
+            open_with(Some(&key), &sealed),
+            Opened::Cookies(cookies) if cookies.len() == 1 && cookies[0].name == "sid"
+        ));
+        let other = wis_secrets::generate_master_key();
+        assert!(matches!(
+            open_with(Some(&other), &sealed),
+            Opened::Unreadable
+        ));
+        assert!(matches!(
+            open_with(Some(&key), "not sealed"),
+            Opened::Unreadable
+        ));
+        assert!(matches!(open_with(None, &sealed), Opened::NoKey));
+    }
 
     #[test]
     fn a_saved_container_keeps_its_data_on_disk_and_a_private_one_in_memory() {

@@ -27,7 +27,7 @@ mod usage;
 use std::path::Path;
 use std::sync::Mutex;
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use wis_core::BrowserState;
 
 use crate::error::{StorageError, StorageResult};
@@ -667,7 +667,7 @@ impl Storage for SqliteStorage {
                 rusqlite::params![id, cutoff],
                 |row| row.get::<_, String>(0),
             )
-            .ok();
+            .optional()?;
 
         Ok(data)
     }
