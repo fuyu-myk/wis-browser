@@ -2,6 +2,70 @@
 
 What changed in each Wis release.
 
+## 0.5.0
+
+### Added
+
+- **Containers**. A workspace's site data, proxy, privacy mode and Lockdown Mode now live in a container, which several workspaces can share. New workspaces join the Global container, the workspace menu can give one a container of its own, and Settings > Containers creates, edits and removes them. Tabs move live between workspaces that share a container, and backups carry containers.
+- **Page translation (macOS 26.4 or later)**. Pages in a language you don't read can be translated on-device with Apple's Translation framework, from the address bar, Option+Cmd+T, the View menu or the palette. What's on screen is translated first, links and images stay in place, and the translation lasts until you navigate away, including on pages that keep updating. A language that isn't downloaded yet opens Apple's download sheet.
+- **Canvas**.
+  - Cards can fit their content, collapse to a square, and take new note shapes. Image cards and checklists are new, and code blocks scroll sideways.
+  - Links, selections, images and whole pages can be sent to a canvas from any tab.
+  - Cards can be copied, cut, pasted and duplicated (Option-drag duplicates too), and image cards paste across workspaces.
+  - Zoom to fit or to the selection, find text on a canvas, snap to edges, centers and equal spacing, move between cards with the arrow keys, and build mind maps with Tab and Enter.
+  - Deck cards show PDFs, PowerPoint (PPTX and PPT) and Word files. Present slides with their builds, effects and transitions, highlight and quote text into notes, and drag pages out as image cards.
+  - Table cards open spreadsheets, with sorting, filtering, column stats and find.
+  - The agent keeps a history per canvas, reads slides, highlights and tables, and writes slide notes.
+  - Any canvas can be deleted from the switcher, and the canvas you opened last reopens.
+- **Page dialogs (macOS)**. A page's alerts, confirms and prompts show as a card at the top of its tab, naming the site, and a page that keeps showing them can be stopped. A page with unsaved changes asks before you leave it, close its tab, or close its window.
+- **Site sign-in**. Sites that ask for a username and password get a sign-in card. What you enter lasts until Wis quits and is never saved.
+- **Focus mode**. Cmd+Shift+S (Ctrl+Shift+S on Windows and Linux) hides the tabs and sidebar, which come back when you point at their edge.
+- **Launchpad**.
+  - An optional dot-matrix cat, dog, fox, rabbit or duck wanders the launchpad.
+  - Animated scenes: an aurora, landmark scenes that follow the local time and live weather, and a night sky with the real stars. Weather comes from Open-Meteo through the workspace's route, asking only for the landmark's location.
+  - Your own scenes and text reels can be dropped in, and backups carry them.
+- **Updates**. Wis downloads updates in the background and offers "Restart to update".
+- **Save as**. Links, images, video and audio can be saved from the page menu.
+- **Video pop-out** from the page menu, for the video you right-clicked.
+- **Workspaces**. A redesigned workspace picker, and many more folder and workspace icons, emoji included.
+
+### Changed
+
+- Blocking lists now also run inside the web engine, and an Extra protection switch adds HaGeZi Light. Permissive mode and per-site switches now apply at the proxy too.
+- Pages in Tor and SOCKS workspaces can no longer reach this machine. WebRTC is off there on macOS, and Windows keeps those pages behind the proxy.
+- Tabs that are downloading no longer sleep. On macOS, tabs using the camera, microphone or screen, uploading, or streaming a reply stay awake too, and a download finishes even when its tab closes.
+- Any zoom level can be the default.
+- Generated passwords follow sites' limits on repeated characters, and addresses fill separate street and house number fields.
+- Backups carry canvas images. Restores are checked and capped, and settings that weaken protection wait for your go-ahead.
+- If a profile can't be read, Wis now refuses to launch instead of resetting it, and it keeps settings and backgrounds saved by a newer version.
+- The open widget is marked with a sliding highlight, side tabs keep their new-tab buttons above the list, and empty folders are kept.
+- The assistant colors code blocks, and Anthropic requests reuse the conversation so far, which makes tool rounds cheaper.
+- Clean links cover same-tab clicks on Windows, and elements can go fullscreen there.
+
+### Fixed
+
+- A page whose title or messages contain malformed text no longer crashes Wis.
+- A drag released off the tab strip no longer swallows the next click.
+- Swipe scrolling works on sites where it was stuck.
+- The tab hover card hides once the pointer leaves the tab.
+- A popped-out video closes when its tab's window closes.
+- Deleting a workspace moves its window to another workspace.
+- A closed main window's workspace can be shown in other windows, and menus, prompts and toasts stay in their own window.
+- Widget headers no longer linger after a workspace switch, and widget panels stay open when switching quickly.
+- Sign-ins no longer drop once a container's last tab closes.
+- The fullscreen placeholder is sized correctly and can exit fullscreen.
+- Long names wrap in confirmation dialogs, and settings fields stay aligned as their hints change.
+- On Linux, private workspace tabs share one cookie store, site autoplay policies apply, and menus use the GTK accent color.
+
+### Platform notes
+
+- On macOS, 0.4.1 never shows its update prompt, so download 0.5.0 from this release.
+- The macOS build is now signed and notarized, so it opens like any other app. Windows and Linux builds are still not code-signed.
+- Page translation needs macOS 26.4 or later and is not available on Windows or Linux.
+- Page dialogs and the unsaved-changes warnings are macOS-only for now.
+- Canvas decks and tables are macOS-only, and video pop-out is not available on Linux.
+- Site sign-in, and the assistant on Linux with a server that needs no key, have only been tested on macOS.
+
 ## 0.4.1
 
 ### Fixed
