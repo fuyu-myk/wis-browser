@@ -18,7 +18,8 @@ use security_framework::passwords::{
     AccessControlOptions, PasswordOptions,
 };
 use security_framework_sys::item::{
-    kSecReturnAttributes, kSecUseAuthenticationContext, kSecUseDataProtectionKeychain,
+    kSecReturnAttributes, kSecUseAuthenticationContext, kSecUseAuthenticationUI,
+    kSecUseDataProtectionKeychain,
 };
 use security_framework_sys::keychain_item::SecItemCopyMatching;
 use zeroize::Zeroizing;
@@ -30,6 +31,14 @@ use crate::VaultError;
 const ITEM_NOT_FOUND: i32 = -25300;
 /// errSecMissingEntitlement.
 const MISSING_ENTITLEMENT: i32 = -34018;
+/// errSecInteractionNotAllowed.
+const INTERACTION_NOT_ALLOWED: i32 = -25308;
+
+#[link(name = "Security", kind = "framework")]
+extern "C" {
+    /// Deprecated for a non-interactive `LAContext`, but still honoured.
+    static kSecUseAuthenticationUIFail: CFStringRef;
+}
 
 /// A local-authentication context the user has just passed.
 pub struct AuthContext(CFType);
@@ -97,7 +106,7 @@ impl Store for LoginItem {
     }
 
     fn exists(&self) -> Result<bool, StoreError> {
-        found(self.options())
+        presence(lookup(self.options()))
     }
 
     fn name(&self) -> &'static str {
@@ -131,6 +140,18 @@ impl ProtectedItem<'_> {
         options.set_access_control(control);
         Ok(options)
     }
+
+    /// Fails instead of asking: even an attributes query on a
+    /// [`Access::UserPresence`] item asks.
+    fn lookup_options(&self) -> PasswordOptions {
+        let mut options = self.options();
+        // SAFETY: Security framework constants.
+        let (key, fail) = unsafe { (kSecUseAuthenticationUI, kSecUseAuthenticationUIFail) };
+        // SAFETY: `fail` is a static Security framework constant.
+        let fail = unsafe { CFString::wrap_under_get_rule(fail) };
+        push(&mut options, key, fail.into_CFType());
+        options
+    }
 }
 
 impl Store for ProtectedItem<'_> {
@@ -157,9 +178,8 @@ impl Store for ProtectedItem<'_> {
         remove(self.options())
     }
 
-    /// Attributes only, which read without a prompt.
     fn exists(&self) -> Result<bool, StoreError> {
-        found(self.options())
+        protected_presence(lookup(self.lookup_options()))
     }
 
     fn name(&self) -> &'static str {
@@ -197,8 +217,8 @@ fn remove(options: PasswordOptions) -> Result<(), StoreError> {
     }
 }
 
-/// Whether the item exists, asking for its attributes only.
-fn found(mut options: PasswordOptions) -> Result<bool, StoreError> {
+/// Looks for the item, asking for its attributes only.
+fn lookup(mut options: PasswordOptions) -> i32 {
     // SAFETY: a Security framework constant.
     let attributes = unsafe { kSecReturnAttributes };
     push(
@@ -215,10 +235,22 @@ fn found(mut options: PasswordOptions) -> Result<bool, StoreError> {
         // SAFETY: returned under the create rule; released here.
         drop(unsafe { CFType::wrap_under_create_rule(result) });
     }
+    status
+}
+
+fn presence(status: i32) -> Result<bool, StoreError> {
     match status {
         0 => Ok(true),
         ITEM_NOT_FOUND => Ok(false),
         code => Err(failed(Error::from_code(code))),
+    }
+}
+
+/// A protected item that would ask before it is read is there.
+fn protected_presence(status: i32) -> Result<bool, StoreError> {
+    match status {
+        INTERACTION_NOT_ALLOWED => Ok(true),
+        status => presence(status),
     }
 }
 
@@ -301,6 +333,53 @@ mod tests {
             };
             assert!(item.access_control().is_ok());
         }
+    }
+
+    #[test]
+    fn a_protected_lookup_fails_instead_of_asking() {
+        let item = ProtectedItem {
+            service: "wis-test",
+            account: "key",
+            access: Access::UserPresence,
+            auth: None,
+        };
+        let options = item.lookup_options();
+        assert_eq!(keychain_flag(&options), Some(true));
+        // SAFETY: Security framework constants.
+        let (key, fail) = unsafe { (kSecUseAuthenticationUI, kSecUseAuthenticationUIFail) };
+        // SAFETY: `fail` is a static Security framework constant.
+        let fail = unsafe { CFString::wrap_under_get_rule(fail) };
+        assert!(value(&options, key)
+            .and_then(|value| value.downcast::<CFString>())
+            .is_some_and(|value| value == fail));
+    }
+
+    #[test]
+    fn a_protected_item_that_would_ask_is_there() {
+        assert!(matches!(protected_presence(0), Ok(true)));
+        assert!(matches!(
+            protected_presence(INTERACTION_NOT_ALLOWED),
+            Ok(true)
+        ));
+        assert!(matches!(protected_presence(ITEM_NOT_FOUND), Ok(false)));
+        assert!(matches!(
+            protected_presence(MISSING_ENTITLEMENT),
+            Err(StoreError::Unavailable)
+        ));
+    }
+
+    #[test]
+    fn a_login_lookup_that_cannot_answer_is_an_error() {
+        assert!(matches!(presence(0), Ok(true)));
+        assert!(matches!(presence(ITEM_NOT_FOUND), Ok(false)));
+        assert!(matches!(
+            presence(INTERACTION_NOT_ALLOWED),
+            Err(StoreError::Failed(_))
+        ));
+        assert!(matches!(
+            presence(MISSING_ENTITLEMENT),
+            Err(StoreError::Unavailable)
+        ));
     }
 
     #[test]
